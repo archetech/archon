@@ -1,8 +1,10 @@
 import { StoredWallet } from '../types.js';
 import { AbstractBase } from './abstract-base.js';
+import OwnedMemory from './owned-memory.js';
 
 export default class WalletJsonMemory extends AbstractBase {
     walletCache: string | null = null;
+    readonly owned = new OwnedMemory();
 
     async saveWallet(wallet: StoredWallet, overwrite: boolean = false): Promise<boolean> {
         if (this.walletCache && !overwrite) {

@@ -1323,19 +1323,32 @@ class BodyLimit:
     because FastAPI also parses a body with no content type as JSON. A body is
     refused from its Content-Length when it states one, and otherwise as soon
     as the bytes received pass the limit.
+
+    ``PUT /api/v1/wallet`` has a limit of its own, ``wallet``
+    (ARCHON_KEYMASTER_WALLET_LIMIT), because an exported wallet holds every
+    owned list and can pass the JSON limit; the TypeScript service gives that
+    route its own parser.
     """
 
-    def __init__(self, app: Any, json: int, upload: int):
+    WALLET_PATH = "/api/v1/wallet"
+
+    def __init__(self, app: Any, json: int, upload: int, wallet: int | None = None):
         self.app = app
         self.json = json
         self.upload = upload
+        self.wallet = wallet if wallet is not None else json
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
-        limit = self.upload if self._is_binary(scope) else self.json
+        if self._is_binary(scope):
+            limit = self.upload
+        elif scope.get("method") == "PUT" and scope.get("path") == self.WALLET_PATH:
+            limit = self.wallet
+        else:
+            limit = self.json
         length = self._header(scope, b"content-length")
         if length is not None and length.isdigit() and int(length) > limit:
             await self._refuse(scope, receive, send)
@@ -1390,7 +1403,7 @@ class BodyLimit:
 # body limit sits inside CORS and outside the metrics middleware, where
 # express.json sits in the TypeScript service.
 asgi_app = CORSMiddleware(
-    BodyLimit(app, parse_size(settings.json_limit), parse_size(settings.upload_limit)),
+    BodyLimit(app, parse_size(settings.json_limit), parse_size(settings.upload_limit), parse_size(settings.wallet_limit)),
     allow_origins=["*"],
     allow_methods=["GET", "HEAD", "PUT", "PATCH", "POST", "DELETE"],
     allow_headers=["*"],

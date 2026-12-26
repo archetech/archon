@@ -3,15 +3,18 @@ import path from 'path';
 import { randomBytes } from 'crypto';
 import { StoredWallet } from '../types.js';
 import { AbstractBase } from './abstract-base.js';
+import OwnedLog from './owned-log.js';
 
 export default class WalletJson extends AbstractBase {
     private readonly dataFolder: string;
     walletName: string;
+    readonly owned: OwnedLog;
 
     constructor(walletFileName = 'wallet.json', dataFolder = 'data') {
         super();
         this.dataFolder = dataFolder;
         this.walletName = `${dataFolder}/${walletFileName}`;
+        this.owned = new OwnedLog(`${this.walletName}.owned`);
     }
 
     async saveWallet(wallet: StoredWallet, overwrite: boolean = false): Promise<boolean> {

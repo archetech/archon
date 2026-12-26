@@ -19,7 +19,7 @@ import { WalletNotFoundError } from '@didcid/common/errors';
 import { createAddressRouter } from './keymaster-address-router.js';
 import { createAgentRouter } from './keymaster-agent-router.js';
 import { createAssetRouter } from './keymaster-asset-router.js';
-import { jsonBodyParser } from './keymaster-body-limit.js';
+import { jsonBodyParser, walletBodyParser } from './keymaster-body-limit.js';
 import { createChallengeRouter } from './keymaster-challenge-router.js';
 import { checkAdminApiKey, checkPassphrase, createRequireAdminKey } from './keymaster-admin.js';
 import { createCoreRouter } from './keymaster-core-router.js';
@@ -189,6 +189,7 @@ const routerOptions: CreateKeymasterRouterOptions = {
 
 v1router.use(createPublicRouter(routerOptions));
 v1router.use(createRequireAdminKey(config));
+v1router.put('/wallet', walletBodyParser(config));
 v1router.use(createCoreRouter(routerOptions));
 v1router.use(createIdentityRouter(routerOptions));
 v1router.use(createAddressRouter(routerOptions));
@@ -328,7 +329,8 @@ const server = app.listen(port, config.bindAddress, async () => {
     // other failure to load -- an unreadable store, a wrong passphrase --
     // propagates, and the guards above end the process.
     try {
-        await keymaster.loadWallet();
+        // Opens the wallet without reading its owned assets.
+        await keymaster.listIds();
     }
     catch (error) {
         if (!(error instanceof WalletNotFoundError)) {

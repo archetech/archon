@@ -1,14 +1,17 @@
-import { StoredWallet, WalletBase } from '../types.js';
+import { OwnedStore, StoredWallet, WalletBase } from '../types.js';
 import { AbstractBase } from './abstract-base.js';
 
 export default class WalletCache extends AbstractBase {
     private baseWallet: WalletBase;
     private cachedWallet: StoredWallet;
+    // The entries are not cached: each read and write goes to the wrapped backend.
+    readonly owned?: OwnedStore;
 
     constructor(baseWallet: WalletBase) {
         super();
         this.baseWallet = baseWallet;
         this.cachedWallet = null;
+        this.owned = baseWallet.owned;
     }
 
     async saveWallet(wallet: StoredWallet, overwrite: boolean = false): Promise<boolean> {

@@ -18,12 +18,14 @@ import {
     idForBackup,
     largestIdField,
     largestWalletField,
+    forEachControllerPage,
     readControllerIndex,
     rebuildOwned,
     walletForBackup,
     type OwnedTarget,
 } from './backups.js';
 import type { CashuHost } from './cashu.js';
+import { compareDids, listOwnedAssets, ownedEntryKey, ownedKeys, ownedPrefix, sealOwned, type OwnedKeys } from './owned.js';
 import { imageSize } from 'image-size';
 import { fileTypeFromBuffer } from 'file-type';
 import { base64url } from 'multiformats/bases/base64';
@@ -282,6 +284,15 @@ const MULTIKEY_CONTEXT = 'https://w3id.org/security/multikey/v1';
 // bytes are unchanged: JCS canonicalization, sha256, base64url signature.
 const ARCHON_SECP256K1_CRYPTOSUITE = 'archon-ecdsa-secp256k1-jcs-2026';
 
+// What the first half of an owned rebuild returns: the identities to finish,
+// and the restored lists to write to the owned store once the wallet is saved.
+interface OwnedStart {
+    targets: OwnedTarget[];
+    entries: { identity: string, add: string[] }[];
+    // Whether the store held every list before the restore.
+    wasComplete: boolean;
+}
+
 export default class Keymaster implements KeymasterInterface {
     private passphrase: string;
     private gatekeeper: GatekeeperInterface;
@@ -312,6 +323,13 @@ export default class Keymaster implements KeymasterInterface {
     // identity: encrypting a *different* wallet finds the identity does not
     // match and re-derives, rather than reusing a stale key.
     private _hdkeyCache?: { hdkey: any, seed: Uint8Array, id: string | undefined };
+    // The owned-store keys of the seed they were derived from, and the asset
+    // of each entry opened under them.
+    private _ownedKeys?: { seed: Uint8Array, keys: OwnedKeys, opened: Map<string, string> };
+    // A rebuild of an incomplete owned store, while one runs.
+    private _ownedRebuild?: Promise<void>;
+    // Why the last migration of owned lists into the store failed, if it did.
+    private _ownedMigrationError?: string;
 
     constructor(options: KeymasterOptions) {
         if (!options || !options.gatekeeper || !options.gatekeeper.createDID) {
@@ -341,7 +359,7 @@ export default class Keymaster implements KeymasterInterface {
         this.cashu = new CashuWallet({
             gatekeeper: this.gatekeeper as unknown as CashuHost['gatekeeper'],
             mutateWallet: mutator => this.mutateWallet(mutator),
-            loadWallet: () => this.loadWallet(),
+            loadWallet: () => this.loadStoredWallet(),
             fetchIdInfo: (name, wallet) => this.fetchIdInfo(name, wallet),
             getSeed: wallet => this.getSeedFromCacheOrMnemonic(wallet),
             getCapabilities: async () => (await this.getNodeCapabilities()) as Record<string, unknown> | null,
@@ -368,6 +386,7 @@ export default class Keymaster implements KeymasterInterface {
             generateSaltedId: (vault, memberDID) => this.generateSaltedId(vault, memberDID),
         });
         this.didcomm = new DidComm(this, {
+            loadStoredWallet: () => this.loadStoredWallet(),
             gatekeeper: this.gatekeeper,
             cipher: this.cipher,
             getSeedFromCacheOrMnemonic: wallet => this.getSeedFromCacheOrMnemonic(wallet),
@@ -376,11 +395,13 @@ export default class Keymaster implements KeymasterInterface {
             requireNodeCapability: (capability, humanName) => this.requireNodeCapability(capability, humanName),
         });
         this.lightning = new Lightning(this, {
+            loadStoredWallet: () => this.loadStoredWallet(),
             gatekeeper: this.gatekeeper,
             mutateWallet: mutator => this.mutateWallet(mutator),
             requireNodeCapability: (capability, humanName) => this.requireNodeCapability(capability, humanName),
         });
         this.addresses = new Addresses(this, {
+            loadStoredWallet: () => this.loadStoredWallet(),
             mutateWallet: mutator => this.mutateWallet(mutator),
             isValidDID,
         });
@@ -392,6 +413,7 @@ export default class Keymaster implements KeymasterInterface {
         });
         this.groups = new Groups(this);
         this.nostr = new Nostr(this, {
+            loadStoredWallet: () => this.loadStoredWallet(),
             cipher: this.cipher,
             mutateWallet: mutator => this.mutateWallet(mutator),
         });
@@ -416,37 +438,96 @@ export default class Keymaster implements KeymasterInterface {
     private mutateWallet(
         mutator: (wallet: WalletFile) => void | Promise<void>
     ): Promise<void> {
-        return this.enqueue(async () => {
-            // Make sure _walletCache is set; refuses if there is no wallet to load
-            if (!this._walletCache) {
-                await this.loadWallet();
-            }
-
-            let saved: WalletFile | undefined;
-
-            await this.db.updateWallet(async (stored: StoredWallet) => {
-                const before = JSON.stringify(this._walletCache);
-                const decrypted: WalletFile = JSON.parse(before);
-
-                await mutator(decrypted);
-                const after = JSON.stringify(decrypted);
-
-                if (before === after) {
-                    return;
-                }
-
-                const reenc = await this.encryptWalletForStorage(decrypted);
-                Object.assign(stored as WalletEncFile, reenc);
-                saved = decrypted;
-            });
-
-            if (saved) {
-                this._walletCache = saved;
-            }
-        });
+        return this.enqueue(() => this.mutateInTurn(mutator));
     }
 
+    // mutateWallet for work that already holds its turn in the queue.
+    private async mutateInTurn(
+        mutator: (wallet: WalletFile) => void | Promise<void>
+    ): Promise<void> {
+        // Refuses if there is no wallet to load.
+        await this.loadStoredWalletInTurn();
+
+        let saved: WalletFile | undefined;
+
+        await this.db.updateWallet(async (stored: StoredWallet) => {
+            const before = JSON.stringify(this._walletCache);
+            const decrypted: WalletFile = JSON.parse(before);
+
+            await mutator(decrypted);
+            const after = JSON.stringify(decrypted);
+
+            if (before === after) {
+                return;
+            }
+
+            const reenc = await this.encryptWalletForStorage(decrypted);
+            Object.assign(stored as WalletEncFile, reenc);
+            saved = decrypted;
+        });
+
+        if (saved) {
+            this._walletCache = saved;
+        }
+    }
+
+    /**
+     * The wallet as it is handed out: version 2, with every identity's `owned`
+     * list. A wallet whose lists are in the owned store (version 3) gets them
+     * read from it, so this reads the whole store; everything inside the
+     * Keymaster uses the stored form instead.
+     */
     async loadWallet(): Promise<WalletFile> {
+        const wallet = await this.loadStoredWallet();
+        if (wallet.version !== 3) {
+            return wallet;
+        }
+        return this.walletWithOwned(wallet);
+    }
+
+    // A copy of a version 3 wallet as version 2, with each identity's list from
+    // the store. While the store is incomplete, or holds another seed's entries
+    // because the wallet is being replaced, the lists may be missing assets, so
+    // every identity is listed in the copy's `ownedIncomplete`: a wallet saved
+    // from it is then not taken to hold complete lists.
+    private async walletWithOwned(wallet: WalletFile): Promise<WalletFile> {
+        const store = this.db.owned;
+        if (wallet.version !== 3 || !store) {
+            return wallet;
+        }
+
+        const keys = await this.ownedKeysFor(wallet);
+        const copy: WalletFile = JSON.parse(JSON.stringify(wallet));
+        copy.version = 2;
+        for (const id of Object.values(copy.ids)) {
+            const owned = await this.listOwned(wallet, id.did);
+            if (owned.length > 0) {
+                id.owned = owned;
+            }
+        }
+
+        const state = await store.getOwnedState();
+        if (!state?.complete || state.fingerprint !== keys.fingerprint) {
+            const incomplete = new Set([...(copy.ownedIncomplete ?? []), ...Object.values(copy.ids).map(id => id.did)]);
+            if (incomplete.size > 0) {
+                copy.ownedIncomplete = Array.from(incomplete);
+            }
+        }
+        return copy;
+    }
+
+    // The wallet as the Keymaster keeps it. When it has to be read from the
+    // backend, that takes a turn in the queue, because loading may migrate
+    // the owned lists or empty a store of another seed.
+    private async loadStoredWallet(): Promise<WalletFile> {
+        if (this._walletCache) {
+            return this._walletCache;
+        }
+        return this.enqueue(() => this.loadStoredWalletInTurn());
+    }
+
+    // loadStoredWallet for work that already holds its turn.
+    private async loadStoredWalletInTurn(): Promise<WalletFile> {
         if (this._walletCache) {
             return this._walletCache;
         }
@@ -462,8 +543,269 @@ export default class Keymaster implements KeymasterInterface {
         }
 
         const decrypted = await this.decryptWallet(stored);
-        this._walletCache = await this.upgradeWallet(decrypted);
+        const upgraded = await this.upgradeWallet(decrypted);
+        this._walletCache = await this.settleOwned(upgraded);
         return this._walletCache;
+    }
+
+    private async ownedKeysFor(wallet: WalletFile): Promise<OwnedKeys> {
+        const seed = await this.getSeedFromCacheOrMnemonic(wallet);
+        if (this._ownedKeys?.seed !== seed) {
+            const keys = ownedKeys(seed);
+            const opened = this._ownedKeys?.keys.fingerprint === keys.fingerprint ? this._ownedKeys.opened : new Map<string, string>();
+            this._ownedKeys = { seed, keys, opened };
+        }
+        return this._ownedKeys.keys;
+    }
+
+    private async listOwned(wallet: WalletFile, identity: string): Promise<string[]> {
+        const keys = await this.ownedKeysFor(wallet);
+        return listOwnedAssets(this.db.owned!, keys, identity, this._ownedKeys!.opened);
+    }
+
+    // Pairs a wallet just loaded or saved with the owned store, in the turn
+    // that loaded or saved it, and returns the wallet to keep in memory.
+    //
+    // A version 2 wallet's lists are moved into the store. A version 3 wallet
+    // whose store has another seed's fingerprint, or none, gets the store
+    // emptied and marked incomplete, and a rebuild from the controller index.
+    // Either way, entries under an identity the wallet does not have are removed.
+    private async settleOwned(wallet: WalletFile): Promise<WalletFile> {
+        const store = this.db.owned;
+
+        if (!store) {
+            if (wallet.version === 3) {
+                // Only a backend with a store can hold the lists elsewhere.
+                // The lists of such a wallet are not here, so fixWallet is
+                // asked to rebuild every one.
+                wallet.version = 2;
+                const incomplete = new Set([...(wallet.ownedIncomplete ?? []), ...Object.values(wallet.ids).map(id => id.did)]);
+                if (incomplete.size > 0) {
+                    wallet.ownedIncomplete = Array.from(incomplete);
+                }
+            }
+            return wallet;
+        }
+
+        const keys = await this.ownedKeysFor(wallet);
+
+        if (wallet.version !== 3) {
+            return this.migrateOwned(wallet, keys);
+        }
+
+        let state = await store.getOwnedState();
+        if (state?.fingerprint !== keys.fingerprint) {
+            state = { fingerprint: keys.fingerprint, complete: false };
+            await store.clearOwned(state);
+        }
+        await this.dropStrayOwned(wallet, keys);
+        if (!state.complete) {
+            this.scheduleOwnedRebuild();
+        }
+        return wallet;
+    }
+
+    // Moves a version 2 wallet's lists into the store: every entry is written,
+    // the store is marked complete, and only then is the wallet saved without
+    // its lists, as version 3. A migration that fails leaves the version 2
+    // wallet in place, and the next load tries again; entries already written
+    // are found there and not written twice.
+    private async migrateOwned(wallet: WalletFile, keys: OwnedKeys): Promise<WalletFile> {
+        const store = this.db.owned!;
+
+        try {
+            const state = await store.getOwnedState();
+            const sameSeed = state?.fingerprint === keys.fingerprint;
+
+            if (sameSeed) {
+                // Merged into the store: entries of identities the wallet does
+                // not have are removed, and the lists of those it has are added.
+                await this.dropStrayOwned(wallet, keys);
+            }
+            else {
+                await store.clearOwned({ fingerprint: keys.fingerprint, complete: false });
+            }
+
+            for (const id of Object.values(wallet.ids)) {
+                if (id.owned && id.owned.length > 0) {
+                    await store.addOwned(id.owned.map(did => sealOwned(keys, id.did, did)));
+                }
+            }
+
+            // A store that already held this seed's entries holds every list
+            // only if the wallet's own lists are complete.
+            const complete = !sameSeed || !(wallet.ownedIncomplete?.length) || !!state?.complete;
+            await store.setOwnedState({ fingerprint: keys.fingerprint, complete });
+
+            const migrated: WalletFile = JSON.parse(JSON.stringify(wallet));
+            migrated.version = 3;
+            for (const id of Object.values(migrated.ids)) {
+                delete id.owned;
+            }
+
+            const ok = await this.db.saveWallet(await this.encryptWalletForStorage(migrated), true);
+            if (!ok) {
+                throw new KeymasterError('save wallet failed');
+            }
+
+            this._ownedMigrationError = undefined;
+            if (!complete) {
+                this.scheduleOwnedRebuild();
+            }
+            return migrated;
+        }
+        catch (error: any) {
+            this._ownedMigrationError = String(error?.message ?? error);
+            console.error(`Owned assets were not moved out of the wallet, which keeps its lists for now: ${this._ownedMigrationError}`);
+            return wallet;
+        }
+    }
+
+    // Removes the entries under every prefix that names none of the wallet's
+    // identities: those of identities the wallet no longer has.
+    private async dropStrayOwned(wallet: WalletFile, keys: OwnedKeys): Promise<void> {
+        const store = this.db.owned!;
+        const known = new Set(Object.values(wallet.ids).map(id => ownedPrefix(keys, id.did)));
+        for (const prefix of await store.listOwnedPrefixes()) {
+            if (!known.has(prefix)) {
+                await store.removeOwnedPrefix(prefix);
+            }
+        }
+    }
+
+    // Starts a rebuild of an incomplete store after the current turn, unless
+    // one is running. It is tried once; fixWallet tries again.
+    private scheduleOwnedRebuild(): void {
+        if (this._ownedRebuild) {
+            return;
+        }
+        this._ownedRebuild = (async () => {
+            await Promise.resolve();
+            try {
+                await this.rebuildOwnedStore();
+            }
+            catch {
+                // The store stays incomplete, which checkWallet reports.
+            }
+            finally {
+                this._ownedRebuild = undefined;
+            }
+        })();
+    }
+
+    // Adds every asset the controller index lists for each identity, one page
+    // per turn in the queue, and marks the store complete once every page of
+    // every identity has been read. Nothing is removed.
+    private async rebuildOwnedStore(): Promise<boolean> {
+        const wallet = await this.loadStoredWallet();
+        if (wallet.version !== 3 || !this.db.owned) {
+            return false;
+        }
+
+        const { fingerprint } = await this.ownedKeysFor(wallet);
+        const scanned = Object.values(wallet.ids).map(id => id.did);
+        let complete = true;
+        const written: boolean[] = [];
+
+        for (const identity of scanned) {
+            try {
+                await forEachControllerPage(this.gatekeeper, identity, async (assets) => {
+                    written.push(await this.enqueue(() => this.addIndexedAssets(identity, assets, fingerprint)));
+                });
+            }
+            catch {
+                complete = false;
+            }
+        }
+        // A page that could not be written leaves the store incomplete.
+        if (written.includes(false)) {
+            complete = false;
+        }
+
+        if (complete) {
+            complete = await this.enqueue(() => this.markOwnedComplete(fingerprint, new Set(scanned)));
+        }
+        return complete;
+    }
+
+    // Adds a page of the controller index to an identity's entries, leaving
+    // out assets whose deletion waits to be anchored. Nothing is written if
+    // the wallet was replaced meanwhile. Returns whether the page was written.
+    private async addIndexedAssets(identity: string, assets: string[], fingerprint: string): Promise<boolean> {
+        const wallet = await this.loadStoredWalletInTurn();
+        const store = this.db.owned;
+        if (wallet.version !== 3 || !store) {
+            return false;
+        }
+        const keys = await this.ownedKeysFor(wallet);
+        const id = Object.values(wallet.ids).find(info => info.did === identity);
+        if (keys.fingerprint !== fingerprint || !id) {
+            return false;
+        }
+        const revoking = new Set(id.revoking ?? []);
+        await store.addOwned(assets.filter(did => !revoking.has(did)).map(did => sealOwned(keys, identity, did)));
+        return true;
+    }
+
+    // Marks the store complete, unless the wallet was replaced or has an
+    // identity added since the rebuild read the identities it scanned: that
+    // identity's index was not read, so fixWallet or the next load does it.
+    private async markOwnedComplete(fingerprint: string, scanned: Set<string>): Promise<boolean> {
+        const wallet = await this.loadStoredWalletInTurn();
+        const store = this.db.owned;
+        if (wallet.version !== 3 || !store) {
+            return false;
+        }
+        if (Object.values(wallet.ids).some(id => !scanned.has(id.did))) {
+            return false;
+        }
+        const keys = await this.ownedKeysFor(wallet);
+        const state = await store.getOwnedState();
+        if (keys.fingerprint === fingerprint && state?.fingerprint === fingerprint) {
+            await store.setOwnedState({ fingerprint, complete: true });
+            return true;
+        }
+        return false;
+    }
+
+    // Whether the wallet's lists are in a store that does not hold all of them.
+    private async ownedStoreIncomplete(wallet: WalletFile): Promise<boolean> {
+        const store = this.db.owned;
+        if (wallet.version !== 3 || !store) {
+            return false;
+        }
+        const keys = await this.ownedKeysFor(wallet);
+        const state = await store.getOwnedState();
+        return !state?.complete || state.fingerprint !== keys.fingerprint;
+    }
+
+    // The assets an identity owns, sorted by DID: from the store for a version
+    // 3 wallet, from the identity's list otherwise.
+    private async ownedAssets(wallet: WalletFile, id: IDInfo): Promise<string[]> {
+        const store = this.db.owned;
+        if (wallet.version === 3 && store) {
+            return this.listOwned(wallet, id.did);
+        }
+        return Array.from(new Set(id.owned ?? [])).sort(compareDids);
+    }
+
+    // Writes changes to identities' entries. For a version 2 wallet the
+    // store holds only what a failed migration wrote, and only removals are
+    // written to it, so a removed asset is not written back from the store.
+    private async changeOwnedEntries(wallet: WalletFile, changes: { identity: string, add?: string[], remove?: string[] }[]): Promise<void> {
+        const store = this.db.owned;
+        if (!store) {
+            return;
+        }
+        const keys = await this.ownedKeysFor(wallet);
+        for (const { identity, add = [], remove = [] } of changes) {
+            if (remove.length > 0) {
+                await store.removeOwned(ownedPrefix(keys, identity), remove.map(did => ownedEntryKey(keys, identity, did)));
+            }
+            if (add.length > 0 && wallet.version === 3) {
+                await store.addOwned(add.map(did => sealOwned(keys, identity, did)));
+            }
+        }
     }
 
     /**
@@ -479,15 +821,16 @@ export default class Keymaster implements KeymasterInterface {
      */
     async loadOrCreateWallet(): Promise<WalletFile> {
         try {
-            return await this.loadWallet();
+            await this.loadStoredWallet();
         }
         catch (error) {
             if (!(error instanceof WalletNotFoundError)) {
                 throw error;
             }
+            await this.newWallet();
         }
 
-        return this.newWallet();
+        return this.loadWallet();
     }
 
     async saveWallet(
@@ -504,11 +847,20 @@ export default class Keymaster implements KeymasterInterface {
         // Decrypt if encrypted to verify passphrase and get decrypted form
         const decrypted = await this.decryptWallet(wallet);
         const upgraded: WalletFile = await this.upgradeWallet(decrypted);
+        if (upgraded.version === 3 && !this.db.owned) {
+            // Its owned lists are in the store of the backend it came from,
+            // so saved here it would have none.
+            throw new KeymasterError('A version 3 wallet keeps its owned assets in a store this backend does not have; export the wallet as version 2 and save that instead');
+        }
         let toStore: WalletEncFile = await this.encryptWalletForStorage(upgraded);
 
+        // The wallet is saved as it arrives, and only then paired with the
+        // owned store, in this same turn: a failed save leaves the old wallet
+        // and its store as they were.
         const ok = await this.db.saveWallet(toStore, overwrite);
         if (ok) {
-            this._walletCache = upgraded;
+            this._walletCache = undefined;
+            this._walletCache = await this.settleOwned(upgraded);
         }
         return ok;
     }
@@ -549,7 +901,7 @@ export default class Keymaster implements KeymasterInterface {
     }
 
     async decryptMnemonic(): Promise<string> {
-        const wallet = await this.loadWallet();
+        const wallet = await this.loadStoredWallet();
         return this.getMnemonicForDerivation(wallet);
     }
 
@@ -563,7 +915,7 @@ export default class Keymaster implements KeymasterInterface {
         }
 
         return this.enqueue(async () => {
-            const wallet: WalletFile = JSON.parse(JSON.stringify(await this.loadWallet()));
+            const wallet: WalletFile = JSON.parse(JSON.stringify(await this.loadStoredWalletInTurn()));
             const mnemonic = await decryptWithPassphrase(wallet.seed.mnemonicEnc!, this.passphrase);
             wallet.seed.mnemonicEnc = await encryptWithPassphrase(mnemonic, newPassphrase);
 
@@ -632,7 +984,7 @@ export default class Keymaster implements KeymasterInterface {
     }
 
     async checkWallet(): Promise<CheckWalletResult> {
-        const wallet = await this.loadWallet();
+        const wallet = await this.loadStoredWallet();
 
         let checked = 0;
         let unresolved = 0;
@@ -674,7 +1026,7 @@ export default class Keymaster implements KeymasterInterface {
         }
 
         for (const id of Object.values(wallet.ids)) {
-            for (const did of id.owned ?? []) {
+            for (const did of await this.ownedAssets(wallet, id)) {
                 const state = await this.ownedDidState(did, id.did);
 
                 if (state === 'deactivated') {
@@ -709,6 +1061,8 @@ export default class Keymaster implements KeymasterInterface {
             deleted,
             ownedElsewhere,
             ownedIncomplete: [...(wallet.ownedIncomplete ?? [])],
+            ownedStoreIncomplete: await this.ownedStoreIncomplete(wallet),
+            ...(this._ownedMigrationError !== undefined && { ownedMigrationError: this._ownedMigrationError }),
             backupSize: backupOperationSize(payload, controller, this.defaultRegistry),
             backupLimit: BACKUP_LIMIT,
         };
@@ -728,44 +1082,55 @@ export default class Keymaster implements KeymasterInterface {
         const idsKept: string[] = [];
         const ownedIncomplete: string[] = [];
 
-        await this.mutateWallet(async (wallet) => {
+        await this.enqueue(async () => {
+            const loaded = await this.loadStoredWalletInTurn();
+            const inStore = loaded.version === 3 && !!this.db.owned;
+            // Identities removed, whose entries go once the wallet is saved.
+            const removedIds: string[] = [];
+            // Entry changes, written after the wallet is saved.
+            const changes: { identity: string, add: string[], remove: string[] }[] = [];
+            let allRead = true;
 
-            for (const name of Object.keys(wallet.ids)) {
-                const state = await this.walletDidState(wallet.ids[name].did);
+            await this.mutateInTurn(async (wallet) => {
 
-                if (state === 'unresolved') {
-                    idsUnresolved++;
-                }
-                else if (state === 'deactivated') {
-                    if (hasCashuState(wallet.ids[name]) || hasLightningKeys(wallet.ids[name])) {
-                        idsKept.push(name);
-                        continue;
+                for (const name of Object.keys(wallet.ids)) {
+                    const state = await this.walletDidState(wallet.ids[name].did);
+
+                    if (state === 'unresolved') {
+                        idsUnresolved++;
                     }
-                    delete wallet.ids[name];
-                    idsRemoved++;
-                }
-            }
-
-            // DIDs of the identities whose controller index was read in full.
-            const indexRead = new Set<string>();
-
-            for (const id of Object.values(wallet.ids)) {
-                // Read once per identity per run. A failure is reported, and
-                // the next run tries again.
-                let indexed: string[] | undefined;
-                try {
-                    indexed = await readControllerIndex(this.gatekeeper, id.did);
-                    indexRead.add(id.did);
-                }
-                catch {
-                    ownedIncomplete.push(id.did);
+                    else if (state === 'deactivated') {
+                        if (hasCashuState(wallet.ids[name]) || hasLightningKeys(wallet.ids[name])) {
+                            idsKept.push(name);
+                            continue;
+                        }
+                        removedIds.push(wallet.ids[name].did);
+                        delete wallet.ids[name];
+                        idsRemoved++;
+                    }
                 }
 
-                // Removed here, so not added back from the index.
-                const rejected = new Set<string>();
-                if (id.owned) {
+                // DIDs of the identities whose controller index was read in full.
+                const indexRead = new Set<string>();
+
+                for (const id of Object.values(wallet.ids)) {
+                    // Read once per identity per run. A failure is reported, and
+                    // the next run tries again.
+                    let indexed: string[] | undefined;
+                    try {
+                        indexed = await readControllerIndex(this.gatekeeper, id.did);
+                        indexRead.add(id.did);
+                    }
+                    catch {
+                        ownedIncomplete.push(id.did);
+                        allRead = false;
+                    }
+
+                    const listed = inStore ? await this.ownedAssets(wallet, id) : (id.owned ?? []);
+                    // Removed here, so not added back from the index.
+                    const rejected = new Set<string>();
                     const kept: string[] = [];
-                    for (const did of id.owned) {
+                    for (const did of listed) {
                         const state = await this.ownedDidState(did, id.did);
 
                         if (state === 'deactivated') {
@@ -784,65 +1149,92 @@ export default class Keymaster implements KeymasterInterface {
                         }
                         kept.push(did);
                     }
-                    id.owned = kept;
-                }
 
-                if (indexed) {
-                    // An asset whose deletion waits to be anchored is still
-                    // listed by the index, but has already left `owned`.
-                    const owned = new Set(id.owned ?? []);
-                    const revoking = new Set(id.revoking ?? []);
-                    for (const did of indexed) {
-                        if (!owned.has(did) && !revoking.has(did) && !rejected.has(did)) {
-                            owned.add(did);
-                            ownedAdded++;
+                    const added: string[] = [];
+                    if (indexed) {
+                        // An asset whose deletion waits to be anchored is still
+                        // listed by the index, but has already left `owned`.
+                        const owned = new Set(kept);
+                        const revoking = new Set(id.revoking ?? []);
+                        for (const did of indexed) {
+                            if (!owned.has(did) && !revoking.has(did) && !rejected.has(did)) {
+                                owned.add(did);
+                                added.push(did);
+                                ownedAdded++;
+                            }
                         }
                     }
-                    if (owned.size > (id.owned?.length ?? 0)) {
-                        id.owned = Array.from(owned);
+
+                    if (inStore) {
+                        changes.push({ identity: id.did, add: added, remove: Array.from(rejected) });
+                    }
+                    else {
+                        // A removal also takes out any entry a failed migration
+                        // wrote, before the wallet is saved without the DID.
+                        await this.changeOwnedEntries(wallet, [{ identity: id.did, remove: Array.from(rejected) }]);
+                        if (id.owned || added.length > 0) {
+                            id.owned = [...kept, ...added];
+                        }
+                    }
+
+                    if (id.held) {
+                        const kept: string[] = [];
+                        for (const did of id.held) {
+                            const state = await this.walletDidState(did);
+
+                            if (state === 'deactivated') {
+                                heldRemoved++;
+                                continue;
+                            }
+                            if (state === 'unresolved') {
+                                heldUnresolved++;
+                            }
+                            kept.push(did);
+                        }
+                        id.held = kept;
                     }
                 }
 
-                if (id.held) {
-                    const kept: string[] = [];
-                    for (const did of id.held) {
-                        const state = await this.walletDidState(did);
+                if (wallet.aliases) {
+                    for (const alias of Object.keys(wallet.aliases)) {
+                        const state = await this.walletDidState(wallet.aliases[alias]);
 
                         if (state === 'deactivated') {
-                            heldRemoved++;
-                            continue;
+                            delete wallet.aliases[alias];
+                            aliasesRemoved++;
                         }
-                        if (state === 'unresolved') {
-                            heldUnresolved++;
+                        else if (state === 'unresolved') {
+                            aliasesUnresolved++;
                         }
-                        kept.push(did);
-                    }
-                    id.held = kept;
-                }
-            }
-
-            if (wallet.aliases) {
-                for (const alias of Object.keys(wallet.aliases)) {
-                    const state = await this.walletDidState(wallet.aliases[alias]);
-
-                    if (state === 'deactivated') {
-                        delete wallet.aliases[alias];
-                        aliasesRemoved++;
-                    }
-                    else if (state === 'unresolved') {
-                        aliasesUnresolved++;
                     }
                 }
-            }
 
-            if (wallet.ownedIncomplete) {
-                const dids = new Set(Object.values(wallet.ids).map(id => id.did));
-                const left = wallet.ownedIncomplete.filter(did => dids.has(did) && !indexRead.has(did));
-                if (left.length > 0) {
-                    wallet.ownedIncomplete = left;
+                if (wallet.ownedIncomplete) {
+                    const dids = new Set(Object.values(wallet.ids).map(id => id.did));
+                    const left = wallet.ownedIncomplete.filter(did => dids.has(did) && !indexRead.has(did));
+                    if (left.length > 0) {
+                        wallet.ownedIncomplete = left;
+                    }
+                    else {
+                        delete wallet.ownedIncomplete;
+                    }
                 }
-                else {
-                    delete wallet.ownedIncomplete;
+            });
+
+            const store = this.db.owned;
+            if (store) {
+                const wallet = await this.loadStoredWalletInTurn();
+                const keys = await this.ownedKeysFor(wallet);
+                // Saved without these identities first, so a stop between the
+                // two writes leaves entries that the next load removes.
+                for (const did of removedIds) {
+                    await store.removeOwnedPrefix(ownedPrefix(keys, did));
+                }
+                await this.changeOwnedEntries(wallet, changes);
+                // Every identity's index was read and added, which is what a
+                // rebuild of the store does.
+                if (inStore && allRead) {
+                    await store.setOwnedState({ fingerprint: keys.fingerprint, complete: true });
                 }
             }
         });
@@ -923,7 +1315,7 @@ export default class Keymaster implements KeymasterInterface {
     async backupWallet(registry = this.defaultRegistry, wallet?: WalletFile): Promise<string> {
 
         if (!wallet) {
-            wallet = await this.loadWallet();
+            wallet = await this.loadStoredWallet();
         }
 
         const keypair = await this.hdKeyPair();
@@ -971,6 +1363,7 @@ export default class Keymaster implements KeymasterInterface {
 
     async recoverWallet(did?: string): Promise<WalletFile> {
         let targets: OwnedTarget[];
+        let wasComplete = false;
 
         try {
             if (!did) {
@@ -998,32 +1391,44 @@ export default class Keymaster implements KeymasterInterface {
             const backup = this.cipher.decryptMessage(keypair.privateJwk, found.payload, keypair.publicJwk);
             let wallet = JSON.parse(backup);
 
-            await this.mutateWallet(async (current) => {
-                const previous: WalletFile = JSON.parse(JSON.stringify(current));
+            await this.enqueue(async () => {
+                const before = await this.loadStoredWalletInTurn();
+                const inStore = before.version === 3 && !!this.db.owned;
+                let started: OwnedStart;
 
-                if (isWalletFile(wallet)) {
-                    const mnemonic = await this.decryptMnemonic();
-                    // Backup might have a different mnemonic passphase so re-encrypt
-                    wallet.seed.mnemonicEnc = await encryptWithPassphrase(mnemonic, this.passphrase);
-                }
+                await this.mutateInTurn(async (current) => {
+                    const previous: WalletFile = JSON.parse(JSON.stringify(current));
 
-                // Clear all existing properties from the current wallet
-                // This ensures a clean slate before restoring the recovered wallet
-                for (const k in current) {
-                    delete current[k as keyof StoredWallet];
-                }
+                    if (isWalletFile(wallet)) {
+                        const mnemonic = await this.decryptMnemonic();
+                        // Backup might have a different mnemonic passphase so re-encrypt
+                        wallet.seed.mnemonicEnc = await encryptWithPassphrase(mnemonic, this.passphrase);
+                    }
 
-                // Decrypt the wallet if needed
-                wallet = isWalletEncFile(wallet) ? await this.decryptWalletFromStorage(wallet) : wallet;
+                    // Clear all existing properties from the current wallet
+                    // This ensures a clean slate before restoring the recovered wallet
+                    for (const k in current) {
+                        delete current[k as keyof StoredWallet];
+                    }
 
-                // Upgrade the recovered wallet to the latest version if needed
-                wallet = await this.upgradeWallet(wallet);
+                    // Decrypt the wallet if needed
+                    wallet = isWalletEncFile(wallet) ? await this.decryptWalletFromStorage(wallet) : wallet;
 
-                // Copy all properties from the recovered wallet into the cleared current wallet
-                // This effectively replaces the current wallet with the recovered one
-                Object.assign(current, wallet);
+                    // Upgrade the recovered wallet to the latest version if needed
+                    wallet = await this.upgradeWallet(wallet);
 
-                targets = this.startOwnedRebuild(current, Object.values(current.ids), previous);
+                    // Copy all properties from the recovered wallet into the cleared current wallet
+                    // This effectively replaces the current wallet with the recovered one
+                    Object.assign(current, wallet);
+                    // The recovered wallet keeps its lists where the current one does.
+                    current.version = inStore ? 3 : 2;
+
+                    started = await this.startOwnedRebuild(current, Object.values(current.ids), previous, inStore ? before : undefined);
+                });
+
+                targets = started!.targets;
+                wasComplete = started!.wasComplete;
+                await this.writeRestoredEntries(started!.entries);
             });
         }
         catch (error) {
@@ -1033,7 +1438,7 @@ export default class Keymaster implements KeymasterInterface {
 
         // The wallet is restored. Rebuilding `owned` records what it could not
         // read in `ownedIncomplete` instead of failing the recovery.
-        await this.finishOwnedRebuild(targets!);
+        await this.finishOwnedRebuild(targets!, wasComplete);
         return this.loadWallet();
     }
 
@@ -1041,14 +1446,37 @@ export default class Keymaster implements KeymasterInterface {
     // mutation that restores them. Until the rebuild finishes, each identity
     // lists every DID of its sources and is listed in `ownedIncomplete`, so
     // nothing is lost if it never does.
-    private startOwnedRebuild(wallet: WalletFile, restored: IDInfo[], previous: WalletFile): OwnedTarget[] {
+    //
+    // With `stored`, the wallet before the restore, the lists are in the owned
+    // store: an identity's current list is its entries, and a restored list
+    // is taken out of the wallet and returned, for writeRestoredEntries to add
+    // once the wallet is saved.
+    private async startOwnedRebuild(wallet: WalletFile, restored: IDInfo[], previous: WalletFile, stored?: WalletFile): Promise<OwnedStart> {
         const targets: OwnedTarget[] = [];
+        const entries: { identity: string, add: string[] }[] = [];
         const incomplete = new Set(wallet.ownedIncomplete ?? []);
+        let wasComplete = false;
+
+        if (stored && this.db.owned) {
+            // Marked incomplete before the wallet is saved, and complete again
+            // once the restored lists are written and the indexes read: a stop
+            // in between leaves a store that the next load rebuilds.
+            const keys = await this.ownedKeysFor(stored);
+            const state = await this.db.owned.getOwnedState();
+            wasComplete = !!state?.complete && state.fingerprint === keys.fingerprint;
+            await this.db.owned.setOwnedState({ fingerprint: keys.fingerprint, complete: false });
+        }
 
         for (const id of restored) {
             const current = Object.values(previous.ids ?? {}).find(info => this.didMatch(info.did, id.did));
-            const lists = [current?.owned ?? [], id.owned ?? []];
+            const currentList = stored ? await this.ownedAssets(stored, { ...id, did: current?.did ?? id.did }) : (current?.owned ?? []);
+            const lists = [currentList, id.owned ?? []];
             const provisional = Array.from(new Set(lists.flat()));
+
+            if (stored) {
+                entries.push({ identity: id.did, add: id.owned ?? [] });
+                delete id.owned;
+            }
 
             // Deletions started since the backup are still waiting, and the
             // index still lists those assets.
@@ -1057,11 +1485,13 @@ export default class Keymaster implements KeymasterInterface {
                 id.revoking = revoking;
             }
 
-            if (provisional.length > 0) {
-                id.owned = provisional;
-            }
-            else {
-                delete id.owned;
+            if (!stored) {
+                if (provisional.length > 0) {
+                    id.owned = provisional;
+                }
+                else {
+                    delete id.owned;
+                }
             }
 
             incomplete.add(id.did);
@@ -1071,12 +1501,24 @@ export default class Keymaster implements KeymasterInterface {
         if (incomplete.size > 0) {
             wallet.ownedIncomplete = Array.from(incomplete);
         }
-        return targets;
+        return { targets, entries, wasComplete };
+    }
+
+    // After a restore has been saved: removes the entries of identities the
+    // restored wallet does not have, and adds the restored lists, so the store
+    // holds every source until the rebuild finishes.
+    private async writeRestoredEntries(entries: { identity: string, add: string[] }[]): Promise<void> {
+        const wallet = await this.loadStoredWalletInTurn();
+        if (wallet.version !== 3 || !this.db.owned) {
+            return;
+        }
+        await this.dropStrayOwned(wallet, await this.ownedKeysFor(wallet));
+        await this.changeOwnedEntries(wallet, entries);
     }
 
     // The second half: read the controller index for each identity, check the
     // other sources against the node, and store the rebuilt lists.
-    private async finishOwnedRebuild(targets: OwnedTarget[]): Promise<void> {
+    private async finishOwnedRebuild(targets: OwnedTarget[], wasComplete: boolean): Promise<void> {
         const rebuilt = new Map<string, { index?: string[]; documents: Record<string, DidCidDocument | null> }>();
 
         for (const target of targets) {
@@ -1105,54 +1547,90 @@ export default class Keymaster implements KeymasterInterface {
             rebuilt.set(target.did, { index, documents });
         }
 
-        await this.mutateWallet((wallet) => {
-            const incomplete = new Set(wallet.ownedIncomplete ?? []);
+        await this.enqueue(async () => {
+            const loaded = await this.loadStoredWalletInTurn();
+            const inStore = loaded.version === 3 && !!this.db.owned;
+            const changes: { identity: string, add: string[], remove: string[] }[] = [];
+            let allRead = true;
 
-            for (const target of targets) {
-                const id = Object.values(wallet.ids).find(info => info.did === target.did);
-                const found = rebuilt.get(target.did);
-                if (!id || !found) {
-                    continue;
+            await this.mutateInTurn(async (wallet) => {
+                const incomplete = new Set(wallet.ownedIncomplete ?? []);
+
+                for (const target of targets) {
+                    const id = Object.values(wallet.ids).find(info => info.did === target.did);
+                    const found = rebuilt.get(target.did);
+                    if (!id || !found) {
+                        continue;
+                    }
+
+                    // Assets added to the identity while the rebuild ran are kept.
+                    const provisional = new Set(target.provisional);
+                    const listed = inStore ? await this.ownedAssets(wallet, id) : (id.owned ?? []);
+                    const added = listed.filter(did => !provisional.has(did));
+                    const owned = rebuildOwned(id.did, {
+                        index: found.index,
+                        lists: [...target.lists, added],
+                        documents: found.documents,
+                        revoking: id.revoking,
+                    });
+
+                    if (inStore) {
+                        const kept = new Set(owned);
+                        const present = new Set(listed);
+                        changes.push({
+                            identity: id.did,
+                            add: owned.filter(did => !present.has(did)),
+                            remove: listed.filter(did => !kept.has(did)),
+                        });
+                    }
+                    else if (owned.length > 0) {
+                        id.owned = owned;
+                    }
+                    else {
+                        delete id.owned;
+                    }
+
+                    if (found.index) {
+                        incomplete.delete(id.did);
+                    }
+                    else {
+                        allRead = false;
+                    }
                 }
 
-                // Assets added to the identity while the rebuild ran are kept.
-                const provisional = new Set(target.provisional);
-                const added = (id.owned ?? []).filter(did => !provisional.has(did));
-                const owned = rebuildOwned(id.did, {
-                    index: found.index,
-                    lists: [...target.lists, added],
-                    documents: found.documents,
-                    revoking: id.revoking,
-                });
-
-                if (owned.length > 0) {
-                    id.owned = owned;
+                if (incomplete.size > 0) {
+                    wallet.ownedIncomplete = Array.from(incomplete);
                 }
                 else {
-                    delete id.owned;
+                    delete wallet.ownedIncomplete;
                 }
+            });
 
-                if (found.index) {
-                    incomplete.delete(id.did);
+            if (inStore) {
+                const wallet = await this.loadStoredWalletInTurn();
+                await this.changeOwnedEntries(wallet, changes);
+                // The store holds every list once each restored identity's
+                // index was read, and every other identity's list was complete
+                // before. A list the index could not be read for is incomplete,
+                // and so is the store; fixWallet or the next load rebuilds it.
+                const restored = new Set(targets.map(target => target.did));
+                const covered = Object.values(wallet.ids).every(id => restored.has(id.did));
+                const keys = await this.ownedKeysFor(wallet);
+                const state = await this.db.owned!.getOwnedState();
+                if (state?.fingerprint === keys.fingerprint || !allRead) {
+                    await this.db.owned!.setOwnedState({ fingerprint: keys.fingerprint, complete: allRead && (wasComplete || covered) });
                 }
-            }
-
-            if (incomplete.size > 0) {
-                wallet.ownedIncomplete = Array.from(incomplete);
-            }
-            else {
-                delete wallet.ownedIncomplete;
             }
         });
     }
 
     async listIds(): Promise<string[]> {
-        const wallet = await this.loadWallet();
+        const wallet = await this.loadStoredWallet();
         return Object.keys(wallet.ids);
     }
 
     async getCurrentId(): Promise<string | undefined> {
-        const wallet = await this.loadWallet();
+        const wallet = await this.loadStoredWallet();
         return wallet.current;
     }
 
@@ -1179,7 +1657,7 @@ export default class Keymaster implements KeymasterInterface {
     async fetchIdInfo(id?: string, wallet?: WalletFile): Promise<IDInfo> {
         // Callers should pass in the wallet if they are going to modify and save it later
         if (!wallet) {
-            wallet = await this.loadWallet();
+            wallet = await this.loadStoredWallet();
         }
 
         let idInfo = null;
@@ -1215,7 +1693,7 @@ export default class Keymaster implements KeymasterInterface {
     }
 
     async hdKeyPair(): Promise<EcdsaJwkPair> {
-        const wallet = await this.loadWallet();
+        const wallet = await this.loadStoredWallet();
         const hdkey = await this.getHDKeyFromCacheOrMnemonic(wallet);
         return this.cipher.generateJwk(hdkey.privateKey!);
     }
@@ -1240,7 +1718,7 @@ export default class Keymaster implements KeymasterInterface {
     }
 
     async fetchKeyPair(name?: string): Promise<EcdsaJwkPair | null> {
-        const wallet = await this.loadWallet();
+        const wallet = await this.loadStoredWallet();
         const id = await this.fetchIdInfo(name);
         const hdkey = await this.getHDKeyFromCacheOrMnemonic(wallet);
         const doc = await this.resolveDID(id.did, { confirm: true });
@@ -1280,7 +1758,7 @@ export default class Keymaster implements KeymasterInterface {
         const aliased = alias !== undefined && alias !== null;
 
         if (aliased) {
-            const wallet = await this.loadWallet();
+            const wallet = await this.loadStoredWallet();
             this.validateAlias(alias, wallet, 'alias');
         }
 
@@ -1625,7 +2103,7 @@ export default class Keymaster implements KeymasterInterface {
     }
 
     private async decryptResolvedMessage(msgDoc: DidCidDocument): Promise<string> {
-        const wallet = await this.loadWallet();
+        const wallet = await this.loadStoredWallet();
         const id = await this.fetchIdInfo();
 
         const asset = msgDoc.didDocumentData;
@@ -2341,16 +2819,27 @@ export default class Keymaster implements KeymasterInterface {
         }
 
         if (settled.length > 0) {
-            await this.mutateWallet(async (wallet) => {
-                const info = await this.fetchIdInfo(id.did, wallet);
+            await this.enqueue(async () => {
+                // Back among the owned assets first, and only then out of
+                // `revoking`, so a stop between the two leaves it in one.
+                const loaded = await this.loadStoredWalletInTurn();
+                const inStore = loaded.version === 3 && !!this.db.owned;
+                if (inStore && restored.length > 0) {
+                    const info = await this.fetchIdInfo(id.did, loaded);
+                    await this.changeOwnedEntries(loaded, [{ identity: info.did, add: restored }]);
+                }
 
-                info.revoking = (info.revoking ?? []).filter(did => !settled.includes(did));
-                if (info.revoking.length === 0) {
-                    delete info.revoking;
-                }
-                if (restored.length > 0) {
-                    info.owned = Array.from(new Set([...(info.owned ?? []), ...restored]));
-                }
+                await this.mutateInTurn(async (wallet) => {
+                    const info = await this.fetchIdInfo(id.did, wallet);
+
+                    info.revoking = (info.revoking ?? []).filter(did => !settled.includes(did));
+                    if (info.revoking.length === 0) {
+                        delete info.revoking;
+                    }
+                    if (!inStore && restored.length > 0) {
+                        info.owned = Array.from(new Set([...(info.owned ?? []), ...restored]));
+                    }
+                });
             });
         }
 
@@ -2395,31 +2884,63 @@ export default class Keymaster implements KeymasterInterface {
         });
     }
 
+    // Writes one entry to the owned store, or for a version 2 wallet adds
+    // the DID to the identity's list.
     async addToOwned(
         did: string,
         owner?: string
     ): Promise<boolean> {
-        await this.mutateWallet(async (wallet) => {
-            const id = await this.fetchIdInfo(owner, wallet);
-            const owned = new Set(id.owned);
-            owned.add(did);
-            id.owned = Array.from(owned);
+        await this.enqueue(async () => {
+            const loaded = await this.loadStoredWalletInTurn();
+            const id = await this.fetchIdInfo(owner, loaded);
+
+            if (loaded.version === 3 && this.db.owned) {
+                await this.changeOwnedEntries(loaded, [{ identity: id.did, add: [did] }]);
+                return;
+            }
+
+            await this.mutateInTurn(async (wallet) => {
+                const info = await this.fetchIdInfo(owner, wallet);
+                const owned = new Set(info.owned);
+                owned.add(did);
+                info.owned = Array.from(owned);
+            });
         });
         return true;
     }
 
+    // Removes one entry from the owned store. For a version 2 wallet the entry
+    // a failed migration may have written is removed first, and then the
+    // wallet is saved without the DID: a stop between the two leaves the DID
+    // listed, so the removal has not taken effect, and one that completed is
+    // not undone by the next migration.
     async removeFromOwned(
         did: string,
         owner: string
     ): Promise<boolean> {
         let ownerFound = false;
-        await this.mutateWallet(async (wallet) => {
-            const id = await this.fetchIdInfo(owner, wallet);
-            if (!id.owned) {
+        await this.enqueue(async () => {
+            const loaded = await this.loadStoredWalletInTurn();
+            const id = await this.fetchIdInfo(owner, loaded);
+
+            if (loaded.version === 3 && this.db.owned) {
+                // As with a list: false when the identity owns nothing.
+                const keys = await this.ownedKeysFor(loaded);
+                ownerFound = (await this.db.owned.listOwned(ownedPrefix(keys, id.did))).length > 0;
+                await this.changeOwnedEntries(loaded, [{ identity: id.did, remove: [did] }]);
                 return;
             }
-            ownerFound = true;
-            id.owned = id.owned.filter(item => item !== did);
+
+            await this.changeOwnedEntries(loaded, [{ identity: id.did, remove: [did] }]);
+
+            await this.mutateInTurn(async (wallet) => {
+                const info = await this.fetchIdInfo(owner, wallet);
+                if (!info.owned) {
+                    return;
+                }
+                ownerFound = true;
+                info.owned = info.owned.filter(item => item !== did);
+            });
         });
         return ownerFound;
     }
@@ -2457,7 +2978,7 @@ export default class Keymaster implements KeymasterInterface {
             throw new InvalidDIDError();
         }
 
-        const wallet = await this.loadWallet();
+        const wallet = await this.loadStoredWallet();
 
         if (hasName(wallet.aliases, name)) {
             return wallet.aliases![name];
@@ -2638,9 +3159,11 @@ export default class Keymaster implements KeymasterInterface {
         return ok;
     }
 
-    async listAssets(owner?: string) {
-        const id = await this.fetchIdInfo(owner);
-        return id.owned || [];
+    // The identity's assets, sorted by DID.
+    async listAssets(owner?: string): Promise<string[]> {
+        const wallet = await this.loadStoredWallet();
+        const id = await this.fetchIdInfo(owner, wallet);
+        return this.ownedAssets(wallet, id);
     }
 
     // What any short text a wallet keeps has to be: something, no longer than
@@ -2732,7 +3255,7 @@ export default class Keymaster implements KeymasterInterface {
         options: { registry?: string } = {}
     ): Promise<Operation> {
         const { registry = this.defaultRegistry } = options;
-        const wallet = await this.loadWallet();
+        const wallet = await this.loadStoredWallet();
 
         name = this.validateAlias(name, wallet);
 
@@ -2762,22 +3285,35 @@ export default class Keymaster implements KeymasterInterface {
         };
     }
 
+    // The wallet is saved without the identity first, and its entries are
+    // removed afterwards. A stop between the two leaves entries under a prefix
+    // that matches no identity, which the next load removes.
     async removeId(name: string): Promise<boolean> {
-        await this.mutateWallet((wallet) => {
-            if (!hasName(wallet.ids, name)) {
-                throw new UnknownIDError();
-            }
-            // Its proofs are the funds themselves, and its journal the only
-            // record of paid quotes and outstanding tokens.
-            if (hasCashuState(wallet.ids[name])) {
-                throw new CashuStateError(`${name} holds ecash or open Cashu operations`);
-            }
-            if (hasLightningKeys(wallet.ids[name])) {
-                throw new LightningStateError(`${name} holds Lightning keys; remove its Lightning wallet first`);
-            }
-            delete wallet.ids[name];
-            if (wallet.current === name) {
-                wallet.current = Object.keys(wallet.ids)[0] || '';
+        await this.enqueue(async () => {
+            let removed: string | undefined;
+            await this.mutateInTurn((wallet) => {
+                if (!hasName(wallet.ids, name)) {
+                    throw new UnknownIDError();
+                }
+                // Its proofs are the funds themselves, and its journal the only
+                // record of paid quotes and outstanding tokens.
+                if (hasCashuState(wallet.ids[name])) {
+                    throw new CashuStateError(`${name} holds ecash or open Cashu operations`);
+                }
+                if (hasLightningKeys(wallet.ids[name])) {
+                    throw new LightningStateError(`${name} holds Lightning keys; remove its Lightning wallet first`);
+                }
+                removed = wallet.ids[name].did;
+                delete wallet.ids[name];
+                if (wallet.current === name) {
+                    wallet.current = Object.keys(wallet.ids)[0] || '';
+                }
+            });
+
+            const store = this.db.owned;
+            if (removed && store) {
+                const keys = await this.ownedKeysFor(await this.loadStoredWalletInTurn());
+                await store.removeOwnedPrefix(ownedPrefix(keys, removed));
             }
         });
         return true;
@@ -2809,7 +3345,7 @@ export default class Keymaster implements KeymasterInterface {
 
     async backupId(id?: string): Promise<boolean> {
         // Backs up current ID if id is not provided
-        const wallet = await this.loadWallet();
+        const wallet = await this.loadStoredWallet();
         const name = id || wallet.current;
         if (!name) {
             throw new InvalidParameterError('no current ID');
@@ -2844,6 +3380,7 @@ export default class Keymaster implements KeymasterInterface {
     async recoverId(did: string): Promise<string> {
         let name: string;
         let targets: OwnedTarget[];
+        let wasComplete = false;
 
         try {
             const keypair = await this.hdKeyPair();
@@ -2863,15 +3400,25 @@ export default class Keymaster implements KeymasterInterface {
             const data = JSON.parse(backup) as { name: string; id: IDInfo };
             name = data.name;
 
-            await this.mutateWallet((wallet) => {
-                if (hasName(wallet.ids, data.name)) {
-                    throw new KeymasterError(`${data.name} already exists in wallet`);
-                }
-                const previous: WalletFile = JSON.parse(JSON.stringify(wallet));
-                setName(wallet.ids, data.name, data.id);
-                wallet.current = data.name;
-                wallet.counter += 1;
-                targets = this.startOwnedRebuild(wallet, [data.id], previous);
+            await this.enqueue(async () => {
+                const before = await this.loadStoredWalletInTurn();
+                const inStore = before.version === 3 && !!this.db.owned;
+                let started: OwnedStart;
+
+                await this.mutateInTurn(async (wallet) => {
+                    if (hasName(wallet.ids, data.name)) {
+                        throw new KeymasterError(`${data.name} already exists in wallet`);
+                    }
+                    const previous: WalletFile = JSON.parse(JSON.stringify(wallet));
+                    setName(wallet.ids, data.name, data.id);
+                    wallet.current = data.name;
+                    wallet.counter += 1;
+                    started = await this.startOwnedRebuild(wallet, [data.id], previous, inStore ? before : undefined);
+                });
+
+                targets = started!.targets;
+                wasComplete = started!.wasComplete;
+                await this.writeRestoredEntries(started!.entries);
             });
         } catch (error: any) {
             if (error instanceof ArchonError) {
@@ -2883,7 +3430,7 @@ export default class Keymaster implements KeymasterInterface {
 
         // The identity is restored. Rebuilding `owned` records what it could
         // not read in `ownedIncomplete` instead of failing the recovery.
-        await this.finishOwnedRebuild(targets!);
+        await this.finishOwnedRebuild(targets!, wasComplete);
         return name;
     }
 
@@ -2955,7 +3502,7 @@ export default class Keymaster implements KeymasterInterface {
         } = {}
     ): Promise<Record<string, string>> {
         const { includeIDs = false } = options;
-        const wallet = await this.loadWallet();
+        const wallet = await this.loadStoredWallet();
         const aliases = { ...(wallet.aliases || {}) };
 
         if (includeIDs) {
@@ -2982,7 +3529,7 @@ export default class Keymaster implements KeymasterInterface {
     // agreement, 2' assertion. Signing keys stay on the BIP32 secp256k1 tree at
     // change=0, where their index is the rotation counter.
     async fetchAssertionKeyPair(name?: string): Promise<Ed25519JwkPair> {
-        const wallet = await this.loadWallet();
+        const wallet = await this.loadStoredWallet();
         const id = await this.fetchIdInfo(name, wallet);
         const seed = await this.getSeedFromCacheOrMnemonic(wallet);
         return this.cipher.deriveEd25519Jwk(seed, `m/44'/0'/${id.account}'/2'/0'`);
@@ -3188,7 +3735,7 @@ export default class Keymaster implements KeymasterInterface {
     }
 
     async getAlias(alias: string): Promise<string | null> {
-        const wallet = await this.loadWallet();
+        const wallet = await this.loadStoredWallet();
 
         if (hasName(wallet.aliases, alias)) {
             return wallet.aliases![alias];
@@ -3222,7 +3769,7 @@ export default class Keymaster implements KeymasterInterface {
     // Every retained derivation, unlike fetchKeyPair, which finds only the key the
     // DID document names now: a token may be locked to a key since rotated away.
     private async findPrivateKey(publicKeys: string[], name?: string): Promise<string | undefined> {
-        const wallet = await this.loadWallet();
+        const wallet = await this.loadStoredWallet();
         const id = await this.fetchIdInfo(name, wallet);
         const hdkey = await this.getHDKeyFromCacheOrMnemonic(wallet);
         // NUT-11 and BIP-340 work on the x-coordinate, so either parity prefix names
@@ -3561,21 +4108,20 @@ export default class Keymaster implements KeymasterInterface {
     }
 
     async listIssued(issuer?: string): Promise<string[]> {
-        const id = await this.fetchIdInfo(issuer);
+        const wallet = await this.loadStoredWallet();
+        const id = await this.fetchIdInfo(issuer, wallet);
         const issued = [];
 
-        if (id.owned) {
-            for (const did of id.owned) {
-                try {
-                    const credential = await this.decryptJSON(did);
+        for (const did of await this.ownedAssets(wallet, id)) {
+            try {
+                const credential = await this.decryptJSON(did);
 
-                    if (this.isVerifiableCredential(credential) &&
-                        credential.issuer === id.did) {
-                        issued.push(did);
-                    }
+                if (this.isVerifiableCredential(credential) &&
+                    credential.issuer === id.did) {
+                    issued.push(did);
                 }
-                catch (error) { }
             }
+            catch (error) { }
         }
 
         return issued;
@@ -4248,7 +4794,7 @@ export default class Keymaster implements KeymasterInterface {
     }
 
     private async decryptVault(vault: Vault) {
-        const wallet = await this.loadWallet();
+        const wallet = await this.loadStoredWallet();
         const id = await this.fetchIdInfo();
         const myMemberId = this.generateSaltedId(vault, id.did);
         const myVaultKey = vault.keys[myMemberId];
@@ -4484,7 +5030,7 @@ export default class Keymaster implements KeymasterInterface {
     }
 
     async listDmail(): Promise<Record<string, DmailItem>> {
-        const wallet = await this.loadWallet();
+        const wallet = await this.loadStoredWallet();
         const id = await this.fetchIdInfo(undefined, wallet);
         const list = id.dmail || {};
         const dmailList: Record<string, DmailItem> = {};
@@ -4842,7 +5388,7 @@ export default class Keymaster implements KeymasterInterface {
     }
 
     async importNotice(did: string): Promise<boolean> {
-        const wallet = await this.loadWallet();
+        const wallet = await this.loadStoredWallet();
         const id = await this.fetchIdInfo(undefined, wallet);
 
         if (id.notices && id.notices[did]) {
@@ -4977,6 +5523,7 @@ export default class Keymaster implements KeymasterInterface {
         return this.cleanupNotices();
     }
 
+    // Version 2, with every owned list, so it opens in any Keymaster.
     async exportEncryptedWallet(): Promise<WalletEncFile> {
         const wallet = await this.loadWallet();
         return this.encryptWalletForStorage(wallet);
@@ -5102,7 +5649,8 @@ export default class Keymaster implements KeymasterInterface {
             wallet.version = 2;
         }
 
-        if (wallet.version !== 2) {
+        // Version 3 keeps its owned lists in the owned store.
+        if (wallet.version !== 2 && wallet.version !== 3) {
             throw new KeymasterError("Unsupported wallet version.");
         }
 

@@ -415,10 +415,12 @@ describe('listGrants', () => {
         const second = await keymaster.createGrant(await requestOf({}, 'memeplex'));
         const third = await keymaster.createAsset({ handGrant: { client, label: 'made by hand' } }, { registry: 'hyperswarm' });
 
+        // Listed in the order of the identity's assets, which is by DID.
+        const byDid = (a: { did: string }, b: { did: string }) => a.did < b.did ? -1 : a.did > b.did ? 1 : 0;
         expect((await keymaster.listGrants()).map(({ did, app }) => ({ did, app }))).toStrictEqual([
             { did: first, app: 'example' }, { did: second, app: 'memeplex' }, { did: third, app: 'hand' },
-        ]);
-        expect((await keymaster.listGrants())[2])
+        ].sort(byDid));
+        expect((await keymaster.listGrants()).find(grant => grant.did === third))
             .toStrictEqual({ did: third, status: 'pending', app: 'hand', grant: { client, label: 'made by hand' }, registry: 'hyperswarm', created: true });
     });
 
@@ -479,12 +481,13 @@ describe('listGrants', () => {
             return resolve(did, options);
         });
 
+        const byDid = (a: { did: string }, b: { did: string }) => a.did < b.did ? -1 : a.did > b.did ? 1 : 0;
         expect((await keymaster.listGrants()).map(({ did, status }) => ({ did, status }))).toStrictEqual([
             { did: first, status: 'unresolved' },
             { did: asset, status: 'unresolved' },
             { did: second, status: 'pending' },
-        ]);
-        expect((await keymaster.listGrants())[0]).toStrictEqual({ did: first, status: 'unresolved' });
+        ].sort(byDid));
+        expect((await keymaster.listGrants()).find(grant => grant.did === first)).toStrictEqual({ did: first, status: 'unresolved' });
     });
 
     it('does not list a revoked grant, which listRevocations has', async () => {

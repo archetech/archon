@@ -215,7 +215,8 @@ This section records every place Archon uses a cryptographic algorithm: what it 
 | BIP340 Schnorr | `@noble/curves` | `coincurve` (libsecp256k1) | — |
 | Ed25519, X25519 | `@noble/curves` | `cryptography` | — |
 | Hashes, HMAC, PBKDF2 | `@noble/hashes` | `hashlib`, `hmac` | `multihash-codetable` (SHA-256) |
-| AES-GCM, AES-CBC, XChaCha20-Poly1305 | `@noble/ciphers` | `cryptography`; XChaCha20 is HChaCha20 written in `didcomm_crypto.py` over `ChaCha20Poly1305` | — |
+| AES-GCM, AES-CBC, ChaCha20-Poly1305, XChaCha20-Poly1305 | `@noble/ciphers` | `cryptography`; XChaCha20 is HChaCha20 written in `didcomm_crypto.py` over `ChaCha20Poly1305` | — |
+| HKDF | `@noble/hashes` | `cryptography` | — |
 | BIP32, BIP39, SLIP-0010 | `@scure/bip32`, `@scure/bip39`; SLIP-0010 in `packages/cipher/src/slip10.ts` | `bip-utils`, `mnemonic` | — |
 | JSON canonicalization (RFC 8785) | `canonicalize` | `rfc8785` | `serde_json_canonicalizer` |
 | CIDs | `multiformats` | — | `cid` |
@@ -326,6 +327,7 @@ Replacing the hash: CIDs name their hash in the multihash, but both Gatekeepers 
 - The mnemonic: PBKDF2-HMAC-SHA512 and AES-256-GCM, as described under [Mnemonic at rest](#mnemonic-at-rest) (`packages/cipher/src/passphrase.ts`; `encrypt_with_passphrase` in `crypto.py`).
 - The rest of the wallet (identities, aliases, imported `nsec`s, LNbits keys, Cashu proofs and counters): encrypted with the JWE construction above to the public key of the BIP32 master node `m` (`encryptWalletForStorage`, `decryptWalletFromStorage`; Py `encrypt_wallet_for_storage`, `decrypt_wallet`).
 - The storage backends (`packages/keymaster/src/db/`: JSON file, Redis, SQLite, MongoDB, browser `localStorage`, `chrome.storage.local`) add no encryption.
+- The owned store (assets each identity owns, kept outside the wallet by the JSON, SQLite, Redis, MongoDB and in-memory backends; `packages/keymaster/src/owned.ts`, `python/keymaster/src/keymaster/owned.py`). Four 32-byte keys are derived from the BIP39 seed with HKDF-SHA256, no salt, info `archon-keymaster-owned/<use>` for `fingerprint`, `identity`, `entry` and `value`. The store's fingerprint, an identity's prefix and an entry's key are the first 16 bytes of HMAC-SHA256 under their key, over `wallet`, the identity DID, and `<identity DID> <asset DID>`. An entry's value is the asset DID encrypted with ChaCha20-Poly1305 under the `value` key with a random 12-byte nonce, and the identity DID as associated data. No stored key or value contains a DID, and the passphrase changes none of the keys. Output: local. Replacing it: both Keymasters change together, and a store of the old form is emptied and rebuilt from the controller index, which happens already when the fingerprint does not match.
 - Wallet and identity backups are the same wallet data encrypted to the same master key, but published as asset DIDs (above), so they are public and permanent. The key they are encrypted to is always the master node's; the identity that controls the asset differs: the seed-bank DID (an agent whose key is the master node's key) for a wallet backup, and the identity itself for an identity backup.
 
 ### Wallet apps

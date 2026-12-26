@@ -258,7 +258,7 @@ describe('wallet-optional command policy', () => {
     const HANDLES_ITS_OWN_WALLET: Record<string, RegExp | null> = {
         'create-wallet': /loadOrCreateWallet\(/,
         'new-wallet': /newWallet\(/,
-        'create-id': /loadOrCreateWallet\(/,
+        'create-id': /provisionWallet\(/,
         'import-wallet': /newWallet\(/,
         'restore-wallet-file': /saveWallet\(/,
         'list-registries': null,
@@ -282,7 +282,7 @@ describe('wallet-optional command policy', () => {
     const PY_HANDLES_ITS_OWN_WALLET: Record<string, RegExp | null> = {
         'create-wallet': /load_or_create_wallet\(/,
         'new-wallet': /new_wallet\(/,
-        'create-id': /load_or_create_wallet\(/,
+        'create-id': /new_wallet\(/,
         'import-wallet': /new_wallet\(/,
         'restore-wallet-file': /save_wallet\(/,
         'list-registries': null,

@@ -100,15 +100,16 @@ def test_backup_leaves_the_live_wallet_and_cached_identity_unchanged(testbed):
     km = testbed.keymaster
     run(km.create_id("Bob"))
     asset = run(km.create_asset({"name": "thing"}))
-    cached = run(km.fetch_id_info("Bob"))
+    cached = deepcopy(run(km.fetch_id_info("Bob")))
 
     run(km.backup_wallet())
     run(km.backup_id("Bob"))
 
-    assert asset in cached["owned"]
+    # The wallet keeps its lists in the owned store, not in the IDInfo.
+    assert "owned" not in cached
     owned = run(km.load_wallet())["ids"]["Bob"]["owned"]
     # backup_id creates the backup store, an asset Bob owns.
-    assert owned[0] == asset
+    assert asset in owned
     assert len(owned) == 2
 
 
@@ -270,7 +271,7 @@ def test_recover_id_rebuilds_owned_from_the_index(testbed):
 
     run(km.remove_id("Bob"))
     assert run(km.recover_id(bob)) == "Bob"
-    assert sorted(run(km.fetch_id_info("Bob"))["owned"]) == sorted([asset, store])
+    assert run(km.list_assets("Bob")) == sorted([asset, store])
 
 
 def test_recover_id_restores_an_old_backup(testbed):
@@ -281,7 +282,7 @@ def test_recover_id_restores_an_old_backup(testbed):
     run(km.remove_id("Bob"))
 
     assert run(km.recover_id(bob)) == "Bob"
-    assert asset in run(km.fetch_id_info("Bob"))["owned"]
+    assert asset in run(km.list_assets("Bob"))
 
 
 def test_recover_id_without_the_index_reports_the_identity(testbed, monkeypatch):
@@ -320,7 +321,7 @@ def test_fix_wallet_adds_missing_drops_moved_and_keeps_unresolved(testbed):
         "ownedAdded": 2, "ownedElsewhere": 1, "ownedRemoved": 1, "ownedUnresolved": 1,
     }
     wallet = run(km.load_wallet())
-    assert wallet["ids"]["Bob"]["owned"] == [unknown, missing]
+    assert wallet["ids"]["Bob"]["owned"] == sorted([unknown, missing])
     assert wallet["ids"]["Carol"]["owned"] == [moved]
 
 
@@ -365,12 +366,12 @@ def test_fix_wallet_does_not_re_add_an_asset_whose_deletion_waits(testbed):
     run(km.create_id("Bob"))
     asset = run(km.create_asset({"name": "thing"}))
     wallet = deepcopy(run(km.load_wallet()))
-    wallet["ids"]["Bob"]["owned"] = []
     wallet["ids"]["Bob"]["revoking"] = [asset]
     run(km.save_wallet(wallet, overwrite=True))
+    run(km.remove_from_owned(asset, "Bob"))
 
     assert run(km.fix_wallet())["ownedAdded"] == 0
-    assert run(km.load_wallet())["ids"]["Bob"]["owned"] == []
+    assert run(km.list_assets("Bob")) == []
 
 
 def test_fix_wallet_adds_nothing_when_the_index_cannot_be_read(testbed, monkeypatch):
@@ -383,7 +384,7 @@ def test_fix_wallet_adds_nothing_when_the_index_cannot_be_read(testbed, monkeypa
     fixed = run(km.fix_wallet())
     assert fixed["ownedAdded"] == 0
     assert fixed["ownedIncomplete"] == [bob]
-    assert run(km.load_wallet())["ids"]["Bob"]["owned"] == []
+    assert run(km.list_assets("Bob")) == []
 
 
 def test_fix_wallet_removes_nothing_on_a_node_that_has_not_synced(testbed):

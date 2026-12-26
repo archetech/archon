@@ -57,7 +57,7 @@ def test_an_asset_whose_alias_is_refused_is_not_made():
 
     keymaster = SimpleNamespace(
         max_alias_length=32, default_registry="hyperswarm", gatekeeper=Gatekeeper(),
-        load_wallet=wallet, fetch_id_info=never,
+        _load_stored_wallet=wallet, fetch_id_info=never,
     )
     keymaster.validate_alias = lambda *args, **kwargs: Keymaster.validate_alias(keymaster, *args, **kwargs)
 

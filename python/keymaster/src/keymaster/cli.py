@@ -542,8 +542,12 @@ async def cmd_recover_wallet_did(km: Keymaster, args: argparse.Namespace) -> Non
 async def cmd_create_id(km: Keymaster, args: argparse.Namespace) -> None:
     opts = {"registry": args.registry} if args.registry else {}
     # create-id is allowed to run before a wallet exists, so it is one of the
-    # two commands that provision.
-    await km.load_or_create_wallet()
+    # two commands that provision. It reads the wallet without its owned
+    # assets, which load_or_create_wallet would hand back.
+    try:
+        await km.list_ids()
+    except WalletNotFoundError:
+        await km.new_wallet()
     print(await km.create_id(args.name, opts or None))
     # A wallet is created on demand, so any create-id may be the run that made
     # one. On stderr, so it cannot land in a piped DID.
@@ -2415,7 +2419,8 @@ async def _run(args: argparse.Namespace) -> int:
         # wallet's.
         if passphrase_source == "prompt":
             try:
-                await km.load_wallet()
+                # Opens the wallet without reading its owned assets.
+                await km.list_ids()
                 opens = True
             except WalletNotFoundError:
                 opens = True

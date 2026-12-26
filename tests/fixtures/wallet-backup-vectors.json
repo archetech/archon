@@ -421,7 +421,7 @@
       "owned": []
     },
     {
-      "description": "when the index cannot be read, the current list and the old backup's list are kept where vouched for",
+      "description": "when the index cannot be read, nothing is removed from the current list or the old backup's list",
       "controller": "did:cid:bagaaieraalice",
       "index": null,
       "lists": [
@@ -466,7 +466,8 @@
       "revoking": [],
       "owned": [
         "did:cid:bagaaierac1",
-        "did:cid:bagaaierac2"
+        "did:cid:bagaaierac2",
+        "did:cid:bagaaierao1"
       ]
     },
     {

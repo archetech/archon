@@ -36,6 +36,8 @@ import type Keymaster from './keymaster.js';
 
 // The private members of the Keymaster that the DIDComm code uses.
 export interface DidCommInternals {
+    // The wallet as the Keymaster keeps it, without reading the owned store.
+    loadStoredWallet: () => Promise<WalletFile>;
     readonly gatekeeper: GatekeeperInterface;
     readonly cipher: Cipher;
     getSeedFromCacheOrMnemonic(wallet: WalletFile): Promise<Uint8Array>;
@@ -57,7 +59,7 @@ export class DidComm {
     // the identity's account, so it survives backup and recovery with nothing
     // stored, and any SLIP-0010 wallet given the mnemonic finds the same key.
     async fetchDidCommKeyPair(name?: string): Promise<OkpJwkPair> {
-        const wallet = await this.keymaster.loadWallet();
+        const wallet = await this.internals.loadStoredWallet();
         const id = await this.keymaster.fetchIdInfo(name, wallet);
         const seed = await this.internals.getSeedFromCacheOrMnemonic(wallet);
         return this.internals.cipher.deriveX25519Jwk(seed, `m/44'/0'/${id.account}'/1'/0'`);

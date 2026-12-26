@@ -331,7 +331,7 @@ class CashuHost(Protocol):
     gatekeeper: Any
     _lock: Any
 
-    async def load_wallet(self) -> dict[str, Any]: ...
+    async def _load_stored_wallet(self) -> dict[str, Any]: ...
     async def _save_loaded_wallet(self, wallet: dict[str, Any], overwrite: bool = True) -> bool: ...
     async def fetch_id_info(self, identifier: str | None = None, wallet: dict[str, Any] | None = None) -> dict[str, Any]: ...
     async def _bip39_seed(self, wallet: dict[str, Any] | None = None) -> bytes: ...
@@ -388,14 +388,14 @@ class CashuWallet:
     async def _mutate(self, mutator: Callable[[dict[str, Any]], Awaitable[Any]]) -> Any:
         # On a copy, so a refusal part way through leaves the wallet as it was.
         async with self.host._lock:
-            wallet = deepcopy(await self.host.load_wallet())
+            wallet = deepcopy(await self.host._load_stored_wallet())
             result = await mutator(wallet)
             await self.host._save_loaded_wallet(wallet, overwrite=True)
             return result
 
     # The node's mint when the identity has it, else its only mint.
     async def _context(self, mint: str | None, name: str | None) -> _MintContext:
-        id_info = await self.host.fetch_id_info(name, await self.host.load_wallet())
+        id_info = await self.host.fetch_id_info(name, await self.host._load_stored_wallet())
         mints = _mints(id_info)
         # A mint named here is reported by name, so a first token says which mint it needs.
         if not mints and not mint:
@@ -416,7 +416,7 @@ class CashuWallet:
         return _MintContext(id_info["did"], url, self._client_for(url, mints[url]))
 
     async def _bound_identity(self, name: str | None) -> str:
-        return (await self.host.fetch_id_info(name, await self.host.load_wallet()))["did"]
+        return (await self.host.fetch_id_info(name, await self.host._load_stored_wallet()))["did"]
 
     async def _entry_of(self, wallet: dict[str, Any], ctx: _MintContext) -> dict[str, Any]:
         id_info = await self.host.fetch_id_info(ctx.name, wallet)
@@ -426,7 +426,7 @@ class CashuWallet:
         return entry
 
     async def _read_op(self, ctx: _MintContext, op_id: str) -> dict[str, Any] | None:
-        entry = await self._entry_of(await self.host.load_wallet(), ctx)
+        entry = await self._entry_of(await self.host._load_stored_wallet(), ctx)
         return next((op for op in entry.get("operations") or [] if op["id"] == op_id), None)
 
     @staticmethod
@@ -468,7 +468,7 @@ class CashuWallet:
         state["free"] = merged
 
     async def _output_data(self, op: dict[str, Any]) -> tuple[list[tuple[str, int]], list[dict[str, Any]]]:
-        seed = await self.host._bip39_seed(await self.host.load_wallet())
+        seed = await self.host._bip39_seed(await self.host._load_stored_wallet())
         data: list[tuple[str, int]] = []
         blinded: list[dict[str, Any]] = []
         for output in op["outputs"]:
@@ -649,7 +649,7 @@ class CashuWallet:
 
     async def _scan_keyset(self, ctx: _MintContext, keyset_id: str) -> tuple[list[dict[str, Any]], int, set[int]]:
         """NUT-13 recovery of one keyset: stops after three empty batches of 100."""
-        seed = await self.host._bip39_seed(await self.host.load_wallet())
+        seed = await self.host._bip39_seed(await self.host._load_stored_wallet())
         proofs: list[dict[str, Any]] = []
         signed: set[int] = set()
         highest = -1
@@ -1058,7 +1058,7 @@ class CashuWallet:
         """Settles the mint's open records for the identity. Unpaid mint quotes
         stay open without counting against anything. One record's failure does not
         block the rest, or the operation that asked for settlement."""
-        entry = await self._entry_of(await self.host.load_wallet(), ctx)
+        entry = await self._entry_of(await self.host._load_stored_wallet(), ctx)
         settled = 0
         remaining = 0
         for op_id in [op["id"] for op in entry.get("operations") or []]:
@@ -1180,7 +1180,7 @@ class CashuWallet:
         return True
 
     async def list_cashu_mints(self, name: str | None = None) -> list[dict[str, Any]]:
-        id_info = await self.host.fetch_id_info(name, await self.host.load_wallet())
+        id_info = await self.host.fetch_id_info(name, await self.host._load_stored_wallet())
         node = self._node_url()
         described = []
         for url, entry in _mints(id_info).items():
@@ -1203,7 +1203,7 @@ class CashuWallet:
         }
 
     async def get_cashu_balance(self, mint: str | None = None, name: str | None = None) -> dict[str, Any]:
-        id_info = await self.host.fetch_id_info(name, await self.host.load_wallet())
+        id_info = await self.host.fetch_id_info(name, await self.host._load_stored_wallet())
         mints = _mints(id_info)
         if not mints:
             raise CashuNotConfiguredError(f"No Cashu mints configured for {id_info['did']}")
@@ -1219,7 +1219,7 @@ class CashuWallet:
         return {**total, "mints": breakdown}
 
     async def _scoped_entries(self, mint: str | None, name: str | None) -> list[tuple[str, dict[str, Any]]]:
-        id_info = await self.host.fetch_id_info(name, await self.host.load_wallet())
+        id_info = await self.host.fetch_id_info(name, await self.host._load_stored_wallet())
         mints = _mints(id_info)
         if mint:
             url = normalize_mint_url(mint)
@@ -1309,7 +1309,7 @@ class CashuWallet:
 
     async def claim_cashu_mint_quote(self, quote_id: str, mint: str | None = None, name: str | None = None) -> dict[str, Any]:
         ctx = await self._context(mint, name)
-        entry = await self._entry_of(await self.host.load_wallet(), ctx)
+        entry = await self._entry_of(await self.host._load_stored_wallet(), ctx)
         op = next((item for item in entry.get("operations") or [] if item["kind"] == "mint" and item["quote"] == quote_id), None)
         if op is None:
             raise _invalid("quote")
@@ -1583,7 +1583,7 @@ class CashuWallet:
 
     async def _request_mint(self, mints: list[str], name: str | None) -> tuple[str, str | None]:
         """The first of a request's mints the identity has."""
-        id_info = await self.host.fetch_id_info(name, await self.host.load_wallet())
+        id_info = await self.host.fetch_id_info(name, await self.host._load_stored_wallet())
         held = _mints(id_info)
         return id_info["did"], next((url for url in mints if url in held), None)
 
@@ -1735,7 +1735,7 @@ class CashuWallet:
 
     async def list_cashu_messages(self, name: str | None = None) -> list[dict[str, Any]]:
         identity = await self._bound_identity(name)
-        id_info = await self.host.fetch_id_info(identity, await self.host.load_wallet())
+        id_info = await self.host.fetch_id_info(identity, await self.host._load_stored_wallet())
         mints = _mints(id_info)
         result: list[dict[str, Any]] = []
         for item in await self._token_messages(identity):
@@ -1814,7 +1814,7 @@ class CashuWallet:
 
                 # Seen before: a resend, or a redemption from an earlier call. Settling
                 # above has finished it if it can be, and otherwise its record holds it.
-                wallet = await self.host.load_wallet()
+                wallet = await self.host._load_stored_wallet()
                 id_info = await self.host.fetch_id_info(identity, wallet)
                 if (id_info.get("cashuInbox") or {}).get(key):
                     entry = await self._entry_of(wallet, ctx)
@@ -1873,7 +1873,7 @@ class CashuWallet:
         try:
             keyset, keysets = await self._active_keyset(ctx)
             inactive = {item["id"] for item in keysets if not item.get("active")}
-            proofs = (await self._entry_of(await self.host.load_wallet(), ctx))["proofs"]
+            proofs = (await self._entry_of(await self.host._load_stored_wallet(), ctx))["proofs"]
             inputs = [proof for proof in proofs if proof["id"] in inactive]
             value = _sum_proofs(inputs) - _fee_for(inputs, keysets)
             # Worth no more than the fee to move them, they stay where they are.
@@ -1897,7 +1897,7 @@ class CashuWallet:
     async def _drop_spent(self, ctx: _MintContext) -> int:
         """Proofs spent elsewhere, as by another copy of the wallet, otherwise stay in
         the balance until an operation selects them and fails."""
-        proofs = (await self._entry_of(await self.host.load_wallet(), ctx))["proofs"]
+        proofs = (await self._entry_of(await self.host._load_stored_wallet(), ctx))["proofs"]
         try:
             states = await ctx.client.states([cc.proof_y(proof["secret"]) for proof in proofs])
         except (CashuMintError, CashuUnavailableError):

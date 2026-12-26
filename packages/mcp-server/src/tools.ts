@@ -80,9 +80,10 @@ const MemeplexIdentity = z.string().optional().describe('The name or DID of the 
 // keymaster's isWalletEncFile/isWalletFile guards (db/typeGuards.ts) are what actually gate
 // a restore, and they are the contract mirrored here -- not the WalletFile type, which
 // disagrees with them (it marks `version` optional; the guards require it). Both guards
-// demand version 1|2 and seed.mnemonicEnc, so requiring those rejects at the boundary
-// exactly what keymaster would reject with "Unsupported wallet version.".
-const WalletVersionSchema = z.union([z.literal(1), z.literal(2)]);
+// demand version 1|2|3 and seed.mnemonicEnc, so requiring those rejects at the boundary
+// exactly what keymaster would reject with "Unsupported wallet version.". Version 3 is
+// a wallet whose owned lists are kept in the backend's owned store.
+const WalletVersionSchema = z.union([z.literal(1), z.literal(2), z.literal(3)]);
 const SeedSchema = z.object({
     mnemonicEnc: z.object({ salt: z.string(), iv: z.string(), data: z.string() }).passthrough(),
 }).passthrough();
@@ -200,6 +201,8 @@ const CheckWalletOutputSchema = z.object({
     deleted: z.number(),
     ownedElsewhere: z.number().optional(),
     ownedIncomplete: z.array(z.string()).optional(),
+    ownedStoreIncomplete: z.boolean().optional(),
+    ownedMigrationError: z.string().optional(),
     backupSize: z.number().optional(),
     backupLimit: z.number().optional(),
 }).passthrough();
@@ -435,7 +438,7 @@ export const ARCHON_MCP_TOOL_DEFINITIONS: ArchonToolDefinition[] = [
     tool({ name: 'archon_create_wallet', cliCommand: 'create-wallet', description: 'Create or load the local wallet.', schema: EmptySchema, mutates: true, handler: runtime => requireKeymaster(runtime).loadOrCreateWallet() }),
     tool({ name: 'archon_new_wallet', cliCommand: 'new-wallet', description: 'Create a new local wallet, replacing the existing wallet.', schema: ConfirmSchema, mutates: true, handler: runtime => requireKeymaster(runtime).newWallet('', true) }),
     tool({ name: 'archon_change_passphrase', cliCommand: 'change-passphrase', description: 'Re-encrypt the local wallet with a new passphrase.', schema: z.object({ newPassphrase: z.string() }).merge(ConfirmSchema), mutates: true, handler: (runtime, { newPassphrase }) => requireKeymaster(runtime).changePassphrase(newPassphrase) }),
-    tool({ name: 'archon_check_wallet', cliCommand: 'check-wallet', description: 'Check that the DIDs in the local wallet resolve. Counts DIDs that resolve as deactivated (deleted) apart from DIDs that did not resolve (unresolved), which may only mean the Gatekeeper is unreachable or has not synced. Also counts owned DIDs now controlled by another DID (ownedElsewhere), lists identities whose owned assets may be incomplete after a recovery (ownedIncomplete), and gives the size a wallet backup would have against the limit (backupSize, backupLimit).', schema: EmptySchema, outputSchema: CheckWalletOutputSchema, handler: runtime => requireKeymaster(runtime).checkWallet() }),
+    tool({ name: 'archon_check_wallet', cliCommand: 'check-wallet', description: 'Check that the DIDs in the local wallet resolve. Counts DIDs that resolve as deactivated (deleted) apart from DIDs that did not resolve (unresolved), which may only mean the Gatekeeper is unreachable or has not synced. Also counts owned DIDs now controlled by another DID (ownedElsewhere), lists identities whose owned assets may be incomplete after a recovery (ownedIncomplete), reports whether the owned store is still being rebuilt (ownedStoreIncomplete) and why moving the owned lists into it failed (ownedMigrationError), and gives the size a wallet backup would have against the limit (backupSize, backupLimit).', schema: EmptySchema, outputSchema: CheckWalletOutputSchema, handler: runtime => requireKeymaster(runtime).checkWallet() }),
     tool({ name: 'archon_fix_wallet', cliCommand: 'fix-wallet', description: 'Remove identities, owned and held DIDs, and aliases whose DIDs resolve as deactivated from the local wallet, and owned DIDs now controlled by another DID. Entries whose DIDs do not resolve are kept and counted in the *Unresolved fields. Adds the assets the controller index lists for each identity that are missing from its owned list (ownedAdded); identities whose index could not be read are listed in ownedIncomplete.', schema: ConfirmSchema, outputSchema: FixWalletOutputSchema, mutates: true, handler: runtime => requireKeymaster(runtime).fixWallet() }),
     tool({ name: 'archon_import_wallet', cliCommand: 'import-wallet', description: 'Create a new wallet from a recovery phrase.', schema: z.object({ recoveryPhrase: z.string() }).merge(ConfirmSchema), mutates: true, handler: (runtime, { recoveryPhrase }) => requireKeymaster(runtime).newWallet(recoveryPhrase, true) }),
     tool({ name: 'archon_show_wallet', cliCommand: 'show-wallet', description: 'Show the decrypted local wallet.', schema: RevealSchema, handler: runtime => requireKeymaster(runtime).loadWallet() }),

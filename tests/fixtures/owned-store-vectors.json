@@ -1,0 +1,56 @@
+{
+  "description": "Keys, entries and a JSON log of the owned store (keymaster owned.ts, owned.py). Values use fixed nonces so both ports can check them byte for byte.",
+  "mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+  "seed": "5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc19a5ac40b389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4",
+  "fingerprint": "ad36e452e220bb0e318fce3ce666f12b",
+  "entries": [
+    {
+      "identity": "did:cid:bagaaieraalicealicealicealicealicealicealicealicealicea",
+      "asset": "did:cid:bagaaieraasset1asset1asset1asset1asset1asset1asset1asset",
+      "prefix": "0d935fc75e3630c46bcdf1bcd808a5a6",
+      "entry": "9d7f32a8968c41c205be43dd8faf3013",
+      "value": "AQEBAQEBAQEBAQEBg-nKHmgVCrj9lAwhQr79lNr0rWtMVE5FnkqT68PTUV3aawqov7adTtFyxzE9YgBJ0vbGZREHnJTJ08Ks5BxnUHh-c_nf5QXmWPy4Xurt1mI"
+    },
+    {
+      "identity": "did:cid:bagaaieraalicealicealicealicealicealicealicealicealicea",
+      "asset": "did:cid:bagaaieraasset2asset2asset2asset2asset2asset2asset2asset",
+      "prefix": "0d935fc75e3630c46bcdf1bcd808a5a6",
+      "entry": "75c7c32c7bd5fc964a82e0d4ab7a448a",
+      "value": "AgICAgICAgICAgICy7FuMFRSN5M-Zynze3G4XQdY_Xm7c0KbmDsS4VF7HCRACrs0qYvE_v1WNpJjki-yG-xEr-BvK8_hBKEayeqa3GX3TV4xeohr5LTsbQaHKyE"
+    },
+    {
+      "identity": "did:cid:bagaaierabobbobbobbobbobbobbobbobbobbobbobbobbobbobbobbobb",
+      "asset": "did:cid:bagaaieraasset1asset1asset1asset1asset1asset1asset1asset",
+      "prefix": "7c694ddfe49c5acbededb2f9dfcd745e",
+      "entry": "30116920d6387b0a578efa734b2b6337",
+      "value": "AwMDAwMDAwMDAwMDLYprOVENibZH57rf575knsqxUhfyPZGMSWdOubjZ2XHINUttRQK5gZx-HT7QmyDsYFhc59WgQovx_AXO0vz1ZUjvfbJ9TypfV_PmH_w5orw"
+    }
+  ],
+  "log": {
+    "description": "A log with a removal, a later re-add, a dropped identity, a superseded state and a last record cut short. Read, it holds the listed entries and state.",
+    "lines": [
+      "{\"state\":{\"fingerprint\":\"ad36e452e220bb0e318fce3ce666f12b\",\"complete\":false}}",
+      "{\"add\":[\"0d935fc75e3630c46bcdf1bcd808a5a6\",\"9d7f32a8968c41c205be43dd8faf3013\",\"AQEBAQEBAQEBAQEBg-nKHmgVCrj9lAwhQr79lNr0rWtMVE5FnkqT68PTUV3aawqov7adTtFyxzE9YgBJ0vbGZREHnJTJ08Ks5BxnUHh-c_nf5QXmWPy4Xurt1mI\"]}",
+      "{\"add\":[\"0d935fc75e3630c46bcdf1bcd808a5a6\",\"75c7c32c7bd5fc964a82e0d4ab7a448a\",\"AgICAgICAgICAgICy7FuMFRSN5M-Zynze3G4XQdY_Xm7c0KbmDsS4VF7HCRACrs0qYvE_v1WNpJjki-yG-xEr-BvK8_hBKEayeqa3GX3TV4xeohr5LTsbQaHKyE\"]}",
+      "{\"add\":[\"7c694ddfe49c5acbededb2f9dfcd745e\",\"30116920d6387b0a578efa734b2b6337\",\"AwMDAwMDAwMDAwMDLYprOVENibZH57rf575knsqxUhfyPZGMSWdOubjZ2XHINUttRQK5gZx-HT7QmyDsYFhc59WgQovx_AXO0vz1ZUjvfbJ9TypfV_PmH_w5orw\"]}",
+      "{\"remove\":[\"0d935fc75e3630c46bcdf1bcd808a5a6\",\"75c7c32c7bd5fc964a82e0d4ab7a448a\"]}",
+      "{\"state\":{\"fingerprint\":\"ad36e452e220bb0e318fce3ce666f12b\",\"complete\":true}}",
+      "{\"add\":[\"0d935fc75e3630c46bcdf1bcd808a5a6\",\"75c7c32c7bd5fc964a82e0d4ab7a448a\",\"AgICAgICAgICAgICy7FuMFRSN5M-Zynze3G4XQdY_Xm7c0KbmDsS4VF7HCRACrs0qYvE_v1WNpJjki-yG-xEr-BvK8_hBKEayeqa3GX3TV4xeohr5LTsbQaHKyE\"]}",
+      "{\"drop\":\"7c694ddfe49c5acbededb2f9dfcd745e\"}"
+    ],
+    "cutShort": "{\"add\":[\"abc\",\"def\",",
+    "state": {
+      "fingerprint": "ad36e452e220bb0e318fce3ce666f12b",
+      "complete": true
+    },
+    "owned": {
+      "did:cid:bagaaieraalicealicealicealicealicealicealicealicealicea": [
+        "did:cid:bagaaieraasset1asset1asset1asset1asset1asset1asset1asset",
+        "did:cid:bagaaieraasset2asset2asset2asset2asset2asset2asset2asset"
+      ]
+    },
+    "prefixes": [
+      "0d935fc75e3630c46bcdf1bcd808a5a6"
+    ]
+  }
+}

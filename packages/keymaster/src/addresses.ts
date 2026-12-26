@@ -20,6 +20,8 @@ const ADDRESS_CHALLENGE_RESPONSE_DELAY_MS = 1000;
 // The private member of the Keymaster and the helper of its module that the
 // address code uses.
 export interface AddressInternals {
+    // The wallet as the Keymaster keeps it, without reading the owned store.
+    loadStoredWallet: () => Promise<WalletFile>;
     mutateWallet(mutator: (wallet: WalletFile) => void | Promise<void>): Promise<void>;
     isValidDID(did: string): boolean;
 }
@@ -227,7 +229,7 @@ export class Addresses {
     }
 
     async listAddresses(): Promise<Record<string, AddressInfo>> {
-        const wallet = await this.keymaster.loadWallet();
+        const wallet = await this.internals.loadStoredWallet();
 
         if (!wallet.current) {
             return {};
