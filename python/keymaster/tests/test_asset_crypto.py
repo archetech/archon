@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -44,6 +45,18 @@ def test_transfer_asset_moves_ownership_between_ids(testbed):
     docs = run(testbed.keymaster.resolve_did(did))
     assert docs["didDocument"]["controller"] == alice
     assert run(testbed.keymaster.list_assets("Alice")) == [did]
+    assert run(testbed.keymaster.list_assets("Bob")) == []
+
+
+def test_transfer_asset_does_not_add_an_asset_with_valid_until_to_owned(testbed):
+    alice = run(testbed.keymaster.create_id("Alice"))
+    run(testbed.keymaster.create_id("Bob"))
+    valid_until = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat().replace("+00:00", "Z")
+    did = run(testbed.keymaster.create_asset({"name": "asset"}, {"validUntil": valid_until}))
+
+    assert run(testbed.keymaster.transfer_asset(did, alice)) is True
+    assert run(testbed.keymaster.resolve_did(did))["didDocument"]["controller"] == alice
+    assert run(testbed.keymaster.list_assets("Alice")) == []
     assert run(testbed.keymaster.list_assets("Bob")) == []
 
 

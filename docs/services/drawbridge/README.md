@@ -219,6 +219,7 @@ each route's contract.
 | `POST` | `/api/v1/dids` |
 | `POST` | `/api/v1/dids/export` |
 | `GET` | `/api/v1/versions/:versionId` (refuses resolution query params with `invalidOptions`, as the Gatekeeper does) |
+| `GET` | `/api/v1/controllers/:did/assets` (passes `after` and `limit` on for the Gatekeeper to check) |
 | `POST/GET` | `/api/v1/ipfs/json[/:cid]` (every answer of the GET has `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`) |
 | `POST/GET` | `/api/v1/ipfs/text[/:cid]` (the GET sends `text/plain; charset=utf-8`, and the same two headers on every answer) |
 | `POST/GET` | `/api/v1/ipfs/data[/:cid]` (the same two headers on every answer of the GET) |
@@ -599,7 +600,7 @@ The full set of operation keys (used by the route-to-scope mapper):
 
 | Key | Routes |
 | --- | --- |
-| `resolveDID` | `GET /did/:did`, `GET /versions/:versionId` |
+| `resolveDID` | `GET /did/:did`, `GET /versions/:versionId`, each page of `GET /controllers/:did/assets` |
 | `createDID` | `POST /did` |
 | `generateDID` | `POST /did/generate` |
 | `getDIDs` | `POST /dids` |

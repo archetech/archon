@@ -33,6 +33,8 @@ import {
     ListChangesResult,
     ListHeadsOptions,
     ListHeadsResult,
+    ListControlledAssetsOptions,
+    ListControlledAssetsResult,
     CheckDIDsResult,
     ImportBatchResult,
     ProcessEventsResult,
@@ -136,6 +138,8 @@ const ValidVersions = [1];
 const MAX_HEADS = 10_000;
 // The most DIDs that one request of resolveVersions may name.
 const MAX_VERSIONS_DIDS = 100;
+// The most DIDs one page of listControlledAssets returns, and its default.
+const MAX_CONTROLLED_ASSETS = 1000;
 const ValidTypes = ['agent', 'asset'];
 
 // RFC 3339 proofs may contain :60, which Date does not parse. Match chrono's
@@ -3004,6 +3008,22 @@ export default class Gatekeeper implements GatekeeperInterface {
                 if (head !== undefined) heads.push([did, head]);
             }
             return { heads };
+        });
+    }
+
+    // A page of the assets `controller` controls, in ascending DID order,
+    // from the controller index that the search index keeps. `next` is absent
+    // on the last page.
+    async listControlledAssets(controller: string, options: ListControlledAssetsOptions = {}): Promise<ListControlledAssetsResult> {
+        const { after, limit = MAX_CONTROLLED_ASSETS } = options;
+        if (typeof controller !== 'string' || !controller) throw new InvalidParameterError('did');
+        if (after !== undefined && (typeof after !== 'string' || !after)) throw new InvalidParameterError('after');
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_CONTROLLED_ASSETS) throw new InvalidParameterError('limit');
+
+        await this.ensureHistoryReady();
+        return this.withHistoryLock(async () => {
+            const { dids, more } = this.searchIndex.controllers.page(controller, after, limit);
+            return more ? { assets: dids, next: dids[dids.length - 1] } : { assets: dids };
         });
     }
 

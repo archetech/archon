@@ -2379,11 +2379,14 @@ export default class Keymaster implements KeymasterInterface {
         if (ok && assetDID && prevOwner) {
             await this.removeFromOwned(assetDID, prevOwner);
 
-            try {
-                await this.addToOwned(assetDID, controller);
-            }
-            catch (error) {
-                // New controller is not in our wallet
+            // As in createAsset, an asset with validUntil is not kept in owned.
+            if (!assetDoc.didDocumentRegistration?.validUntil) {
+                try {
+                    await this.addToOwned(assetDID, controller);
+                }
+                catch (error) {
+                    // New controller is not in our wallet
+                }
             }
         }
 

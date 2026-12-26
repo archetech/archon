@@ -287,6 +287,21 @@ describe('transferAsset', () => {
         expect(assetsBob).toStrictEqual([]);
     });
 
+    it('should not add an asset with validUntil to the new controller\'s assets', async () => {
+        const alice = await keymaster.createId('Alice');
+        await keymaster.createId('Bob');
+        const validUntil = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+        const dataDid = await keymaster.createAsset({ name: 'mockAnchor' }, { validUntil });
+
+        const ok = await keymaster.transferAsset(dataDid, alice);
+        const doc = await keymaster.resolveDID(dataDid);
+
+        expect(ok).toBe(true);
+        expect(doc.didDocument!.controller).toBe(alice);
+        expect(await keymaster.listAssets('Alice')).toStrictEqual([]);
+        expect(await keymaster.listAssets('Bob')).toStrictEqual([]);
+    });
+
     it('should not update if controller does not change', async () => {
         const bob = await keymaster.createId('Bob');
         const mockAnchor = { name: 'mockAnchor' };

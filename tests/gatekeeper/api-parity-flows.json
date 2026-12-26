@@ -120,6 +120,20 @@
     "compareMode": "jsonLoose"
   },
   {
+    "name": "controllers-assets-of-agent",
+    "method": "GET",
+    "pathTemplate": "/api/v1/controllers/{{deterministicAgentDid}}/assets",
+    "expectedStatus": 200,
+    "compareMode": "json"
+  },
+  {
+    "name": "controllers-assets-of-agent-after-asset",
+    "method": "GET",
+    "pathTemplate": "/api/v1/controllers/{{deterministicAgentDid}}/assets?after={{assetDid}}&limit=1",
+    "expectedStatus": 200,
+    "compareMode": "json"
+  },
+  {
     "name": "did-create-hyperswarm-agent",
     "method": "POST",
     "path": "/api/v1/did",

@@ -7,6 +7,8 @@ const ROUTE_SCOPE_MAP: Record<string, string> = {
     'GET:/api/v1/did/:did': 'resolveDID',
     // A version read is a resolution, so it is priced as one.
     'GET:/api/v1/versions/:versionId': 'resolveDID',
+    // Each page of the controller index is priced as one resolution.
+    'GET:/api/v1/controllers/:did/assets': 'resolveDID',
     'POST:/api/v1/dids': 'getDIDs',
     'POST:/api/v1/dids/export': 'exportDIDs',
     'POST:/api/v1/dids/import': 'importDIDs',

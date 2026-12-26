@@ -3,6 +3,8 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::controller_index::ControllerIndex;
+
 // A document's place in insertion order, and its DID. Sets of these keep a
 // query's results in the order a scan of every document would give.
 type Entry = (u64, Arc<str>);
@@ -25,6 +27,8 @@ pub(crate) struct SearchIndex {
     // Built the first time a path is queried and kept current after that, least
     // recently queried first.
     paths: Vec<(String, PathIndex)>,
+    // The assets of each controller, kept from the same documents.
+    pub(crate) controllers: ControllerIndex,
 }
 
 impl SearchIndex {
@@ -54,9 +58,11 @@ impl SearchIndex {
             }
         }
         self.docs.insert(key, (seq, data));
+        self.controllers.store(did, doc);
     }
 
     pub(crate) fn delete(&mut self, did: &str) {
+        self.controllers.delete(did);
         if let Some((key, (seq, data))) = self.docs.remove_entry(did) {
             for (path, index) in &mut self.paths {
                 forget(index, &data, path, &(seq, key.clone()));
@@ -69,6 +75,7 @@ impl SearchIndex {
         self.docs.clear();
         self.order.clear();
         self.paths.clear();
+        self.controllers.clear();
     }
 
     pub(crate) fn size(&self) -> usize {

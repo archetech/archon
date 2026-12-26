@@ -1,3 +1,5 @@
+import ControllerIndex from './controller-index.js';
+
 type JSONObject = Record<string, unknown>;
 
 interface DidCidDocumentLike {
@@ -5,6 +7,8 @@ interface DidCidDocumentLike {
 }
 
 export default class SearchIndex {
+    // The assets of each controller, kept from the same documents.
+    readonly controllers = new ControllerIndex();
     private docs = new Map<string, JSONObject>();
     // Each DID's place in insertion order, which is the order of a query's results.
     private order = new Map<string, number>();
@@ -31,9 +35,11 @@ export default class SearchIndex {
         }
         if (!this.order.has(did)) this.order.set(did, this.next++);
         this.docs.set(did, stored);
+        this.controllers.store(did, doc);
     }
 
     delete(did: string): void {
+        this.controllers.delete(did);
         const previous = this.docs.get(did);
         if (!previous) return;
         for (const [path, index] of this.paths) this.forget(index, previous, path, did);
@@ -45,6 +51,7 @@ export default class SearchIndex {
         this.docs.clear();
         this.order.clear();
         this.paths.clear();
+        this.controllers.clear();
     }
 
     get size(): number {

@@ -65,9 +65,11 @@ describe('recorded route labels', () => {
             '/API/V1/block/another/9',
             '/api/v1/versions/bagaaierasomeversion',
             '/api/v1/versions/bagaaieraanotherversion',
+            '/api/v1/controllers/did:cid:bagaaiera/assets',
+            '/api/v1/controllers/anything-a-caller-sends/assets?limit=0',
         ])).toStrictEqual([
-            '/api/v1/block/:registry/:blockId', '/api/v1/block/:registry/latest', '/api/v1/did/:did', '/api/v1/ready',
-            '/api/v1/versions/:versionId', '/metrics',
+            '/api/v1/block/:registry/:blockId', '/api/v1/block/:registry/latest', '/api/v1/controllers/:did/assets',
+            '/api/v1/did/:did', '/api/v1/ready', '/api/v1/versions/:versionId', '/metrics',
         ]);
     });
 

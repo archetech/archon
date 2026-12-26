@@ -2,6 +2,7 @@ mod api;
 mod app;
 mod authorization;
 mod config;
+mod controller_index;
 #[cfg(test)]
 mod convergence;
 mod event_policy;
@@ -37,7 +38,8 @@ pub(crate) use proofs::{
     is_valid_did, verify_event_shape,
 };
 pub(crate) use resolver::{
-    build_search_index, classify_conformant_error, clear_search_index, current_status,
+    build_search_index, classify_conformant_error, clear_search_index, controlled_assets_impl,
+    current_status,
     delete_search_doc, log_status_snapshot, query_docs_impl, resolve_local_doc_async,
     search_docs_impl, start_background_tasks, update_search_doc, verify_db_impl, CheckDidsResult,
     StatusScans,
