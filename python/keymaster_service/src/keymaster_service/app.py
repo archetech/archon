@@ -1307,29 +1307,33 @@ async def unknown_api(path: str) -> JSONResponse:
     return JSONResponse(status_code=404, content={"message": "Endpoint not found"})
 
 
-class JsonBodyLimit:
-    """Refuse a request body over ``limit`` bytes with 413, before any route.
+class BodyLimit:
+    """Refuse a request body over its limit with 413, before any route.
 
     The TypeScript service parses JSON with ``express.json`` limited by
-    ARCHON_KEYMASTER_JSON_LIMIT and answers 413 above it. FastAPI sets no limit
-    of its own, so this middleware applies the same one. It covers every body
-    except ``application/octet-stream``, which the binary routes read, because
-    FastAPI also parses a body with no content type as JSON. A body is
+    ARCHON_KEYMASTER_JSON_LIMIT, and the binary bodies of images, files, vault
+    items and dmail attachments with ``express.raw`` limited by
+    ARCHON_KEYMASTER_UPLOAD_LIMIT, and answers 413 above either. FastAPI sets
+    no limit of its own, so this middleware applies the same ones: ``upload``
+    to an ``application/octet-stream`` body, and ``json`` to every other body,
+    because FastAPI also parses a body with no content type as JSON. A body is
     refused from its Content-Length when it states one, and otherwise as soon
     as the bytes received pass the limit.
     """
 
-    def __init__(self, app: Any, limit: int):
+    def __init__(self, app: Any, json: int, upload: int):
         self.app = app
-        self.limit = limit
+        self.json = json
+        self.upload = upload
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope["type"] != "http" or self._is_binary(scope):
+        if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
+        limit = self.upload if self._is_binary(scope) else self.json
         length = self._header(scope, b"content-length")
-        if length is not None and length.isdigit() and int(length) > self.limit:
+        if length is not None and length.isdigit() and int(length) > limit:
             await self._refuse(scope, receive, send)
             return
 
@@ -1343,7 +1347,7 @@ class JsonBodyLimit:
             if message["type"] != "http.request":
                 break
             received += len(message.get("body", b""))
-            if received > self.limit:
+            if received > limit:
                 await self._refuse(scope, receive, send)
                 return
             if not message.get("more_body", False):
@@ -1382,7 +1386,7 @@ class JsonBodyLimit:
 # body limit sits inside CORS and outside the metrics middleware, where
 # express.json sits in the TypeScript service.
 asgi_app = CORSMiddleware(
-    JsonBodyLimit(app, parse_size(settings.json_limit)),
+    BodyLimit(app, parse_size(settings.json_limit), parse_size(settings.upload_limit)),
     allow_origins=["*"],
     allow_methods=["GET", "HEAD", "PUT", "PATCH", "POST", "DELETE"],
     allow_headers=["*"],

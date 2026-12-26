@@ -94,14 +94,14 @@ def test_refuses_a_wallet_over_the_limit_with_413(client):
     assert response.headers["access-control-allow-origin"] == "*"
 
 
-def _small_app(limit: int):
+def _small_app(limit: int, upload: int = 4096):
     inner = FastAPI()
 
     @inner.post("/echo")
     async def echo(request: Request):
         return {"bytes": len(await request.body())}
 
-    return TestClient(app_module.JsonBodyLimit(inner, limit))
+    return TestClient(app_module.BodyLimit(inner, limit, upload))
 
 
 def test_refuses_a_body_without_a_content_length_once_it_passes_the_limit():
@@ -125,10 +125,22 @@ def test_passes_a_body_at_the_limit_to_the_route_unchanged():
     assert response.json() == {"bytes": 1024}
 
 
-def test_leaves_binary_bodies_to_their_routes():
+def test_limits_binary_bodies_by_the_upload_limit():
     test_client = _small_app(1024)
 
     response = test_client.post("/echo", content=b"x" * 4096, headers={"content-type": "application/octet-stream"})
 
     assert response.status_code == 200
     assert response.json() == {"bytes": 4096}
+
+    response = test_client.post("/echo", content=b"x" * 4097, headers={"content-type": "application/octet-stream"})
+
+    assert response.status_code == 413
+
+    def chunks():
+        for _ in range(9):
+            yield b"x" * 512
+
+    response = test_client.post("/echo", content=chunks(), headers={"content-type": "application/octet-stream"})
+
+    assert response.status_code == 413
