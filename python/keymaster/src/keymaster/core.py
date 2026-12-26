@@ -3134,10 +3134,12 @@ class Keymaster:
         ok = await self.update_did(identifier, {"didDocument": updated_did_document})
         if ok and asset_did and current_controller:
             await self.remove_from_owned(asset_did, current_controller)
-            try:
-                await self.add_to_owned(asset_did, controller)
-            except Exception:
-                pass
+            # As in create_asset, an asset with validUntil is not kept in owned.
+            if not asset_doc.get("didDocumentRegistration", {}).get("validUntil"):
+                try:
+                    await self.add_to_owned(asset_did, controller)
+                except Exception:
+                    pass
         return ok
 
     async def test_agent(self, identifier: str) -> bool:
