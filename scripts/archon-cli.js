@@ -131,6 +131,19 @@ function fail(detail) {
     process.exitCode = 1;
 }
 
+// The names of the identities whose owned assets may be incomplete, or their
+// DIDs where the wallet has no identity with that DID.
+function incompleteNames(wallet, dids) {
+    const ids = Object.entries(wallet.ids ?? {});
+    return dids.map(did => ids.find(([, id]) => id.did === did)?.[0] ?? did);
+}
+
+function warnIncomplete(wallet, dids) {
+    if (dids && dids.length > 0) {
+        note(`Warning: the owned assets of ${incompleteNames(wallet, dids).join(', ')} may be incomplete, because the controller index could not be read. Run fix-wallet to finish rebuilding them.`);
+    }
+}
+
 
 program
     .version(pkg.version)
@@ -169,13 +182,24 @@ program
     .description('Validate DIDs in wallet')
     .action(async () => {
         try {
-            const { checked, unresolved, deleted } = await keymaster.checkWallet();
+            const check = await keymaster.checkWallet();
+            const { checked, unresolved, deleted } = check;
+            const elsewhere = check.ownedElsewhere ?? 0;
 
-            if (unresolved === 0 && deleted === 0) {
+            if (unresolved === 0 && deleted === 0 && elsewhere === 0) {
                 console.log(`${checked} DIDs checked, no problems found`);
             }
             else {
-                console.log(`${checked} DIDs checked, ${deleted} deactivated DIDs found, ${unresolved} DIDs did not resolve`);
+                console.log(`${checked} DIDs checked, ${deleted} deactivated DIDs found, ${elsewhere} owned DIDs controlled by another DID, ${unresolved} DIDs did not resolve`);
+            }
+
+            if (check.backupSize !== undefined) {
+                console.log(`A wallet backup would be ${check.backupSize} of at most ${check.backupLimit} bytes`);
+            }
+
+            if (check.ownedIncomplete && check.ownedIncomplete.length > 0) {
+                const wallet = await keymaster.loadWallet();
+                warnIncomplete(wallet, check.ownedIncomplete);
             }
         }
         catch (error) {
@@ -185,7 +209,7 @@ program
 
 program
     .command('fix-wallet')
-    .description('Remove deactivated DIDs from the wallet')
+    .description('Remove deactivated DIDs from the wallet, and add owned assets from the controller index')
     .action(async () => {
         try {
             const fix = await keymaster.fixWallet();
@@ -200,6 +224,15 @@ program
 
             if (fix.idsKept && fix.idsKept.length > 0) {
                 console.log(`Deactivated IDs kept because they hold Cashu or Lightning state: ${fix.idsKept.join(', ')}`);
+            }
+
+            if (fix.ownedAdded) {
+                console.log(`${fix.ownedAdded} owned DIDs were added from the controller index`);
+            }
+
+            if (fix.ownedIncomplete && fix.ownedIncomplete.length > 0) {
+                const wallet = await keymaster.loadWallet();
+                warnIncomplete(wallet, fix.ownedIncomplete);
             }
         }
         catch (error) {
@@ -308,6 +341,7 @@ program
         try {
             const wallet = await keymaster.recoverWallet(did);
             console.log(JSON.stringify(wallet, null, 4));
+            warnIncomplete(wallet, wallet.ownedIncomplete);
         }
         catch (error) {
             fail(error.error || error);
@@ -364,6 +398,8 @@ program
         try {
             const response = await keymaster.recoverId(did);
             console.log(response);
+            const wallet = await keymaster.loadWallet();
+            warnIncomplete(wallet, wallet.ownedIncomplete);
         }
         catch (error) {
             fail(error.error || error);

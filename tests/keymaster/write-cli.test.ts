@@ -30,6 +30,17 @@ const WRITES: [string[], string, string, string][] = [
     [['unpublish-didcomm'], 'DELETE /didcomm/publish', 'unpublished', 'failed'],
 ];
 
+// A wallet restored while the controller index could not be read for Bob.
+const INCOMPLETE_WALLET = {
+    version: 2,
+    seed: { mnemonicEnc: { salt: 's', iv: 'i', data: 'd' } },
+    counter: 1,
+    ids: { Bob: { did: 'did:cid:bob', account: 0, index: 0 } },
+    current: 'Bob',
+    ownedIncomplete: ['did:cid:bob'],
+};
+const INCOMPLETE_WARNING = 'Warning: the owned assets of Bob may be incomplete, because the controller index could not be read. Run fix-wallet to finish rebuilding them.';
+
 const ALIAS_REFUSED = 'Invalid parameter: alias must be a non-empty string';
 
 beforeAll(async () => {
@@ -54,6 +65,18 @@ beforeAll(async () => {
                         },
                     },
                 };
+            }
+            else if (route === 'POST /wallet/recover') {
+                requests.push(route);
+                reply = { body: { wallet: INCOMPLETE_WALLET, ownedIncomplete: INCOMPLETE_WALLET.ownedIncomplete } };
+            }
+            else if (route.startsWith('POST /ids/') && route.endsWith('/recover')) {
+                requests.push(route);
+                reply = { body: { recovered: 'Bob', ownedIncomplete: INCOMPLETE_WALLET.ownedIncomplete } };
+            }
+            else if (route === 'GET /wallet') {
+                requests.push(route);
+                reply = { body: { wallet: INCOMPLETE_WALLET } };
             }
             else if (route === 'POST /aliases') {
                 requests.push(route);
@@ -113,6 +136,16 @@ it('prints what fix-wallet removed, what it kept unresolved and the identities i
         '1 IDs and 0 owned DIDs and 1 held DIDs and 1 aliases did not resolve and were kept',
         'Deactivated IDs kept because they hold Cashu or Lightning state: Alice, Bob',
     ]);
+});
+
+it('warns when recovery could not rebuild the owned assets of an identity', async () => {
+    const wallet = await run('recover-wallet-did');
+    expect(wallet.status).toBe(0);
+    expect(JSON.parse(wallet.stdout)).toEqual(INCOMPLETE_WALLET);
+    expect(wallet.stderr).toBe(INCOMPLETE_WARNING);
+
+    const id = await run('recover-id', 'did:cid:bob');
+    expect(id).toEqual({ status: 0, stdout: 'Bob', stderr: INCOMPLETE_WARNING });
 });
 
 it('adds no alias when none is given', async () => {

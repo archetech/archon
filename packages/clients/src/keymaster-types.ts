@@ -97,6 +97,10 @@ export interface WalletFile {
     ids: Record<string, IDInfo>;
     current?: string;
     aliases?: Record<string, string>;
+    // DIDs of identities whose `owned` list may be missing assets, because
+    // recovery could not read the controller index for them. fixWallet removes
+    // an identity's DID once it has read the whole index for it.
+    ownedIncomplete?: string[];
     [key: string]: any; // Allow custom metadata fields
 }
 
@@ -107,6 +111,13 @@ export interface CheckWalletResult {
     unresolved: number;
     // DIDs that resolve as deactivated, which fixWallet removes.
     deleted: number;
+    // Owned DIDs that resolve as controlled by another DID, which fixWallet removes.
+    ownedElsewhere: number;
+    // The wallet's `ownedIncomplete` list.
+    ownedIncomplete: string[];
+    // The size a wallet backup would have, and the most a backup may be.
+    backupSize: number;
+    backupLimit: number;
 }
 
 export interface FixWalletResult {
@@ -119,10 +130,18 @@ export interface FixWalletResult {
     ownedUnresolved: number;
     heldUnresolved: number;
     aliasesUnresolved: number;
+    // Owned DIDs removed because they are now controlled by another DID. They
+    // are also counted in ownedRemoved.
+    ownedElsewhere: number;
+    // Assets the controller index lists that were added to `owned`.
+    ownedAdded: number;
     // Identities that would have been removed but hold Cashu proofs or journal
     // records, which are the funds themselves, or Lightning keys, the only way to
     // reach theirs.
     idsKept?: string[];
+    // DIDs of identities whose controller index could not be read, so their
+    // `owned` lists may be incomplete.
+    ownedIncomplete?: string[];
 }
 
 export interface CreateAssetOptions {

@@ -949,6 +949,24 @@ def stub_service(monkeypatch: pytest.MonkeyPatch) -> StubService:
     return stub
 
 
+def test_recovery_handlers_report_identities_whose_owned_lists_are_incomplete(
+    stub_service: StubService, monkeypatch: pytest.MonkeyPatch,
+):
+    wallet = {"version": 2, "ids": {"Bob": {"did": "did:test:bob"}}, "ownedIncomplete": ["did:test:bob"]}
+
+    async def recover_wallet():
+        return wallet
+
+    async def load_wallet():
+        return wallet
+
+    monkeypatch.setattr(stub_service, "recover_wallet", recover_wallet)
+    monkeypatch.setattr(stub_service, "load_wallet", load_wallet)
+
+    assert run(app_module.recover_wallet()) == {"wallet": wallet, "ownedIncomplete": ["did:test:bob"]}
+    assert run(app_module.recover_id("did:test:bob")) == {"recovered": "did:test:bob", "ownedIncomplete": ["did:test:bob"]}
+
+
 def test_wallet_passphrase_handler(stub_service: StubService):
     result = run(app_module.wallet_passphrase({"passphrase": "new-passphrase"}))
 
@@ -1075,7 +1093,7 @@ def test_wallet_identity_alias_key_and_asset_handlers(stub_service: StubService)
     assert saved == {"ok": True}
     assert created_wallet == {"wallet": {"version": 2, "seed": {}, "current": "Alice"}}
     assert backed_up_wallet == {"ok": True}
-    assert recovered_wallet == {"wallet": {"version": 2, "ids": {}, "current": None}}
+    assert recovered_wallet == {"wallet": {"version": 2, "ids": {}, "current": None}, "ownedIncomplete": []}
     assert checked_wallet == {"check": {"checked": 1, "unresolved": 0, "deleted": 0}}
     assert fixed_wallet == {"fix": {"idsRemoved": 0, "ownedRemoved": 0, "heldRemoved": 0, "aliasesRemoved": 0, "idsUnresolved": 0, "ownedUnresolved": 0, "heldUnresolved": 0, "aliasesUnresolved": 0}}
     assert mnemonic["mnemonic"].startswith("abandon abandon")
@@ -1087,7 +1105,7 @@ def test_wallet_identity_alias_key_and_asset_handlers(stub_service: StubService)
     assert deleted_id == {"ok": True}
     assert renamed_id == {"ok": True}
     assert backed_up_id == {"ok": True}
-    assert recovered_id == {"recovered": "did:test:alice"}
+    assert recovered_id == {"recovered": "did:test:alice", "ownedIncomplete": []}
     assert aliases == {"aliases": {"alice": "did:test:alice"}}
     assert added_alias == {"ok": True}
     assert fetched_alias == {"did": "did:test:alice"}
@@ -1123,6 +1141,7 @@ def test_wallet_identity_alias_key_and_asset_handlers(stub_service: StubService)
         ("rename_id", "Alice", "Alice-2"),
         ("backup_id", "Alice"),
         ("recover_id", "did:test:alice"),
+        ("load_wallet",),
         ("list_aliases",),
         ("add_alias", "alice", "did:test:alice"),
         ("get_alias", "alice"),

@@ -10,6 +10,19 @@ import { Grants } from './grants.js';
 import { Memeplex } from './memeplex.js';
 import { Groups } from './groups.js';
 import { Nostr } from './nostr.js';
+import {
+    BACKUP_FIELD,
+    BACKUP_LIMIT,
+    backupIn,
+    backupOperationSize,
+    idForBackup,
+    largestIdField,
+    largestWalletField,
+    readControllerIndex,
+    rebuildOwned,
+    walletForBackup,
+    type OwnedTarget,
+} from './backups.js';
 import type { CashuHost } from './cashu.js';
 import { imageSize } from 'image-size';
 import { fileTypeFromBuffer } from 'file-type';
@@ -593,12 +606,36 @@ export default class Keymaster implements KeymasterInterface {
         }
     }
 
+    // The state of a DID in an identity's `owned` list. Besides the states of
+    // walletDidState, `elsewhere` is an asset now controlled by another DID.
+    private async ownedDidState(did: string, controller: string): Promise<'active' | 'deactivated' | 'unresolved' | 'elsewhere'> {
+        let doc: DidCidDocument;
+        try {
+            doc = await this.resolveDID(did);
+        }
+        catch {
+            return 'unresolved';
+        }
+
+        if (doc.didResolutionMetadata?.error) {
+            return 'unresolved';
+        }
+        if (doc.didDocumentMetadata?.deactivated) {
+            return 'deactivated';
+        }
+        if (doc.didDocument?.controller !== controller) {
+            return 'elsewhere';
+        }
+        return 'active';
+    }
+
     async checkWallet(): Promise<CheckWalletResult> {
         const wallet = await this.loadWallet();
 
         let checked = 0;
         let unresolved = 0;
         let deleted = 0;
+        let ownedElsewhere = 0;
 
         const count = async (did: string) => {
             const state = await this.walletDidState(did);
@@ -616,12 +653,14 @@ export default class Keymaster implements KeymasterInterface {
         // Reading the wallet's keys fails for a key problem, which is raised.
         // Resolving the seed bank fails only because the Gatekeeper cannot
         // answer, so the seed bank is then counted as one unresolved DID.
-        await this.hdKeyPair();
+        const keypair = await this.hdKeyPair();
+        let seedBankDid: string | undefined;
         try {
             const seedBank = await this.resolveSeedBank();
             if (seedBank.didResolutionMetadata?.error) {
                 throw new KeymasterError(seedBank.didResolutionMetadata.error);
             }
+            seedBankDid = seedBank.didDocument?.id;
         }
         catch {
             unresolved += 1;
@@ -634,7 +673,19 @@ export default class Keymaster implements KeymasterInterface {
 
         for (const id of Object.values(wallet.ids)) {
             for (const did of id.owned ?? []) {
-                await count(did);
+                const state = await this.ownedDidState(did, id.did);
+
+                if (state === 'deactivated') {
+                    deleted += 1;
+                }
+                else if (state === 'unresolved') {
+                    unresolved += 1;
+                }
+                else if (state === 'elsewhere') {
+                    ownedElsewhere += 1;
+                }
+
+                checked += 1;
             }
 
             for (const did of id.held ?? []) {
@@ -646,7 +697,19 @@ export default class Keymaster implements KeymasterInterface {
             await count(did);
         }
 
-        return { checked, unresolved, deleted };
+        // A DID of the same length stands in for the seed bank's when it did not resolve.
+        const controller = seedBankDid ?? wallet.ids[Object.keys(wallet.ids)[0]]?.did ?? 'did:cid:' + 'x'.repeat(59);
+        const payload = this.cipher.encryptMessage(keypair.publicJwk, JSON.stringify(walletForBackup(wallet)));
+
+        return {
+            checked,
+            unresolved,
+            deleted,
+            ownedElsewhere,
+            ownedIncomplete: [...(wallet.ownedIncomplete ?? [])],
+            backupSize: backupOperationSize(payload, controller, this.defaultRegistry),
+            backupLimit: BACKUP_LIMIT,
+        };
     }
 
     async fixWallet(): Promise<FixWalletResult> {
@@ -658,7 +721,10 @@ export default class Keymaster implements KeymasterInterface {
         let ownedUnresolved = 0;
         let heldUnresolved = 0;
         let aliasesUnresolved = 0;
+        let ownedElsewhere = 0;
+        let ownedAdded = 0;
         const idsKept: string[] = [];
+        const ownedIncomplete: string[] = [];
 
         await this.mutateWallet(async (wallet) => {
 
@@ -678,14 +744,33 @@ export default class Keymaster implements KeymasterInterface {
                 }
             }
 
+            // DIDs of the identities whose controller index was read in full.
+            const indexRead = new Set<string>();
+
             for (const id of Object.values(wallet.ids)) {
+                // Read once per identity per run. A failure is reported, and
+                // the next run tries again.
+                let indexed: string[] | undefined;
+                try {
+                    indexed = await readControllerIndex(this.gatekeeper, id.did);
+                    indexRead.add(id.did);
+                }
+                catch {
+                    ownedIncomplete.push(id.did);
+                }
+
                 if (id.owned) {
                     const kept: string[] = [];
                     for (const did of id.owned) {
-                        const state = await this.walletDidState(did);
+                        const state = await this.ownedDidState(did, id.did);
 
                         if (state === 'deactivated') {
                             ownedRemoved++;
+                            continue;
+                        }
+                        if (state === 'elsewhere') {
+                            ownedRemoved++;
+                            ownedElsewhere++;
                             continue;
                         }
                         if (state === 'unresolved') {
@@ -694,6 +779,22 @@ export default class Keymaster implements KeymasterInterface {
                         kept.push(did);
                     }
                     id.owned = kept;
+                }
+
+                if (indexed) {
+                    // An asset whose deletion waits to be anchored is still
+                    // listed by the index, but has already left `owned`.
+                    const owned = new Set(id.owned ?? []);
+                    const revoking = new Set(id.revoking ?? []);
+                    for (const did of indexed) {
+                        if (!owned.has(did) && !revoking.has(did)) {
+                            owned.add(did);
+                            ownedAdded++;
+                        }
+                    }
+                    if (owned.size > (id.owned?.length ?? 0)) {
+                        id.owned = Array.from(owned);
+                    }
                 }
 
                 if (id.held) {
@@ -727,6 +828,17 @@ export default class Keymaster implements KeymasterInterface {
                     }
                 }
             }
+
+            if (wallet.ownedIncomplete) {
+                const dids = new Set(Object.values(wallet.ids).map(id => id.did));
+                const left = wallet.ownedIncomplete.filter(did => dids.has(did) && !indexRead.has(did));
+                if (left.length > 0) {
+                    wallet.ownedIncomplete = left;
+                }
+                else {
+                    delete wallet.ownedIncomplete;
+                }
+            }
         });
 
         return {
@@ -738,7 +850,10 @@ export default class Keymaster implements KeymasterInterface {
             ownedUnresolved,
             heldUnresolved,
             aliasesUnresolved,
+            ownedElsewhere,
+            ownedAdded,
             ...(idsKept.length > 0 && { idsKept }),
+            ...(ownedIncomplete.length > 0 && { ownedIncomplete }),
         };
     }
 
@@ -807,8 +922,10 @@ export default class Keymaster implements KeymasterInterface {
 
         const keypair = await this.hdKeyPair();
         const seedBank = await this.resolveSeedBank();
-        const msg = JSON.stringify(wallet);
-        const backup = this.cipher.encryptMessage(keypair.publicJwk, msg);
+        const controller = seedBank.didDocument?.id;
+        // `owned` is left out of a copy; the wallet itself is not changed.
+        const copy = walletForBackup(wallet);
+        const backup = this.cipher.encryptMessage(keypair.publicJwk, JSON.stringify(copy));
 
         const operation: Operation = {
             type: "create",
@@ -818,17 +935,22 @@ export default class Keymaster implements KeymasterInterface {
                 type: "asset",
                 registry: registry,
             },
-            controller: seedBank.didDocument?.id,
-            data: { backup: backup },
+            controller,
+            data: { [BACKUP_FIELD]: backup },
         };
 
         const signed: Operation = {
             ...operation,
             proof: this.operationProof(operation, {
-                verificationMethod: `${seedBank.didDocument?.id}#key-1`,
+                verificationMethod: `${controller}#key-1`,
                 keypair,
             }),
         };
+
+        const size = JSON.stringify(signed).length;
+        if (size > BACKUP_LIMIT) {
+            throw new KeymasterError(`Wallet backup is ${size} bytes, over the ${BACKUP_LIMIT}-byte limit; its largest field is ${largestWalletField(copy)}`);
+        }
 
         const backupDID = await this.gatekeeper.createDID(signed);
 
@@ -842,6 +964,8 @@ export default class Keymaster implements KeymasterInterface {
     }
 
     async recoverWallet(did?: string): Promise<WalletFile> {
+        let targets: OwnedTarget[];
+
         try {
             if (!did) {
                 const seedBank = await this.resolveSeedBank();
@@ -860,16 +984,17 @@ export default class Keymaster implements KeymasterInterface {
                 throw new InvalidParameterError('No asset data found');
             }
 
-            const castData = data as { backup?: string };
-
-            if (typeof castData.backup !== 'string') {
+            const found = backupIn(data);
+            if (!found) {
                 throw new InvalidParameterError('Asset "backup" is missing or not a string');
             }
 
-            const backup = this.cipher.decryptMessage(keypair.privateJwk, castData.backup, keypair.publicJwk);
+            const backup = this.cipher.decryptMessage(keypair.privateJwk, found.payload, keypair.publicJwk);
             let wallet = JSON.parse(backup);
 
             await this.mutateWallet(async (current) => {
+                const previous: WalletFile = JSON.parse(JSON.stringify(current));
+
                 if (isWalletFile(wallet)) {
                     const mnemonic = await this.decryptMnemonic();
                     // Backup might have a different mnemonic passphase so re-encrypt
@@ -891,14 +1016,121 @@ export default class Keymaster implements KeymasterInterface {
                 // Copy all properties from the recovered wallet into the cleared current wallet
                 // This effectively replaces the current wallet with the recovered one
                 Object.assign(current, wallet);
-            });
 
-            return this.loadWallet();
+                targets = this.startOwnedRebuild(current, Object.values(current.ids), previous);
+            });
         }
         catch (error) {
             // If we can't recover the wallet, just return the current one
             return this.loadWallet();
         }
+
+        // The wallet is restored. Rebuilding `owned` records what it could not
+        // read in `ownedIncomplete` instead of failing the recovery.
+        await this.finishOwnedRebuild(targets!);
+        return this.loadWallet();
+    }
+
+    // The first half of rebuilding `owned` for restored identities, run in the
+    // mutation that restores them. Until the rebuild finishes, each identity
+    // lists every DID of its sources and is listed in `ownedIncomplete`, so
+    // nothing is lost if it never does.
+    private startOwnedRebuild(wallet: WalletFile, restored: IDInfo[], previous: WalletFile): OwnedTarget[] {
+        const targets: OwnedTarget[] = [];
+        const incomplete = new Set(wallet.ownedIncomplete ?? []);
+
+        for (const id of restored) {
+            const current = Object.values(previous.ids ?? {}).find(info => this.didMatch(info.did, id.did));
+            const lists = [current?.owned ?? [], id.owned ?? []];
+            const provisional = Array.from(new Set(lists.flat()));
+
+            if (provisional.length > 0) {
+                id.owned = provisional;
+            }
+            else {
+                delete id.owned;
+            }
+
+            incomplete.add(id.did);
+            targets.push({ did: id.did, lists, provisional });
+        }
+
+        if (incomplete.size > 0) {
+            wallet.ownedIncomplete = Array.from(incomplete);
+        }
+        return targets;
+    }
+
+    // The second half: read the controller index for each identity, check the
+    // other sources against the node, and store the rebuilt lists.
+    private async finishOwnedRebuild(targets: OwnedTarget[]): Promise<void> {
+        const rebuilt = new Map<string, { index?: string[]; documents: Record<string, DidCidDocument | null> }>();
+
+        for (const target of targets) {
+            let index: string[] | undefined;
+            try {
+                index = await readControllerIndex(this.gatekeeper, target.did);
+            }
+            catch {
+                index = undefined;
+            }
+
+            const indexed = new Set(index ?? []);
+            const documents: Record<string, DidCidDocument | null> = {};
+            for (const did of target.provisional) {
+                if (indexed.has(did)) {
+                    continue;
+                }
+                try {
+                    documents[did] = await this.resolveDID(did);
+                }
+                catch {
+                    documents[did] = null;
+                }
+            }
+
+            rebuilt.set(target.did, { index, documents });
+        }
+
+        await this.mutateWallet((wallet) => {
+            const incomplete = new Set(wallet.ownedIncomplete ?? []);
+
+            for (const target of targets) {
+                const id = Object.values(wallet.ids).find(info => info.did === target.did);
+                const found = rebuilt.get(target.did);
+                if (!id || !found) {
+                    continue;
+                }
+
+                // Assets added to the identity while the rebuild ran are kept.
+                const provisional = new Set(target.provisional);
+                const added = (id.owned ?? []).filter(did => !provisional.has(did));
+                const owned = rebuildOwned(id.did, {
+                    index: found.index,
+                    lists: [...target.lists, added],
+                    documents: found.documents,
+                    revoking: id.revoking,
+                });
+
+                if (owned.length > 0) {
+                    id.owned = owned;
+                }
+                else {
+                    delete id.owned;
+                }
+
+                if (found.index) {
+                    incomplete.delete(id.did);
+                }
+            }
+
+            if (incomplete.size > 0) {
+                wallet.ownedIncomplete = Array.from(incomplete);
+            }
+            else {
+                delete wallet.ownedIncomplete;
+            }
+        });
     }
 
     async listIds(): Promise<string[]> {
@@ -2571,10 +2803,8 @@ export default class Keymaster implements KeymasterInterface {
         }
         const idInfo = await this.fetchIdInfo(name, wallet);
         const keypair = await this.hdKeyPair();
-        const data = {
-            name: name,
-            id: idInfo,
-        };
+        // fetchIdInfo returns the cached IDInfo, so `owned` is left out of a copy.
+        const data = idForBackup(name, idInfo);
         const msg = JSON.stringify(data);
         const backup = this.cipher.encryptMessage(keypair.publicJwk, msg);
         const doc = await this.resolveDID(idInfo.did);
@@ -2583,7 +2813,12 @@ export default class Keymaster implements KeymasterInterface {
             throw new InvalidParameterError('no registry found for agent DID');
         }
 
-        const backupStoreDid = await this.createAsset({ backup: backup }, { registry, controller: name });
+        const size = backupOperationSize(backup, idInfo.did, registry, 'x'.repeat(64));
+        if (size > BACKUP_LIMIT) {
+            throw new KeymasterError(`Backup of ${name} is ${size} bytes, over the ${BACKUP_LIMIT}-byte limit; its largest field is ${largestIdField(data.id)}`);
+        }
+
+        const backupStoreDid = await this.createAsset({ [BACKUP_FIELD]: backup }, { registry, controller: name });
 
         if (doc.didDocumentData) {
             const currentData = doc.didDocumentData as { backupStore?: string };
@@ -2594,6 +2829,9 @@ export default class Keymaster implements KeymasterInterface {
     }
 
     async recoverId(did: string): Promise<string> {
+        let name: string;
+        let targets: OwnedTarget[];
+
         try {
             const keypair = await this.hdKeyPair();
 
@@ -2603,24 +2841,25 @@ export default class Keymaster implements KeymasterInterface {
                 throw new InvalidDIDError('didDocumentData missing backupStore');
             }
 
-            const backupStore = await this.resolveAsset(docData.backupStore) as { backup?: string };
-            if (typeof backupStore.backup !== 'string') {
+            const found = backupIn(await this.resolveAsset(docData.backupStore));
+            if (!found) {
                 throw new InvalidDIDError('backup not found in backupStore');
             }
 
-            const backup = this.cipher.decryptMessage(keypair.privateJwk, backupStore.backup, keypair.publicJwk);
+            const backup = this.cipher.decryptMessage(keypair.privateJwk, found.payload, keypair.publicJwk);
             const data = JSON.parse(backup) as { name: string; id: IDInfo };
+            name = data.name;
 
             await this.mutateWallet((wallet) => {
                 if (hasName(wallet.ids, data.name)) {
                     throw new KeymasterError(`${data.name} already exists in wallet`);
                 }
+                const previous: WalletFile = JSON.parse(JSON.stringify(wallet));
                 setName(wallet.ids, data.name, data.id);
                 wallet.current = data.name;
                 wallet.counter += 1;
+                targets = this.startOwnedRebuild(wallet, [data.id], previous);
             });
-
-            return data.name;
         } catch (error: any) {
             if (error instanceof ArchonError) {
                 throw error;
@@ -2628,6 +2867,11 @@ export default class Keymaster implements KeymasterInterface {
                 throw new InvalidDIDError();
             }
         }
+
+        // The identity is restored. Rebuilding `owned` records what it could
+        // not read in `ownedIncomplete` instead of failing the recovery.
+        await this.finishOwnedRebuild(targets!);
+        return name;
     }
 
     async rotateKeys(): Promise<boolean> {

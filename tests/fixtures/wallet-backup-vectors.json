@@ -1,0 +1,535 @@
+{
+  "description": "What a Keymaster backup contains and how recovery rebuilds an identity's owned list. `backup` is `wallet` as a wallet backup encrypts it; `idBackup` is what backupId encrypts for Alice. Each `rebuild` case gives the controller index's assets (null when it cannot be read), the other lists (the current wallet's, then an old backup's), the resolution of each DID not in the index (null when resolution fails), the identity's revoking list, and the rebuilt list.",
+  "wallet": {
+    "version": 2,
+    "seed": {
+      "mnemonicEnc": {
+        "salt": "c2FsdA==",
+        "iv": "aXY=",
+        "data": "ZGF0YQ=="
+      }
+    },
+    "counter": 2,
+    "current": "Alice",
+    "aliases": {
+      "thing": "did:cid:bagaaieraasset1"
+    },
+    "ownedIncomplete": [
+      "did:cid:bagaaierabob"
+    ],
+    "metadata": {
+      "theme": "dark"
+    },
+    "ids": {
+      "Alice": {
+        "did": "did:cid:bagaaieraalice",
+        "account": 0,
+        "index": 1,
+        "owned": [
+          "did:cid:bagaaieraasset1",
+          "did:cid:bagaaieraasset2"
+        ],
+        "held": [
+          "did:cid:bagaaieracredential1"
+        ],
+        "revoking": [
+          "did:cid:bagaaierarevoked1"
+        ],
+        "cashu": {
+          "mints": {
+            "https://mint.example": {
+              "keysets": [
+                "00abc"
+              ],
+              "counter": {
+                "00abc": 4
+              }
+            }
+          },
+          "proofs": [
+            {
+              "id": "00abc",
+              "amount": 8,
+              "secret": "s1",
+              "C": "02aa"
+            }
+          ]
+        },
+        "cashuInbox": {
+          "pending": [
+            {
+              "token": "cashuB-token"
+            }
+          ]
+        },
+        "lightning": {
+          "https://node.example": {
+            "walletId": "w1",
+            "adminKey": "admin",
+            "invoiceKey": "invoice"
+          }
+        },
+        "addresses": {
+          "alice@example.org": {
+            "name": "alice",
+            "added": "2026-01-01T00:00:00.000Z",
+            "relay": "did:cid:bagaaierarelay"
+          }
+        },
+        "nostr": {
+          "nsec": "nsec1example",
+          "npub": "npub1example"
+        },
+        "dmail": {
+          "did:cid:bagaaieradmail1": {
+            "tags": [
+              "inbox",
+              "unread"
+            ]
+          }
+        },
+        "notices": {
+          "did:cid:bagaaieranotice1": {
+            "tags": [
+              "poll"
+            ]
+          }
+        },
+        "icon": "smiley"
+      },
+      "Bob": {
+        "did": "did:cid:bagaaierabob",
+        "account": 1,
+        "index": 0,
+        "owned": [
+          "did:cid:bagaaieraasset3"
+        ]
+      }
+    }
+  },
+  "backup": {
+    "version": 2,
+    "seed": {
+      "mnemonicEnc": {
+        "salt": "c2FsdA==",
+        "iv": "aXY=",
+        "data": "ZGF0YQ=="
+      }
+    },
+    "counter": 2,
+    "current": "Alice",
+    "aliases": {
+      "thing": "did:cid:bagaaieraasset1"
+    },
+    "ownedIncomplete": [
+      "did:cid:bagaaierabob"
+    ],
+    "metadata": {
+      "theme": "dark"
+    },
+    "ids": {
+      "Alice": {
+        "did": "did:cid:bagaaieraalice",
+        "account": 0,
+        "index": 1,
+        "held": [
+          "did:cid:bagaaieracredential1"
+        ],
+        "revoking": [
+          "did:cid:bagaaierarevoked1"
+        ],
+        "cashu": {
+          "mints": {
+            "https://mint.example": {
+              "keysets": [
+                "00abc"
+              ],
+              "counter": {
+                "00abc": 4
+              }
+            }
+          },
+          "proofs": [
+            {
+              "id": "00abc",
+              "amount": 8,
+              "secret": "s1",
+              "C": "02aa"
+            }
+          ]
+        },
+        "cashuInbox": {
+          "pending": [
+            {
+              "token": "cashuB-token"
+            }
+          ]
+        },
+        "lightning": {
+          "https://node.example": {
+            "walletId": "w1",
+            "adminKey": "admin",
+            "invoiceKey": "invoice"
+          }
+        },
+        "addresses": {
+          "alice@example.org": {
+            "name": "alice",
+            "added": "2026-01-01T00:00:00.000Z",
+            "relay": "did:cid:bagaaierarelay"
+          }
+        },
+        "nostr": {
+          "nsec": "nsec1example",
+          "npub": "npub1example"
+        },
+        "dmail": {
+          "did:cid:bagaaieradmail1": {
+            "tags": [
+              "inbox",
+              "unread"
+            ]
+          }
+        },
+        "notices": {
+          "did:cid:bagaaieranotice1": {
+            "tags": [
+              "poll"
+            ]
+          }
+        },
+        "icon": "smiley"
+      },
+      "Bob": {
+        "did": "did:cid:bagaaierabob",
+        "account": 1,
+        "index": 0
+      }
+    }
+  },
+  "idBackup": {
+    "name": "Alice",
+    "id": {
+      "did": "did:cid:bagaaieraalice",
+      "account": 0,
+      "index": 1,
+      "held": [
+        "did:cid:bagaaieracredential1"
+      ],
+      "revoking": [
+        "did:cid:bagaaierarevoked1"
+      ],
+      "cashu": {
+        "mints": {
+          "https://mint.example": {
+            "keysets": [
+              "00abc"
+            ],
+            "counter": {
+              "00abc": 4
+            }
+          }
+        },
+        "proofs": [
+          {
+            "id": "00abc",
+            "amount": 8,
+            "secret": "s1",
+            "C": "02aa"
+          }
+        ]
+      },
+      "cashuInbox": {
+        "pending": [
+          {
+            "token": "cashuB-token"
+          }
+        ]
+      },
+      "lightning": {
+        "https://node.example": {
+          "walletId": "w1",
+          "adminKey": "admin",
+          "invoiceKey": "invoice"
+        }
+      },
+      "addresses": {
+        "alice@example.org": {
+          "name": "alice",
+          "added": "2026-01-01T00:00:00.000Z",
+          "relay": "did:cid:bagaaierarelay"
+        }
+      },
+      "nostr": {
+        "nsec": "nsec1example",
+        "npub": "npub1example"
+      },
+      "dmail": {
+        "did:cid:bagaaieradmail1": {
+          "tags": [
+            "inbox",
+            "unread"
+          ]
+        }
+      },
+      "notices": {
+        "did:cid:bagaaieranotice1": {
+          "tags": [
+            "poll"
+          ]
+        }
+      },
+      "icon": "smiley"
+    }
+  },
+  "rebuild": [
+    {
+      "description": "the index's assets, read over several pages, make the list",
+      "controller": "did:cid:bagaaieraalice",
+      "index": [
+        "did:cid:bagaaierai1",
+        "did:cid:bagaaierai2",
+        "did:cid:bagaaierai3"
+      ],
+      "lists": [
+        [],
+        []
+      ],
+      "documents": {},
+      "revoking": [],
+      "owned": [
+        "did:cid:bagaaierai1",
+        "did:cid:bagaaierai2",
+        "did:cid:bagaaierai3"
+      ]
+    },
+    {
+      "description": "a DID of the current list or an old backup that the index also lists is kept without resolving it",
+      "controller": "did:cid:bagaaieraalice",
+      "index": [
+        "did:cid:bagaaierai1"
+      ],
+      "lists": [
+        [
+          "did:cid:bagaaierai1"
+        ],
+        [
+          "did:cid:bagaaierai1"
+        ]
+      ],
+      "documents": {},
+      "revoking": [],
+      "owned": [
+        "did:cid:bagaaierai1"
+      ]
+    },
+    {
+      "description": "an old backup's DID transferred away is dropped, one that does not resolve is kept",
+      "controller": "did:cid:bagaaieraalice",
+      "index": [],
+      "lists": [
+        [],
+        [
+          "did:cid:bagaaieramoved",
+          "did:cid:bagaaieraunsynced",
+          "did:cid:bagaaierafailed",
+          "did:cid:bagaaieramine"
+        ]
+      ],
+      "documents": {
+        "did:cid:bagaaieramoved": {
+          "didDocument": {
+            "id": "x",
+            "controller": "did:cid:bagaaierabob"
+          },
+          "didDocumentMetadata": {},
+          "didDocumentRegistration": {
+            "version": 1,
+            "type": "asset",
+            "registry": "hyperswarm"
+          },
+          "didResolutionMetadata": {}
+        },
+        "did:cid:bagaaieraunsynced": {
+          "didResolutionMetadata": {
+            "error": "notFound"
+          }
+        },
+        "did:cid:bagaaierafailed": null,
+        "did:cid:bagaaieramine": {
+          "didDocument": {
+            "id": "x",
+            "controller": "did:cid:bagaaieraalice"
+          },
+          "didDocumentMetadata": {},
+          "didDocumentRegistration": {
+            "version": 1,
+            "type": "asset",
+            "registry": "hyperswarm"
+          },
+          "didResolutionMetadata": {}
+        }
+      },
+      "revoking": [],
+      "owned": [
+        "did:cid:bagaaieraunsynced",
+        "did:cid:bagaaierafailed",
+        "did:cid:bagaaieramine"
+      ]
+    },
+    {
+      "description": "deactivated and expiring DIDs are dropped",
+      "controller": "did:cid:bagaaieraalice",
+      "index": [],
+      "lists": [
+        [
+          "did:cid:bagaaieragone"
+        ],
+        [
+          "did:cid:bagaaieraexpiring"
+        ]
+      ],
+      "documents": {
+        "did:cid:bagaaieragone": {
+          "didDocument": {},
+          "didDocumentMetadata": {
+            "deactivated": true
+          },
+          "didDocumentRegistration": {
+            "version": 1,
+            "type": "asset",
+            "registry": "hyperswarm"
+          },
+          "didResolutionMetadata": {}
+        },
+        "did:cid:bagaaieraexpiring": {
+          "didDocument": {
+            "id": "x",
+            "controller": "did:cid:bagaaieraalice"
+          },
+          "didDocumentMetadata": {},
+          "didDocumentRegistration": {
+            "version": 1,
+            "type": "asset",
+            "registry": "hyperswarm",
+            "validUntil": "2027-01-01T00:00:00.000Z"
+          },
+          "didResolutionMetadata": {}
+        }
+      },
+      "revoking": [],
+      "owned": []
+    },
+    {
+      "description": "when the index cannot be read, the current list and the old backup's list are kept where vouched for",
+      "controller": "did:cid:bagaaieraalice",
+      "index": null,
+      "lists": [
+        [
+          "did:cid:bagaaierac1",
+          "did:cid:bagaaierac2"
+        ],
+        [
+          "did:cid:bagaaierao1",
+          "did:cid:bagaaierac1"
+        ]
+      ],
+      "documents": {
+        "did:cid:bagaaierac1": {
+          "didDocument": {
+            "id": "x",
+            "controller": "did:cid:bagaaieraalice"
+          },
+          "didDocumentMetadata": {},
+          "didDocumentRegistration": {
+            "version": 1,
+            "type": "asset",
+            "registry": "hyperswarm"
+          },
+          "didResolutionMetadata": {}
+        },
+        "did:cid:bagaaierac2": null,
+        "did:cid:bagaaierao1": {
+          "didDocument": {
+            "id": "x",
+            "controller": "did:cid:bagaaierabob"
+          },
+          "didDocumentMetadata": {},
+          "didDocumentRegistration": {
+            "version": 1,
+            "type": "asset",
+            "registry": "hyperswarm"
+          },
+          "didResolutionMetadata": {}
+        }
+      },
+      "revoking": [],
+      "owned": [
+        "did:cid:bagaaierac1",
+        "did:cid:bagaaierac2"
+      ]
+    },
+    {
+      "description": "a DID whose deletion waits to be anchored is left out even when the index lists it",
+      "controller": "did:cid:bagaaieraalice",
+      "index": [
+        "did:cid:bagaaierai1",
+        "did:cid:bagaaierarevoked1"
+      ],
+      "lists": [
+        [
+          "did:cid:bagaaierarevoked1"
+        ],
+        []
+      ],
+      "documents": {},
+      "revoking": [
+        "did:cid:bagaaierarevoked1"
+      ],
+      "owned": [
+        "did:cid:bagaaierai1"
+      ]
+    },
+    {
+      "description": "the union keeps the index's order, then the current list's, then the old backup's, each DID once",
+      "controller": "did:cid:bagaaieraalice",
+      "index": [
+        "did:cid:bagaaierai2",
+        "did:cid:bagaaierai1"
+      ],
+      "lists": [
+        [
+          "did:cid:bagaaierac1",
+          "did:cid:bagaaierai1"
+        ],
+        [
+          "did:cid:bagaaierao1",
+          "did:cid:bagaaierac1"
+        ]
+      ],
+      "documents": {
+        "did:cid:bagaaierac1": {
+          "didDocument": {
+            "id": "x",
+            "controller": "did:cid:bagaaieraalice"
+          },
+          "didDocumentMetadata": {},
+          "didDocumentRegistration": {
+            "version": 1,
+            "type": "asset",
+            "registry": "hyperswarm"
+          },
+          "didResolutionMetadata": {}
+        },
+        "did:cid:bagaaierao1": null
+      },
+      "revoking": [],
+      "owned": [
+        "did:cid:bagaaierai2",
+        "did:cid:bagaaierai1",
+        "did:cid:bagaaierac1",
+        "did:cid:bagaaierao1"
+      ]
+    }
+  ]
+}

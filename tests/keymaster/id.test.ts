@@ -499,7 +499,7 @@ describe('backupId', () => {
         const backupStore = await keymaster.resolveDID((doc.didDocumentData! as { backupStore: string }).backupStore);
 
         expect(ok).toBe(true);
-        expect((backupStore.didDocumentData as { backup: string }).backup.length > 0).toBe(true);
+        expect((backupStore.didDocumentData as { backupV2: string }).backupV2.length > 0).toBe(true);
     });
 
     it('should backup a non-current ID', async () => {
@@ -511,7 +511,7 @@ describe('backupId', () => {
         const backupStore = await keymaster.resolveDID((doc.didDocumentData! as { backupStore: string }).backupStore);
 
         expect(ok).toBe(true);
-        expect((backupStore.didDocumentData as { backup: string }).backup.length > 0).toBe(true);
+        expect((backupStore.didDocumentData as { backupV2: string }).backupV2.length > 0).toBe(true);
     });
 });
 
@@ -524,6 +524,7 @@ describe('recoverId', () => {
         const mnemonic = await keymaster.decryptMnemonic();
 
         await keymaster.backupId();
+        const backupStore = ((await keymaster.resolveDID(did)).didDocumentData as { backupStore: string }).backupStore;
 
         // reset wallet
         await keymaster.newWallet(mnemonic, true);
@@ -532,7 +533,8 @@ describe('recoverId', () => {
 
         await keymaster.recoverId(did);
         wallet = await keymaster.loadWallet();
-        expect(wallet.ids[name]).toStrictEqual(bob);
+        // The controller index lists the backup store, an asset of Bob's.
+        expect(wallet.ids[name]).toStrictEqual({ ...bob, owned: [backupStore] });
         expect(wallet.current === name);
         expect(wallet.counter === 1);
     });

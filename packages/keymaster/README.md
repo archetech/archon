@@ -169,8 +169,8 @@ It then uses `ARCHON_NODE_URL` and `ARCHON_PASSPHRASE` during setup, creates the
 | Wallet | `create-wallet` | Create a new wallet (or show existing) |
 | Wallet | `new-wallet` | Create a new wallet |
 | Wallet | `show-wallet` | Display wallet contents |
-| Wallet | `check-wallet` | Validate DIDs in wallet |
-| Wallet | `fix-wallet` | Remove deactivated DIDs from wallet |
+| Wallet | `check-wallet` | Validate DIDs in wallet, and report the size a backup would have |
+| Wallet | `fix-wallet` | Remove deactivated DIDs from wallet, and add owned assets from the controller index |
 | Wallet | `import-wallet <phrase>` | Create wallet from recovery phrase |
 | Wallet | `show-mnemonic` | Show recovery phrase |
 | Wallet | `backup-wallet-file <file>` | Backup wallet to file |
@@ -425,6 +425,16 @@ Before anything is created, `memeplex-publish` checks that the object is valid u
 `memeplex-continue` lets an author go on changing a publication from a client that does not hold it ("Continuing a publication" in [docs/plans/memeplex-1436.md](../../docs/plans/memeplex-1436.md)). It creates a new object on the registry of the object it continues, with the fields of one version of that object (by default its latest version that is not a deletion, or the one `--version-id` names), `continues` and `continuesVersion` naming that version, and the changes in the JSON file, where a field given as `null` is removed. With `--grant` the new object is published for the author under a grant to the current ID; without it, under the current ID's own key, which must be the author's. It refuses a version that is a deletion or is not a valid object, a change to `author`, `kind` or `target`, a registry Memeplex does not permit, and a grant that is not to the current ID, is not from the object's author, is revoked, is not anchored, is on another registry or does not allow the kind. It continues the object it is given and does not check that it is the head of its publication: a continuation of any other object is created and does not count. Continue the head, which `memeplex-status` reports.
 
 These commands do not apply the attribution rules, which decide whether an object counts. An object counts once its registry anchors it, and only if the verifier attributes it. `memeplex-status` asks the node's Memeplex indexer through Drawbridge, so it needs a node with Drawbridge and an indexer (the `memeplex` profile). It prints the indexer's answer, with each version's outcome and the reason a version is not attributed, or `null` when the indexer has no attributed publication of the object, which is so until its creation is anchored. For an object of a publication continued across objects, `did` is the publication's first object, `chain` lists its objects and `head` is the last of them. For an object that continues another and does not count, it prints `{ "state": "none", "did", "continuation" }`, where `continuation` is the indexer's reason, such as `not-successor`.
+
+#### Wallet backups and recovery
+
+`backup-wallet-did` and `backup-id` store an encrypted copy of the wallet or identity as an asset, under the data field `backupV2`. The copy leaves out each identity's `owned` list, which grows with every asset the identity creates, and keeps every other field. The wallet itself is not changed. A backup is a single operation, which a Gatekeeper refuses above 64 KB, so a backup that is still too large fails with an error naming its largest field, such as `ids.Alice.dmail`. `check-wallet` prints the size a backup would have. Keymasters before `backupV2` read only `backup`, so they report no backup rather than restore identities with empty `owned` lists; this version reads both.
+
+`recover-wallet-did` and `recover-id` restore everything else first, then rebuild each restored identity's `owned` list from three sources: the assets the Gatekeeper's controller index lists for the identity, the current wallet's list for the same identity, and the list in an old `backup`. A DID from the last two that resolves must still be controlled by the identity, not deactivated and without `validUntil`; one that does not resolve is kept, since the node may not have synced it yet. Assets in the identity's `revoking` list are left out. Reading the index asks the configured Gatekeeper which assets the identity controls, so its operator can link this client to the identity; recovery asks once for each identity, and `fix-wallet` asks again whenever it runs.
+
+When the index cannot be read, the recovery still succeeds, keeps the other two sources, and records the identity's DID in the wallet's `ownedIncomplete` list. The recovery commands print a warning naming those identities, the recovery routes return the list as `ownedIncomplete`, `check-wallet` reports it, and wallet exports carry it.
+
+`fix-wallet` removes an identity, held DID or alias only when its DID resolves as deactivated, and keeps and reports one that does not resolve. It reads the controller index once for each identity and adds the assets missing from `owned`, except those in `revoking`; it removes an owned DID that is deactivated or now controlled by another DID, and keeps one that does not resolve. After a full read of an identity's index it removes the identity from `ownedIncomplete`. When the index cannot be read it adds nothing, does the rest, and reports the identity.
 
 ### Client
 
