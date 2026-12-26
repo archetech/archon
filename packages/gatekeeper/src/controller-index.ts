@@ -17,11 +17,14 @@ export function listedController(doc: object): string | undefined {
     return typeof controller === 'string' && controller ? controller : undefined;
 }
 
-// The DIDs each controller controls, in ascending DID order, kept from the same
-// resolved documents as the search index.
+// The DIDs each controller controls, kept from the same resolved documents as
+// the search index. A controller's DIDs are a set, so adding or removing one
+// costs the same however many it controls, and they are sorted when a page is
+// read after a change. Pages are listed in ascending DID order; DIDs are ASCII,
+// so this is the byte order the Rust port's `BTreeSet` keeps.
 export default class ControllerIndex {
     private controllerOf = new Map<string, string>();
-    private byController = new Map<string, string[]>();
+    private byController = new Map<string, { dids: Set<string>; sorted?: string[] }>();
 
     store(did: string, doc: object): void {
         const controller = listedController(doc);
@@ -29,21 +32,23 @@ export default class ControllerIndex {
         this.delete(did);
         if (controller === undefined) return;
         this.controllerOf.set(did, controller);
-        let dids = this.byController.get(controller);
-        if (!dids) {
-            dids = [];
-            this.byController.set(controller, dids);
+        let entry = this.byController.get(controller);
+        if (!entry) {
+            entry = { dids: new Set() };
+            this.byController.set(controller, entry);
         }
-        dids.splice(ControllerIndex.firstAfter(dids, did), 0, did);
+        entry.dids.add(did);
+        entry.sorted = undefined;
     }
 
     delete(did: string): void {
         const controller = this.controllerOf.get(did);
         if (controller === undefined) return;
         this.controllerOf.delete(did);
-        const dids = this.byController.get(controller)!;
-        dids.splice(ControllerIndex.firstAfter(dids, did) - 1, 1);
-        if (!dids.length) this.byController.delete(controller);
+        const entry = this.byController.get(controller)!;
+        entry.dids.delete(did);
+        entry.sorted = undefined;
+        if (!entry.dids.size) this.byController.delete(controller);
     }
 
     clear(): void {
@@ -54,7 +59,10 @@ export default class ControllerIndex {
     // Up to `limit` DIDs that `controller` controls, after `after` in ascending
     // order, and whether more follow.
     page(controller: string, after: string | undefined, limit: number): { dids: string[]; more: boolean } {
-        const dids = this.byController.get(controller) ?? [];
+        const entry = this.byController.get(controller);
+        if (!entry) return { dids: [], more: false };
+        entry.sorted ??= [...entry.dids].sort();
+        const dids = entry.sorted;
         const start = after === undefined ? 0 : ControllerIndex.firstAfter(dids, after);
         return { dids: dids.slice(start, start + limit), more: start + limit < dids.length };
     }
