@@ -434,7 +434,7 @@ These commands do not apply the attribution rules, which decide whether an objec
 
 When the index cannot be read, the recovery still succeeds, keeps the other two sources, and records the identity's DID in the wallet's `ownedIncomplete` list. The recovery commands print a warning naming those identities, the recovery routes return the list as `ownedIncomplete`, `check-wallet` reports it, and wallet exports carry it.
 
-`fix-wallet` removes an identity, held DID or alias only when its DID resolves as deactivated, and keeps and reports one that does not resolve. It reads the controller index once for each identity and adds the assets missing from `owned`, except those in `revoking`; it removes an owned DID that is deactivated or now controlled by another DID, and keeps one that does not resolve. After a full read of an identity's index it removes the identity from `ownedIncomplete`. When the index cannot be read it adds nothing, does the rest, and reports the identity.
+`fix-wallet` removes an identity, held DID or alias only when its DID resolves as deactivated, and keeps and reports one that does not resolve. It reads the controller index once for each identity and adds the assets missing from `owned`, except those in `revoking`; it removes an owned DID that is deactivated, has `validUntil` or is now controlled by another DID, and keeps one that does not resolve. After a full read of an identity's index it removes the identity from `ownedIncomplete`. When the index cannot be read it adds nothing, does the rest, and reports the identity.
 
 ### Client
 

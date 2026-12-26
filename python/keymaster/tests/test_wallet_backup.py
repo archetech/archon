@@ -307,6 +307,17 @@ def test_fix_wallet_adds_missing_drops_moved_and_keeps_unresolved(testbed):
     assert wallet["ids"]["Carol"]["owned"] == [moved]
 
 
+def test_fix_wallet_drops_an_asset_with_valid_until(testbed):
+    km = testbed.keymaster
+    run(km.create_id("Bob"))
+    valid_until = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat().replace("+00:00", "Z")
+    expiring = run(km.create_asset({"name": "expiring"}, {"validUntil": valid_until}))
+    run(km.add_to_owned(expiring, "Bob"))
+
+    assert run(km.fix_wallet())["ownedRemoved"] == 1
+    assert expiring not in run(km.load_wallet())["ids"]["Bob"].get("owned", [])
+
+
 def test_fix_wallet_does_not_re_add_an_asset_whose_deletion_waits(testbed):
     km = testbed.keymaster
     run(km.create_id("Bob"))

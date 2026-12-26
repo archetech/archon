@@ -3184,7 +3184,11 @@ class Keymaster:
             return "unresolved"
         if (doc.get("didResolutionMetadata") or {}).get("error"):
             return "unresolved"
-        if (doc.get("didDocumentMetadata") or {}).get("deactivated"):
+        # An asset with validUntil is deleted when it expires, and a wallet
+        # keeps neither in its owned list.
+        if (doc.get("didDocumentMetadata") or {}).get("deactivated") or (
+            doc.get("didDocumentRegistration") or {}
+        ).get("validUntil"):
             return "deactivated"
         if (doc.get("didDocument") or {}).get("controller") != controller:
             return "elsewhere"

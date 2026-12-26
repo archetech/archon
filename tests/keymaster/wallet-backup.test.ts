@@ -331,6 +331,16 @@ describe('fixWallet with the controller index', () => {
         expect(wallet.ids.Carol.owned).toStrictEqual([moved]);
     });
 
+    it('drops an asset with validUntil', async () => {
+        await keymaster.createId('Bob');
+        const expiring = await keymaster.createAsset({ name: 'expiring' }, { validUntil: new Date(Date.now() + 86_400_000).toISOString() });
+        await keymaster.addToOwned(expiring, 'Bob');
+
+        const fix = await keymaster.fixWallet();
+        expect(fix.ownedRemoved).toBe(1);
+        expect((await keymaster.loadWallet()).ids.Bob.owned ?? []).not.toContain(expiring);
+    });
+
     it('does not re-add an asset whose deletion waits to be anchored', async () => {
         await keymaster.createId('Bob');
         const asset = await keymaster.createAsset({ name: 'thing' });

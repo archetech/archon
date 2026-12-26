@@ -620,7 +620,9 @@ export default class Keymaster implements KeymasterInterface {
         if (doc.didResolutionMetadata?.error) {
             return 'unresolved';
         }
-        if (doc.didDocumentMetadata?.deactivated) {
+        // An asset with validUntil is deleted when it expires, and a wallet
+        // keeps neither in its owned list.
+        if (doc.didDocumentMetadata?.deactivated || doc.didDocumentRegistration?.validUntil) {
             return 'deactivated';
         }
         if (doc.didDocument?.controller !== controller) {
