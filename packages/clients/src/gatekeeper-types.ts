@@ -145,6 +145,23 @@ export interface ListHeadsResult {
     next?: string;
 }
 
+export interface ListControlledAssetsOptions {
+    /** Only DIDs after this one, in ascending order: the previous page's `next`. */
+    after?: string;
+    /** Page size, 1 to 1000; defaults to 1000. */
+    limit?: number;
+}
+
+export interface ListControlledAssetsResult {
+    /**
+     * The assets the controller controls, in ascending DID order. Deactivated
+     * assets and assets whose registration has `validUntil` are left out.
+     */
+    assets: string[];
+    /** The DID to pass as `after` for the next page; absent on the last page. */
+    next?: string;
+}
+
 export interface GatekeeperEvent {
     registry: string;
     time: string;
@@ -253,6 +270,8 @@ export interface GatekeeperInterface {
     listHeads(options?: ListHeadsOptions): Promise<ListHeadsResult>;
     /** The heads of the listed DIDs (at most 10,000) that have one. Requires the admin key. */
     lookupHeads(dids: string[]): Promise<ListHeadsResult>;
+    /** A page of the assets that a DID controls, from the node's controller index. */
+    listControlledAssets(controller: string, options?: ListControlledAssetsOptions): Promise<ListControlledAssetsResult>;
     importDIDs(dids: GatekeeperEvent[][]): Promise<ImportBatchResult>;
     removeDIDs(dids: string[]): Promise<boolean>;
     exportBatch(dids?: string[]): Promise<GatekeeperEvent[]>;

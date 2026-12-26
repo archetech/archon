@@ -290,5 +290,74 @@ export function createSearchRouter(options: CreateV1RouterOptions): express.Rout
         }
     });
 
+    /**
+     * @swagger
+     * /api/v1/controllers/{did}/assets:
+     *   get:
+     *     summary: List the assets a DID controls
+     *     description: >
+     *       Returns a page of the assets whose resolved document names this DID
+     *       as its controller, in ascending DID order. Only DIDs registered as
+     *       assets are listed, so an agent that names itself as its controller
+     *       is not. Deactivated assets and assets whose registration has
+     *       `validUntil` are left out. Served from an index kept as histories
+     *       change, so a page does not scan the whole database.
+     *     parameters:
+     *       - in: path
+     *         name: did
+     *         required: true
+     *         schema:
+     *           type: string
+     *         description: The controller's DID.
+     *       - in: query
+     *         name: after
+     *         schema:
+     *           type: string
+     *         description: Only DIDs after this one; the previous page's `next`.
+     *       - in: query
+     *         name: limit
+     *         schema:
+     *           type: integer
+     *           minimum: 1
+     *           maximum: 1000
+     *           default: 1000
+     *         description: Page size.
+     *     responses:
+     *       200:
+     *         description: One page of assets.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               properties:
+     *                 assets:
+     *                   type: array
+     *                   items:
+     *                     type: string
+     *                 next:
+     *                   type: string
+     *                   description: The DID to pass as `after` for the next page; absent on the last page.
+     *       400:
+     *         description: Invalid after or limit.
+     *       500:
+     *         description: Internal Server Error.
+     */
+    router.get('/controllers/:did/assets', async (req, res) => {
+        try {
+            const result = await gatekeeper.listControlledAssets(req.params.did, {
+                after: queryString(req.query.after),
+                limit: queryInteger(req.query.limit),
+            });
+            res.json(result);
+        } catch (error: any) {
+            if (error?.type === InvalidParameterError.type) {
+                res.status(400).json({ error: error.message });
+                return;
+            }
+            console.error("/api/v1/controllers/:did/assets error:", error);
+            res.status(500).json({ error: error.toString() });
+        }
+    });
+
     return router;
 }

@@ -117,6 +117,7 @@ unhandled paths.
 | `POST` | `/api/v1/block/:registry` | yes | Body: `BlockInfo`. Returns boolean. |
 | `GET` | `/api/v1/events` | no | Query `after`, `before`, `registry`, `limit`, `offset`. Returns `{ "total": number, "events": GatekeeperEvent[] }`, accepted events across all DIDs, newest first. See [§9.3](#93-get-apiv1events). |
 | `GET` | `/api/v1/changes` | no | Query `since`, `limit`. Returns `{ "epoch": string, "sequence": number, "changes": [{ "did": string, "sequence": number }] }`, the DIDs whose accepted histories changed after a sequence, oldest first. See [§9.4](#94-get-apiv1changes). |
+| `GET` | `/api/v1/controllers/:did/assets` | no | Query `after`, `limit`. Returns `{ "assets": string[], "next"?: string }`, one page of the assets the DID controls, in ascending DID order. See [§9.8](#98-get-apiv1controllersdidassets). |
 | `GET` | `/api/v1/search` | no | Query `q`. Returns array of DIDs whose `didDocumentData` contains the query string. Empty `q` returns `[]`. |
 | `POST` | `/api/v1/query` | no | Body: `{ "where": {...} }`. See [§9](#9-search-and-structured-query). MUST return HTTP 400 `{"error":"`where` must be an object"}` if `where` is missing or not an object. |
 | `GET` | `/metrics` | yes | Prometheus exposition. See [§13](#13-prometheus-metrics-contract). |
@@ -1602,6 +1603,48 @@ not hold, is left out. `dids` that is missing, is not an array of strings or
 lists more than 10,000 DIDs MUST return HTTP 400
 `{"error":"Invalid parameter: dids"}`.
 
+### 9.8 `GET /api/v1/controllers/:did/assets`
+
+The assets a DID controls, so that a wallet can find what an identity owns
+without listing and resolving every DID on the node. The node keeps a
+controller index that lists a DID under a controller when, in its resolved
+current document:
+
+- `didDocumentRegistration.type` is `asset`. An agent's document can name the
+  agent itself as `controller`, and such an agent is not listed;
+- `didDocument.controller` is that controller;
+- `didDocumentMetadata.deactivated` is not `true`;
+- `didDocumentRegistration.validUntil` is absent.
+
+The index is kept with the search index: it takes each document the search
+index stores on a history write, removes a DID the search index removes, and
+is built with it from the replay snapshot at startup. It holds about one
+reference per listed DID and reads no database when it answers. A transferred
+asset moves to its new controller with the write that transfers it.
+
+The route returns one page, in ascending DID order:
+
+| Parameter | Meaning |
+| --- | --- |
+| `after` | Only DIDs greater than this one; the previous page's `next`. It need not be a DID the controller holds. |
+| `limit` | Page size, `1` to `1000`. Default `1000`. |
+
+`limit` MUST be plain decimal digits, and `after` MUST NOT be empty. A
+parameter given more than once, or any other invalid value, MUST return HTTP
+400 `{"error":"Invalid parameter: <name>"}`, checking `after` then `limit`.
+
+The response is `{ "assets": [did, ...], "next": string }`, with `next` the
+last DID of the page, to pass as `after`, and absent on the last page. A DID
+that controls nothing, or that the node does not hold, returns
+`{ "assets": [] }`.
+
+The route is public, as every DID document already names its controller and
+the node's DID list and exports are public; the index makes the lookup cheap
+rather than possible. It imports, queues and writes nothing, and does not
+change resolution. Both ports run `tests/gatekeeper/controller-index-vectors.json`,
+which submits signed operations, including a self-controlled agent, an expiring
+asset, a deleted asset and a transferred one, and checks each answer.
+
 ## 10. Storage contract
 
 The Gatekeeper stores seven logical resources:
@@ -2035,7 +2078,7 @@ timestamps and container labels.
 
 ## 16. Test fixtures
 
-Nine shared JSON fixtures drive cross-language conformance:
+Ten shared JSON fixtures drive cross-language conformance:
 
 | File | Purpose |
 | --- | --- |
@@ -2048,6 +2091,7 @@ Nine shared JSON fixtures drive cross-language conformance:
 | [tests/gatekeeper/controller-rules-vectors.json](../../../tests/gatekeeper/controller-rules-vectors.json) | Signed controller constraints and the former cross-registry oscillation reproducer, now rejected at controller assignment; direct/import/startup tests in both ports. |
 | [tests/gatekeeper/history-recovery-vectors.json](../../../tests/gatekeeper/history-recovery-vectors.json) | Signed delayed-history cases shared by both ports and live parity: same/cross-registry, creation/update/deletion, rejected asset delegation, successors, and migration. |
 | [tests/gatekeeper/event-shape-vectors.json](../../../tests/gatekeeper/event-shape-vectors.json) | Event shapes both ports MUST agree to accept or reject, mutation by mutation. |
+| [tests/gatekeeper/controller-index-vectors.json](../../../tests/gatekeeper/controller-index-vectors.json) | Signed operations and the answers of `GET /api/v1/controllers/:did/assets` to them, including rejected `after` and `limit` values — see [§9.8](#98-get-apiv1controllersdidassets). |
 
 The script [scripts/gatekeeper-parity.mjs](../../../scripts/gatekeeper-parity.mjs)
 replays every fixture and flow against two running implementations and diffs

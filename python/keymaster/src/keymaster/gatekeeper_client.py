@@ -174,6 +174,26 @@ class GatekeeperClient:
         response.raise_for_status()
         return response.json()
 
+    async def list_controlled_assets(
+        self,
+        controller: str,
+        after: str | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        """A page of the assets that ``controller`` controls, in ascending DID
+        order, from the node's controller index
+        (``GET /api/v1/controllers/:did/assets``). The answer is
+        ``{"assets": [...], "next": did}``, with ``next`` absent on the last
+        page; pass it as ``after`` for the next."""
+        params: dict[str, Any] = {}
+        if after is not None:
+            params["after"] = after
+        if limit is not None:
+            params["limit"] = limit
+        response = await self._client.get(f"/controllers/{_segment(controller)}/assets", params=params)
+        response.raise_for_status()
+        return response.json()
+
     async def update_did(self, operation: dict[str, Any]) -> bool:
         response = await self._client.post("/did", json=operation)
         _check_operation(response)

@@ -1295,6 +1295,55 @@ pub(crate) async fn list_changes(
     Json(json!({ "epoch": page.epoch, "sequence": page.sequence, "changes": changes })).into_response()
 }
 
+// The most DIDs one page of `GET /controllers/:did/assets` returns, and its
+// default.
+const MAX_CONTROLLED_ASSETS: u64 = 1000;
+
+/// A page of the assets a DID controls, in ascending DID order, from the
+/// controller index. `next` is absent on the last page.
+pub(crate) async fn list_controlled_assets(
+    State(state): State<AppState>,
+    Path(controller): Path<String>,
+    Query(pairs): Query<Vec<(String, String)>>,
+) -> Response {
+    let start = Instant::now();
+    let route = "/controllers/:did/assets";
+    let invalid = |field: &str| {
+        record_metrics(&state, "GET", route, 400, start.elapsed().as_secs_f64());
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": format!("Invalid parameter: {field}") })),
+        )
+            .into_response()
+    };
+    let after = match single_query_value(&pairs, "after") {
+        Ok(Some("")) | Err(()) => return invalid("after"),
+        Ok(after) => after,
+    };
+    let Ok(limit) = query_count(
+        &pairs,
+        "limit",
+        MAX_CONTROLLED_ASSETS,
+        1,
+        MAX_CONTROLLED_ASSETS,
+    ) else {
+        return invalid("limit");
+    };
+
+    if let Err(error) = crate::history::ensure_history_ready(&state).await {
+        record_metrics(&state, "GET", route, 500, start.elapsed().as_secs_f64());
+        return text_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    let (assets, more) =
+        crate::controlled_assets_impl(&state, &controller, after, limit as usize).await;
+    let body = match (more, assets.last()) {
+        (true, Some(next)) => json!({ "assets": assets, "next": next }),
+        _ => json!({ "assets": assets }),
+    };
+    record_metrics(&state, "GET", route, 200, start.elapsed().as_secs_f64());
+    Json(body).into_response()
+}
+
 pub(crate) async fn query_docs(
     State(state): State<AppState>,
     Json(payload): Json<Value>,

@@ -148,6 +148,27 @@
     "compareMode": "json"
   },
   {
+    "name": "controllers-assets-unknown",
+    "method": "GET",
+    "path": "/api/v1/controllers/did:cid:unknown/assets",
+    "expectedStatus": 200,
+    "compareMode": "json"
+  },
+  {
+    "name": "controllers-assets-bad-limit",
+    "method": "GET",
+    "path": "/api/v1/controllers/did:cid:unknown/assets?limit=1001",
+    "expectedStatus": 400,
+    "compareMode": "json"
+  },
+  {
+    "name": "controllers-assets-empty-after",
+    "method": "GET",
+    "path": "/api/v1/controllers/did:cid:unknown/assets?after=",
+    "expectedStatus": 400,
+    "compareMode": "json"
+  },
+  {
     "name": "version-unknown-cid",
     "method": "GET",
     "path": "/api/v1/versions/bagaaiera6cyghanm3yabhwhsgo4ywxihrvahzkjvakvhxhplxz2dqn6oajtq",

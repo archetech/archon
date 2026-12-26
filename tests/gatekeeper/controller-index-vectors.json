@@ -1,0 +1,534 @@
+{
+  "description": "GET /api/v1/controllers/:did/assets on a node that holds `operations`, submitted in order to POST /api/v1/did. Each request is sent with its `query` string as written, and must be answered with `status` and `body`. Read by listControlledAssets in packages/gatekeeper/src/gatekeeper.ts and list_controlled_assets in rust/services/gatekeeper/src/api.rs. Regenerate with node tests/gatekeeper/generate-controller-index-vectors.mjs.",
+  "dids": {
+    "agentA": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+    "agentB": "did:cid:bagaaieraq4h77cuzkn6zv4htq7mlh6yqv2vkn26cfibaezmpop33aujtak4a",
+    "listed": [
+      "did:cid:bagaaierajvnro2bvptnvvz2rmkzqqns6klr3tb7oppbqfmcyah53oznnslnq",
+      "did:cid:bagaaierammsipwzudhasxojkoxp77d4nmgkkyl7u6slnqpg6uxrnmo7w5ioq",
+      "did:cid:bagaaierapxwifmes4ioniw6tsoyibw4565x7unxvjj6eshmgxm6f65mxydbq",
+      "did:cid:bagaaieray2dquwqaowqxfrrr2febx4loyuuqqhxp64fn3ezwouj7dswfcomq"
+    ],
+    "expiring": "did:cid:bagaaieraayv77gttvqryhikgtddgs3fd7ktnwwdfow3rdxf36kb7ukcqrbrq",
+    "deleted": "did:cid:bagaaieraurqvnjqhncddk4qmeglvhe6byyygscb7bkw2yharjtw2s5tnfosa",
+    "transferred": "did:cid:bagaaieraqpk3n7wf5tlp3ogho7alnl7zgyovq55bv4c6jo3ugcjbc7gypaoq",
+    "ofB": "did:cid:bagaaieraqek2q5cwk5ktfpk4dnycal3rtowagvzsoqhvlej2gczouasn6cza"
+  },
+  "operations": [
+    {
+      "type": "create",
+      "created": "2026-01-01T00:00:00.000Z",
+      "registration": {
+        "version": 1,
+        "type": "agent",
+        "registry": "local"
+      },
+      "publicJwk": {
+        "kty": "EC",
+        "crv": "secp256k1",
+        "x": "FJK8ahMqyRy4ufV9K4Cd0r244aKU0-27bG9_wDvxHKw",
+        "y": "K7rlyU8kgIz4bxLJDO32RAOFTYLEaesVY18dh-piPco"
+      },
+      "proof": {
+        "type": "EcdsaSecp256k1Signature2019",
+        "created": "2026-01-01T00:00:00.000Z",
+        "verificationMethod": "#key-1",
+        "proofPurpose": "authentication",
+        "proofValue": "Xq-bd-0VW0frhzKw48sKfOxtXdczNig0KdGzDDgtCH1Mj2qmuA_YWnm0BPhKmZm7ucRjJOc3p-EaAQ3b552Okg"
+      }
+    },
+    {
+      "type": "create",
+      "created": "2026-01-01T00:00:00.000Z",
+      "registration": {
+        "version": 1,
+        "type": "agent",
+        "registry": "local"
+      },
+      "publicJwk": {
+        "kty": "EC",
+        "crv": "secp256k1",
+        "x": "28-hxzZ0y6SqG2mS69xqdwCNOPbG7AaMPIYrn_bSh_I",
+        "y": "EKZpbPYqsBUBJOoltEqRqypc7cH3hNvtxEZqgKy5BbY"
+      },
+      "proof": {
+        "type": "EcdsaSecp256k1Signature2019",
+        "created": "2026-01-01T00:00:00.000Z",
+        "verificationMethod": "#key-1",
+        "proofPurpose": "authentication",
+        "proofValue": "EBqaOdYz-GYMoHtWARVas2hsF8mtE62ZseLl2lGys19xgdIWpi9wImOsQOJyRJCxVqy9CCFLBmXyrwkMZ0g_7Q"
+      }
+    },
+    {
+      "type": "update",
+      "did": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "previd": "bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "doc": {
+        "didDocument": {
+          "@context": [
+            "https://www.w3.org/ns/did/v1"
+          ],
+          "id": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+          "verificationMethod": [
+            {
+              "id": "#key-1",
+              "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+              "type": "EcdsaSecp256k1VerificationKey2019",
+              "publicKeyJwk": {
+                "kty": "EC",
+                "crv": "secp256k1",
+                "x": "FJK8ahMqyRy4ufV9K4Cd0r244aKU0-27bG9_wDvxHKw",
+                "y": "K7rlyU8kgIz4bxLJDO32RAOFTYLEaesVY18dh-piPco"
+              }
+            }
+          ],
+          "authentication": [
+            "#key-1"
+          ],
+          "assertionMethod": [
+            "#key-1"
+          ],
+          "capabilityInvocation": [
+            "#key-1"
+          ],
+          "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a"
+        }
+      },
+      "proof": {
+        "type": "EcdsaSecp256k1Signature2019",
+        "created": "2026-01-01T00:00:00.000Z",
+        "verificationMethod": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a#key-1",
+        "proofPurpose": "authentication",
+        "proofValue": "vEjo00d75EGxVowuXsPdRBXnLGXLXN3K8D55y-QbAat59Ev8dCAzM07lKJUMBLo8h3GWZWcFI32IhVbQViPqtw"
+      }
+    },
+    {
+      "type": "create",
+      "created": "2026-01-01T00:00:00.000Z",
+      "registration": {
+        "version": 1,
+        "type": "asset",
+        "registry": "local"
+      },
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "data": "asset 1",
+      "proof": {
+        "type": "EcdsaSecp256k1Signature2019",
+        "created": "2026-01-01T00:00:00.000Z",
+        "verificationMethod": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a#key-1",
+        "proofPurpose": "authentication",
+        "proofValue": "TX0wHAmCVZlDQcJhJ_YVH5XWfAVQkfCXJ0VK7DuR8ElkCYKGoWfNeqE1a4VqhddxJHFwu4C2S-MxVGIwbzfmwQ"
+      }
+    },
+    {
+      "type": "create",
+      "created": "2026-01-01T00:00:00.000Z",
+      "registration": {
+        "version": 1,
+        "type": "asset",
+        "registry": "local"
+      },
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "data": "asset 2",
+      "proof": {
+        "type": "EcdsaSecp256k1Signature2019",
+        "created": "2026-01-01T00:00:00.000Z",
+        "verificationMethod": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a#key-1",
+        "proofPurpose": "authentication",
+        "proofValue": "m3bKndxkiGOtkaacMVAZHPwIyQT_TBEJxbbiW0T51bQwQ4DG6ucFUee7xhapT1dJf3C5ZiDXVnxDT6gXQEJW7g"
+      }
+    },
+    {
+      "type": "create",
+      "created": "2026-01-01T00:00:00.000Z",
+      "registration": {
+        "version": 1,
+        "type": "asset",
+        "registry": "local"
+      },
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "data": "asset 3",
+      "proof": {
+        "type": "EcdsaSecp256k1Signature2019",
+        "created": "2026-01-01T00:00:00.000Z",
+        "verificationMethod": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a#key-1",
+        "proofPurpose": "authentication",
+        "proofValue": "taO4Z0OWs31SpfoRvpnVxBQ29NPyC0Yz49cbZos-N645g4KnIokPHzrl943F7dSVtpg6Cg9ct5hNUVsRUhn4Yw"
+      }
+    },
+    {
+      "type": "create",
+      "created": "2026-01-01T00:00:00.000Z",
+      "registration": {
+        "version": 1,
+        "type": "asset",
+        "registry": "local"
+      },
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "data": "asset 4",
+      "proof": {
+        "type": "EcdsaSecp256k1Signature2019",
+        "created": "2026-01-01T00:00:00.000Z",
+        "verificationMethod": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a#key-1",
+        "proofPurpose": "authentication",
+        "proofValue": "SoRCQQ1bZjRRNTeF9jgnl6uutnPIF5lx4NXvwdq7sdxCPsjxuyyv1kZrFtd_EKRJpyklfxFhiiTmlW2tNp0vyw"
+      }
+    },
+    {
+      "type": "create",
+      "created": "2026-01-01T00:00:00.000Z",
+      "registration": {
+        "version": 1,
+        "type": "asset",
+        "registry": "local",
+        "validUntil": "2099-01-01T00:00:00.000Z"
+      },
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "data": "expiring",
+      "proof": {
+        "type": "EcdsaSecp256k1Signature2019",
+        "created": "2026-01-01T00:00:00.000Z",
+        "verificationMethod": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a#key-1",
+        "proofPurpose": "authentication",
+        "proofValue": "jLklDwawYUHqzw5Cs42l5ObABlqxvHBu91-oAfniql4GljxIQqpHdCNCH16eDjNi1UThfbb29LQfFkRc7l4APA"
+      }
+    },
+    {
+      "type": "create",
+      "created": "2026-01-01T00:00:00.000Z",
+      "registration": {
+        "version": 1,
+        "type": "asset",
+        "registry": "local"
+      },
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "data": "deleted",
+      "proof": {
+        "type": "EcdsaSecp256k1Signature2019",
+        "created": "2026-01-01T00:00:00.000Z",
+        "verificationMethod": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a#key-1",
+        "proofPurpose": "authentication",
+        "proofValue": "K3KjwIXOYDxHp0QWRZoESX8spGbOY70raQZlDH-ASOkx9BeNEECj6aR-N0V_fsk9Xqfk2KFu9O3pzgCz4i3osw"
+      }
+    },
+    {
+      "type": "delete",
+      "did": "did:cid:bagaaieraurqvnjqhncddk4qmeglvhe6byyygscb7bkw2yharjtw2s5tnfosa",
+      "previd": "bagaaieraurqvnjqhncddk4qmeglvhe6byyygscb7bkw2yharjtw2s5tnfosa",
+      "proof": {
+        "type": "EcdsaSecp256k1Signature2019",
+        "created": "2026-01-01T00:00:00.000Z",
+        "verificationMethod": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a#key-1",
+        "proofPurpose": "authentication",
+        "proofValue": "EQkfhm_yVzneoQIRs5F4qg27ec-bCAULo4OomTZkEVMpUKmZ7L2B9BmXl_PHtcVzApYBg88VQ85yiowXinybUQ"
+      }
+    },
+    {
+      "type": "create",
+      "created": "2026-01-01T00:00:00.000Z",
+      "registration": {
+        "version": 1,
+        "type": "asset",
+        "registry": "local"
+      },
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "data": "transferred",
+      "proof": {
+        "type": "EcdsaSecp256k1Signature2019",
+        "created": "2026-01-01T00:00:00.000Z",
+        "verificationMethod": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a#key-1",
+        "proofPurpose": "authentication",
+        "proofValue": "bTAU09oYKciiMfKgjrFSDzuK2lgjeMTzxJy-iN62O6gBabc4CugSgFgUqxdcN3WFiR50W4SmjrjJrXjZGQ9yRQ"
+      }
+    },
+    {
+      "type": "update",
+      "did": "did:cid:bagaaieraqpk3n7wf5tlp3ogho7alnl7zgyovq55bv4c6jo3ugcjbc7gypaoq",
+      "previd": "bagaaieraqpk3n7wf5tlp3ogho7alnl7zgyovq55bv4c6jo3ugcjbc7gypaoq",
+      "doc": {
+        "didDocument": {
+          "@context": [
+            "https://www.w3.org/ns/did/v1"
+          ],
+          "id": "did:cid:bagaaieraqpk3n7wf5tlp3ogho7alnl7zgyovq55bv4c6jo3ugcjbc7gypaoq",
+          "controller": "did:cid:bagaaieraq4h77cuzkn6zv4htq7mlh6yqv2vkn26cfibaezmpop33aujtak4a"
+        }
+      },
+      "proof": {
+        "type": "EcdsaSecp256k1Signature2019",
+        "created": "2026-01-01T00:00:00.000Z",
+        "verificationMethod": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a#key-1",
+        "proofPurpose": "authentication",
+        "proofValue": "fLDDOkcOx5PWA5VID2uIa5qNgniaARPBL25FoIcJ2ZkbmWvae1qrjdBM4z3jm0HDmA1QkBechV9oCg03jTbSww"
+      }
+    },
+    {
+      "type": "create",
+      "created": "2026-01-01T00:00:00.000Z",
+      "registration": {
+        "version": 1,
+        "type": "asset",
+        "registry": "local"
+      },
+      "controller": "did:cid:bagaaieraq4h77cuzkn6zv4htq7mlh6yqv2vkn26cfibaezmpop33aujtak4a",
+      "data": "of B",
+      "proof": {
+        "type": "EcdsaSecp256k1Signature2019",
+        "created": "2026-01-01T00:00:00.000Z",
+        "verificationMethod": "did:cid:bagaaieraq4h77cuzkn6zv4htq7mlh6yqv2vkn26cfibaezmpop33aujtak4a#key-1",
+        "proofPurpose": "authentication",
+        "proofValue": "my4t92KQazaij2s6WDn7MfvPHweAJKLDG5Xj8-9GidhQNg5zltfTk9mFjE1nzXseK5ExsCs7M2hmDalsqrPJmQ"
+      }
+    }
+  ],
+  "requests": [
+    {
+      "name": "every asset of a self-controlled agent, without the agent",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "",
+      "status": 200,
+      "body": {
+        "assets": [
+          "did:cid:bagaaierajvnro2bvptnvvz2rmkzqqns6klr3tb7oppbqfmcyah53oznnslnq",
+          "did:cid:bagaaierammsipwzudhasxojkoxp77d4nmgkkyl7u6slnqpg6uxrnmo7w5ioq",
+          "did:cid:bagaaierapxwifmes4ioniw6tsoyibw4565x7unxvjj6eshmgxm6f65mxydbq",
+          "did:cid:bagaaieray2dquwqaowqxfrrr2febx4loyuuqqhxp64fn3ezwouj7dswfcomq"
+        ]
+      }
+    },
+    {
+      "name": "a first page",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "limit=2",
+      "status": 200,
+      "body": {
+        "assets": [
+          "did:cid:bagaaierajvnro2bvptnvvz2rmkzqqns6klr3tb7oppbqfmcyah53oznnslnq",
+          "did:cid:bagaaierammsipwzudhasxojkoxp77d4nmgkkyl7u6slnqpg6uxrnmo7w5ioq"
+        ],
+        "next": "did:cid:bagaaierammsipwzudhasxojkoxp77d4nmgkkyl7u6slnqpg6uxrnmo7w5ioq"
+      }
+    },
+    {
+      "name": "the last page, ending exactly at the limit",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "after=did:cid:bagaaierammsipwzudhasxojkoxp77d4nmgkkyl7u6slnqpg6uxrnmo7w5ioq&limit=2",
+      "status": 200,
+      "body": {
+        "assets": [
+          "did:cid:bagaaierapxwifmes4ioniw6tsoyibw4565x7unxvjj6eshmgxm6f65mxydbq",
+          "did:cid:bagaaieray2dquwqaowqxfrrr2febx4loyuuqqhxp64fn3ezwouj7dswfcomq"
+        ]
+      }
+    },
+    {
+      "name": "after the first asset",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "after=did:cid:bagaaierajvnro2bvptnvvz2rmkzqqns6klr3tb7oppbqfmcyah53oznnslnq&limit=3",
+      "status": 200,
+      "body": {
+        "assets": [
+          "did:cid:bagaaierammsipwzudhasxojkoxp77d4nmgkkyl7u6slnqpg6uxrnmo7w5ioq",
+          "did:cid:bagaaierapxwifmes4ioniw6tsoyibw4565x7unxvjj6eshmgxm6f65mxydbq",
+          "did:cid:bagaaieray2dquwqaowqxfrrr2febx4loyuuqqhxp64fn3ezwouj7dswfcomq"
+        ]
+      }
+    },
+    {
+      "name": "a cursor between assets",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "after=did:cid:bagaaierammsipwzudhasxojkoxp77d4nmgkkyl7u6slnqpg6uxrnmo7w5ioq0&limit=1",
+      "status": 200,
+      "body": {
+        "assets": [
+          "did:cid:bagaaierapxwifmes4ioniw6tsoyibw4565x7unxvjj6eshmgxm6f65mxydbq"
+        ],
+        "next": "did:cid:bagaaierapxwifmes4ioniw6tsoyibw4565x7unxvjj6eshmgxm6f65mxydbq"
+      }
+    },
+    {
+      "name": "a cursor before every DID",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "after=a",
+      "status": 200,
+      "body": {
+        "assets": [
+          "did:cid:bagaaierajvnro2bvptnvvz2rmkzqqns6klr3tb7oppbqfmcyah53oznnslnq",
+          "did:cid:bagaaierammsipwzudhasxojkoxp77d4nmgkkyl7u6slnqpg6uxrnmo7w5ioq",
+          "did:cid:bagaaierapxwifmes4ioniw6tsoyibw4565x7unxvjj6eshmgxm6f65mxydbq",
+          "did:cid:bagaaieray2dquwqaowqxfrrr2febx4loyuuqqhxp64fn3ezwouj7dswfcomq"
+        ]
+      }
+    },
+    {
+      "name": "a cursor after every DID",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "after=did%3Acid%3Az",
+      "status": 200,
+      "body": {
+        "assets": []
+      }
+    },
+    {
+      "name": "the largest page",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "limit=1000",
+      "status": 200,
+      "body": {
+        "assets": [
+          "did:cid:bagaaierajvnro2bvptnvvz2rmkzqqns6klr3tb7oppbqfmcyah53oznnslnq",
+          "did:cid:bagaaierammsipwzudhasxojkoxp77d4nmgkkyl7u6slnqpg6uxrnmo7w5ioq",
+          "did:cid:bagaaierapxwifmes4ioniw6tsoyibw4565x7unxvjj6eshmgxm6f65mxydbq",
+          "did:cid:bagaaieray2dquwqaowqxfrrr2febx4loyuuqqhxp64fn3ezwouj7dswfcomq"
+        ]
+      }
+    },
+    {
+      "name": "a transferred asset is its new controller's",
+      "controller": "did:cid:bagaaieraq4h77cuzkn6zv4htq7mlh6yqv2vkn26cfibaezmpop33aujtak4a",
+      "query": "",
+      "status": 200,
+      "body": {
+        "assets": [
+          "did:cid:bagaaieraqek2q5cwk5ktfpk4dnycal3rtowagvzsoqhvlej2gczouasn6cza",
+          "did:cid:bagaaieraqpk3n7wf5tlp3ogho7alnl7zgyovq55bv4c6jo3ugcjbc7gypaoq"
+        ]
+      }
+    },
+    {
+      "name": "an asset controls nothing",
+      "controller": "did:cid:bagaaierajvnro2bvptnvvz2rmkzqqns6klr3tb7oppbqfmcyah53oznnslnq",
+      "query": "",
+      "status": 200,
+      "body": {
+        "assets": []
+      }
+    },
+    {
+      "name": "an expiring asset controls nothing",
+      "controller": "did:cid:bagaaieraayv77gttvqryhikgtddgs3fd7ktnwwdfow3rdxf36kb7ukcqrbrq",
+      "query": "",
+      "status": 200,
+      "body": {
+        "assets": []
+      }
+    },
+    {
+      "name": "an unknown DID controls nothing",
+      "controller": "did:cid:unknown",
+      "query": "",
+      "status": 200,
+      "body": {
+        "assets": []
+      }
+    },
+    {
+      "name": "a limit of zero",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "limit=0",
+      "status": 400,
+      "body": {
+        "error": "Invalid parameter: limit"
+      }
+    },
+    {
+      "name": "a limit above the largest page",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "limit=1001",
+      "status": 400,
+      "body": {
+        "error": "Invalid parameter: limit"
+      }
+    },
+    {
+      "name": "a limit past a safe integer",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "limit=99999999999999999999",
+      "status": 400,
+      "body": {
+        "error": "Invalid parameter: limit"
+      }
+    },
+    {
+      "name": "a negative limit",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "limit=-1",
+      "status": 400,
+      "body": {
+        "error": "Invalid parameter: limit"
+      }
+    },
+    {
+      "name": "a fractional limit",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "limit=1.5",
+      "status": 400,
+      "body": {
+        "error": "Invalid parameter: limit"
+      }
+    },
+    {
+      "name": "a limit with a sign",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "limit=%2B5",
+      "status": 400,
+      "body": {
+        "error": "Invalid parameter: limit"
+      }
+    },
+    {
+      "name": "a limit that is not a number",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "limit=ten",
+      "status": 400,
+      "body": {
+        "error": "Invalid parameter: limit"
+      }
+    },
+    {
+      "name": "an empty limit",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "limit=",
+      "status": 400,
+      "body": {
+        "error": "Invalid parameter: limit"
+      }
+    },
+    {
+      "name": "a repeated limit",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "limit=1&limit=2",
+      "status": 400,
+      "body": {
+        "error": "Invalid parameter: limit"
+      }
+    },
+    {
+      "name": "an empty cursor",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "after=",
+      "status": 400,
+      "body": {
+        "error": "Invalid parameter: after"
+      }
+    },
+    {
+      "name": "a repeated cursor",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "after=did:cid:bagaaierajvnro2bvptnvvz2rmkzqqns6klr3tb7oppbqfmcyah53oznnslnq&after=did:cid:bagaaierammsipwzudhasxojkoxp77d4nmgkkyl7u6slnqpg6uxrnmo7w5ioq",
+      "status": 400,
+      "body": {
+        "error": "Invalid parameter: after"
+      }
+    },
+    {
+      "name": "a bad cursor is reported before a bad limit",
+      "controller": "did:cid:bagaaierawpaez3pnzekejitie2tciogh37cvphrcjl4d2iq2ficugju33b5a",
+      "query": "after=&limit=0",
+      "status": 400,
+      "body": {
+        "error": "Invalid parameter: after"
+      }
+    }
+  ]
+}

@@ -16,6 +16,8 @@ import {
     ListChangesResult,
     ListHeadsOptions,
     ListHeadsResult,
+    ListControlledAssetsOptions,
+    ListControlledAssetsResult,
     GetStatusResult,
     Operation,
     DidCidDocument,
@@ -382,6 +384,16 @@ export default class GatekeeperClient implements GatekeeperInterface {
     async listChanges(options: ListChangesOptions = {}): Promise<ListChangesResult> {
         try {
             const response = await this.axios.get(`${this.API}/changes`, { params: options });
+            return response.data;
+        }
+        catch (error) {
+            throwError(error);
+        }
+    }
+
+    async listControlledAssets(controller: string, options: ListControlledAssetsOptions = {}): Promise<ListControlledAssetsResult> {
+        try {
+            const response = await this.axios.get(`${this.API}/controllers/${segment(controller)}/assets`, { params: options });
             return response.data;
         }
         catch (error) {

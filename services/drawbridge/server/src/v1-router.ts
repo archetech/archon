@@ -212,6 +212,26 @@ export function createV1Router(options: CreateV1RouterOptions): express.Router {
         }
     });
 
+    // `after` and `limit` are passed on as the Gatekeeper's route reads them,
+    // so that the Gatekeeper refuses one it cannot use: a repeated value as
+    // an empty one, and a limit that is not plain digits as not a number.
+    v1router.get('/controllers/:did/assets', ...authMiddleware, async (req, res) => {
+        try {
+            const { after, limit } = req.query;
+            const options: { after?: string; limit?: number } = {};
+            if (after !== undefined) options.after = typeof after === 'string' ? after : '';
+            if (limit !== undefined) options.limit = typeof limit === 'string' && /^\d+$/.test(limit) ? Number(limit) : NaN;
+            res.json(await gatekeeper.listControlledAssets(req.params.did as string, options));
+        } catch (error: any) {
+            if (typeof error?.error === 'string' && error.error.startsWith('Invalid parameter')) {
+                res.status(400).json(error);
+                return;
+            }
+            logger.error({ err: error }, 'Gatekeeper proxy error');
+            res.status(502).json({ error: 'Upstream gatekeeper error' });
+        }
+    });
+
     v1router.post('/dids', ...authMiddleware, async (req, res) => {
         try {
             const result = await gatekeeper.getDIDs(req.body);

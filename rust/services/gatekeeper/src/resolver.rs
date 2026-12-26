@@ -781,6 +781,23 @@ pub(crate) async fn search_docs_impl(state: &AppState, q: &str) -> Vec<String> {
     state.search_index.lock().await.search_docs(q)
 }
 
+/// A page of the assets `controller` controls, after `after`, and whether
+/// more follow, from the controller index that the search index keeps.
+pub(crate) async fn controlled_assets_impl(
+    state: &AppState,
+    controller: &str,
+    after: Option<&str>,
+    limit: usize,
+) -> (Vec<String>, bool) {
+    ensure_search_index_ready(state).await;
+    state
+        .search_index
+        .lock()
+        .await
+        .controllers
+        .page(controller, after, limit)
+}
+
 pub(crate) async fn query_docs_impl(state: &AppState, where_clause: &Value) -> Result<Vec<String>> {
     ensure_search_index_ready(state).await;
     state.search_index.lock().await.query_docs(where_clause)

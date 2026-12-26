@@ -69,6 +69,7 @@ describe('a value of only dots', () => {
         await expect(gatekeeper.resolveDID('..')).rejects.toMatch(/cannot be part of a request's path/);
         await expect(gatekeeper.getJSON('.')).rejects.toMatch(/cannot be part of a request's path/);
         await expect(gatekeeper.resolveVersionId('..')).rejects.toMatch(/cannot be part of a request's path/);
+        await expect(gatekeeper.listControlledAssets('..')).rejects.toMatch(/cannot be part of a request's path/);
         await expect(keymaster.removeId('.')).rejects.toThrow('cannot be part of a request\'s path');
         await expect(keymaster.resolveDID('..')).rejects.toThrow('cannot be part of a request\'s path');
         expect(asked).toStrictEqual([]);
@@ -93,6 +94,18 @@ describe('the Gatekeeper client', () => {
         expect(asked).toStrictEqual([
             'GET /api/v1/did/did:cid:x%2F..%2F..%2Fipfs%2Fstream%2Fbafyother',
             'GET /api/v1/did/did:cid:x%2F..%2F..%2Fipfs%2Fstream%2Fbafyother?versionSequence=1',
+        ]);
+    });
+
+    it('asks for the assets of a controller as it was, with the page in the query', async () => {
+        const gatekeeper = await client();
+
+        await tried(() => gatekeeper.listControlledAssets('did:cid:bagaaieraexample'));
+        await tried(() => gatekeeper.listControlledAssets(TRAVERSAL, { after: 'did:cid:a/../b', limit: 2 }));
+
+        expect(asked).toStrictEqual([
+            'GET /api/v1/controllers/did:cid:bagaaieraexample/assets',
+            'GET /api/v1/controllers/did:cid:x%2F..%2F..%2Fipfs%2Fstream%2Fbafyother/assets?after=did:cid:a%2F..%2Fb&limit=2',
         ]);
     });
 

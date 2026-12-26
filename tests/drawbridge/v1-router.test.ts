@@ -63,6 +63,7 @@ function createMockGatekeeper() {
         resolveVersions: jest.fn<any>().mockResolvedValue([[{ didDocument: { id: 'did:cid:abc' } }], []]),
         resolveVersionId: jest.fn<any>().mockResolvedValue({ didDocument: { id: 'did:cid:abc' }, didDocumentMetadata: { versionSequence: '2' } }),
         listChanges: jest.fn<any>().mockResolvedValue({ epoch: 'run-1', sequence: 3, changes: [{ did: 'did:cid:abc', sequence: 3 }] }),
+        listControlledAssets: jest.fn<any>().mockResolvedValue({ assets: ['did:cid:asset'], next: 'did:cid:asset' }),
     };
 }
 
@@ -566,6 +567,32 @@ describe('drawbridge v1 gatekeeper proxy routes', () => {
         expect((await request(app).get('/api/v1/changes')).status).toBe(502);
     });
 
+    it('lists the assets of a controller, passing the page on for the gatekeeper to check', async () => {
+        const { app, gatekeeper, labels } = mount();
+
+        const listed = await request(app).get('/api/v1/controllers/did:cid:owner/assets?after=did:cid:a&limit=10');
+        expect(listed.status).toBe(200);
+        expect(listed.body).toStrictEqual({ assets: ['did:cid:asset'], next: 'did:cid:asset' });
+        expect(gatekeeper.listControlledAssets).toHaveBeenLastCalledWith('did:cid:owner', { after: 'did:cid:a', limit: 10 });
+
+        await request(app).get('/api/v1/controllers/did:cid:owner/assets');
+        expect(gatekeeper.listControlledAssets).toHaveBeenLastCalledWith('did:cid:owner', {});
+
+        // Repeated or non-digit values stay invalid for the gatekeeper to reject.
+        await request(app).get('/api/v1/controllers/did:cid:owner/assets?after=a&after=b&limit=1e1');
+        expect(gatekeeper.listControlledAssets).toHaveBeenLastCalledWith('did:cid:owner', { after: '', limit: NaN });
+
+        gatekeeper.listControlledAssets.mockRejectedValueOnce({ error: 'Invalid parameter: limit' });
+        const rejected = await request(app).get('/api/v1/controllers/did:cid:owner/assets?limit=0');
+        expect(rejected.status).toBe(400);
+        expect(rejected.body).toStrictEqual({ error: 'Invalid parameter: limit' });
+
+        gatekeeper.listControlledAssets.mockRejectedValueOnce('connect ECONNREFUSED');
+        expect((await request(app).get('/api/v1/controllers/did:cid:owner/assets')).status).toBe(502);
+
+        expect(new Set(labels)).toStrictEqual(new Set(['/api/v1/controllers/:did/assets']));
+    });
+
     it('reports any upstream gatekeeper failure as 502', async () => {
         const { app, gatekeeper } = mount();
         for (const method of Object.keys(gatekeeper) as Array<keyof typeof gatekeeper>) {
@@ -582,6 +609,7 @@ describe('drawbridge v1 gatekeeper proxy routes', () => {
             ['dids/export', () => request(app).post('/api/v1/dids/export').send({})],
             ['dids/versions', () => request(app).post('/api/v1/dids/versions').send({ dids: [] })],
             ['versions/:versionId', () => request(app).get('/api/v1/versions/bagaaieraversion')],
+            ['controllers/:did/assets', () => request(app).get('/api/v1/controllers/did:cid:abc/assets')],
             ['ipfs/json', () => request(app).post('/api/v1/ipfs/json').send({})],
             ['ipfs/json/:cid', () => request(app).get('/api/v1/ipfs/json/cid')],
             ['ipfs/text', () => request(app).post('/api/v1/ipfs/text').send({})],

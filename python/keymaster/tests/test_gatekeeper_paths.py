@@ -64,6 +64,10 @@ def test_a_string_in_the_place_of_a_did_asks_for_no_other_route(monkeypatch):
     (lambda client: client.get_text("x/../../did/did:cid:y"), "/api/v1/ipfs/text/x%2F..%2F..%2Fdid%2Fdid:cid:y"),
     (lambda client: client.resolve_version_id("x/../../did/did:cid:y"), "/api/v1/versions/x%2F..%2F..%2Fdid%2Fdid:cid:y"),
     (lambda client: client.get_block("BTC:mainnet/../x", "a/.."), "/api/v1/block/BTC:mainnet%2F..%2Fx/a%2F.."),
+    (lambda client: client.list_controlled_assets(TRAVERSAL),
+     "/api/v1/controllers/did:cid:x%2F..%2F..%2Fipfs%2Fstream%2Fbafyother/assets"),
+    (lambda client: client.list_controlled_assets("did:cid:a", after="did:cid:b", limit=2),
+     "/api/v1/controllers/did:cid:a/assets?after=did%3Acid%3Ab&limit=2"),
 ])
 def test_a_string_in_the_place_of_a_cid_or_a_registry_asks_for_no_other_route(monkeypatch, call, path):
     assert _asked(monkeypatch, call) == [path]
@@ -73,6 +77,7 @@ def test_a_string_in_the_place_of_a_cid_or_a_registry_asks_for_no_other_route(mo
     lambda client: client.resolve_did(".."),
     lambda client: client.get_data("."),
     lambda client: client.resolve_version_id(".."),
+    lambda client: client.list_controlled_assets(".."),
     lambda client: client.get_block("BTC:mainnet", ".."),
 ])
 def test_a_value_of_only_dots_is_refused_and_nothing_is_asked(monkeypatch, call):
