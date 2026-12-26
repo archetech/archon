@@ -204,7 +204,11 @@ refused with `413` before any route runs. The Python service applies the
 limit itself to every body that is not `application/octet-stream`, since
 FastAPI sets no limit of its own. Binary endpoints (`/files`, `/images`,
 IPFS attachments) are bounded by `ARCHON_KEYMASTER_UPLOAD_LIMIT` (default
-`10mb`). Limit string format is the same as Gatekeeper's:
+`10mb`). `PUT /wallet` is bounded by `ARCHON_KEYMASTER_WALLET_LIMIT` (default
+`32mb`) instead of the JSON limit, because an exported wallet holds every
+owned list: 100,000 owned assets make an export of about 9.6 MB. The
+TypeScript service parses that route's body after the admin key check.
+Limit string format is the same as Gatekeeper's:
 `<digits>(b|kb|mb)?`, case-insensitive.
 
 ### 2.5 Route inventory
@@ -228,7 +232,10 @@ its swagger annotations.
 ## 3. Wallet model
 
 The wallet is a **single passphrase-encrypted JSON document** stored in
-the configured backend. Its in-memory (decrypted) shape:
+the configured backend. Its in-memory (decrypted) shape, as `loadWallet` and
+`GET /wallet` return it and exports contain it, is version 2 below. A
+backend with an owned store keeps a version 3 wallet instead, whose `owned`
+lists are in that store (§3.7):
 
 ```jsonc
 {
@@ -342,7 +349,7 @@ decrement the counter — account numbers are never reused.
 | `POST /api/v1/wallet/new` | Body: `{ "mnemonic"?: string, "overwrite"?: boolean }`. Generates a new mnemonic if not supplied. Returns `{ "wallet": WalletFile }`. |
 | `POST /api/v1/wallet/backup` | Encrypts the wallet, without the identities' `owned` lists, to a new backup asset DID, records that DID on the seed bank document (see §3.5), and returns `{ "ok": "<backup DID>" }`. A backup over 64 KB is refused with an error that names its largest field. |
 | `POST /api/v1/wallet/recover` | Restores the wallet from the seed bank using the current passphrase and rebuilds each identity's `owned` list (see §3.5). Returns `{ "wallet": WalletFile, "ownedIncomplete": string[] }`, where `ownedIncomplete` is the wallet's list of identities whose controller index could not be read. |
-| `POST /api/v1/wallet/check` | Resolves every identity, owned DID, held DID and alias. Returns `{ "check": { checked, unresolved, deleted, ownedElsewhere, ownedIncomplete, backupSize, backupLimit } }`: `deleted` counts DIDs that resolve as deactivated, and owned assets with `validUntil`, `unresolved` counts DIDs that did not resolve, which may only mean the Gatekeeper is unreachable or has not synced, `ownedElsewhere` counts owned DIDs now controlled by another DID, `ownedIncomplete` is the wallet's list, and `backupSize` is the size of the operation a wallet backup would make, against `backupLimit` (65,536). |
+| `POST /api/v1/wallet/check` | Resolves every identity, owned DID, held DID and alias. Returns `{ "check": { checked, unresolved, deleted, ownedElsewhere, ownedIncomplete, ownedStoreIncomplete, ownedMigrationError?, backupSize, backupLimit } }`: `deleted` counts DIDs that resolve as deactivated, and owned assets with `validUntil`, `unresolved` counts DIDs that did not resolve, which may only mean the Gatekeeper is unreachable or has not synced, `ownedElsewhere` counts owned DIDs now controlled by another DID, `ownedIncomplete` is the wallet's list, `ownedStoreIncomplete` is true while the owned store (§3.7) is being rebuilt or could not read every controller index, `ownedMigrationError` gives the reason the last move of the lists into the store failed, and `backupSize` is the size of the operation a wallet backup would make, against `backupLimit` (65,536). |
 | `POST /api/v1/wallet/fix` | Removes the entries whose DIDs resolve as deactivated, owned assets with `validUntil`, and owned DIDs now controlled by another DID, and keeps those whose DIDs do not resolve. Reads the controller index once for each identity and adds the assets it lists that `owned` lacks, except those in `revoking`. Returns `{ "fix": { idsRemoved, ownedRemoved, heldRemoved, aliasesRemoved, idsUnresolved, ownedUnresolved, heldUnresolved, aliasesUnresolved, ownedElsewhere, ownedAdded, idsKept?, ownedIncomplete? } }`; the `*Unresolved` fields count the entries kept because they did not resolve, `ownedElsewhere` counts the owned DIDs removed because another DID controls them (also counted in `ownedRemoved`), `ownedAdded` counts the assets added from the index, `idsKept` names deactivated identities kept because they hold Cashu state or Lightning keys, and `ownedIncomplete` lists the DIDs of identities whose index could not be read in this run. |
 | `GET /api/v1/wallet/mnemonic` | Returns the decrypted BIP39 mnemonic as `{ "mnemonic": string }`. |
 | `POST /api/v1/wallet/passphrase` | Body: `{ "passphrase": "<new>" }`. Re-encrypts `mnemonicEnc` and the wallet body with a new passphrase. Returns `{ "ok": boolean }`. |
@@ -399,8 +406,9 @@ union of:
 
 The DIDs of the second and third lists that resolve must still be controlled
 by the identity, not deactivated and without `validUntil`; a DID that does
-not resolve is kept, because the node may not have synced it yet. Any DID in
-the identity's `revoking` list is left out.
+not resolve is kept, because the node may not have synced it yet. When the
+index cannot be read, the list is incomplete and nothing is removed from the
+other two lists. Any DID in the identity's `revoking` list is left out.
 
 Reading the index asks the configured Gatekeeper, normally the node's own,
 which assets the identity controls, so its operator can link this client to
@@ -421,7 +429,69 @@ of `recoverWallet` and `recoverId` are unchanged.
 All wallet writes MUST be serialized. The TypeScript reference uses an
 async-promise lock (`AbstractBase.updateWallet`) to ensure a load-mutate-
 save cycle is atomic. Implementations MAY use any equivalent mechanism
-(file lock, mutex, optimistic concurrency with retry).
+(file lock, mutex, optimistic concurrency with retry). Writes to the owned
+store (§3.7), migration and wallet replacement take a turn in the same queue
+(`enqueue` in TypeScript, `_lock` in Python).
+
+### 3.7 The owned store (wallet version 3)
+
+An `owned` list grows with every asset an identity creates, and with it every
+save of the wallet. The JSON, SQLite, Redis, MongoDB and in-memory JSON
+backends therefore keep owned assets in a store of their own, and the wallet
+they keep is version 3, the same document without any `owned` list. The
+browser backends (`WalletWeb`, the extension's storage) have no owned store
+yet and keep version 2 wallets. Keymasters released before version 3 refuse a
+version 3 wallet with `Unsupported wallet version.`; exports and `GET /wallet`
+stay version 2, with every list, so they open in any Keymaster.
+
+**Migration.** A version 2 wallet loaded from a backend with a store has its
+lists written to the store first; the store is marked complete, and only then
+is the wallet saved without its lists as version 3. A migration that fails
+(for example, out of space) leaves the version 2 wallet usable, is reported
+by `wallet.check` as `ownedMigrationError`, and runs again at the next load.
+Entries written by a failed attempt are found again and not written twice.
+
+**Keys.** Every key is derived from the BIP39 seed of the wallet's mnemonic
+with HKDF-SHA256 (no salt, 32 bytes, info `archon-keymaster-owned/<use>`),
+so changing the passphrase changes none of them.
+
+| Use | Value |
+| --- | --- |
+| fingerprint | the first 16 bytes of HMAC-SHA256(key `fingerprint`, `wallet`), as hex |
+| prefix of an identity | the first 16 bytes of HMAC-SHA256(key `identity`, identity DID), as hex |
+| entry key | the first 16 bytes of HMAC-SHA256(key `entry`, `<identity DID> <asset DID>`), as hex |
+| entry value | base64url of a random 12-byte nonce followed by ChaCha20-Poly1305(key `value`, nonce, associated data = identity DID, asset DID) |
+
+No stored key or value contains a DID. The store's state is
+`{ "fingerprint": "<hex>", "complete": <bool> }`. A store whose fingerprint is
+not the wallet's (another seed's entries, or none) is emptied, marked
+incomplete and rebuilt from the controller index, one page per turn in the
+wallet queue; `wallet.check` reports `ownedStoreIncomplete` until the rebuild
+or `wallet.fix` has read every identity's whole index.
+
+**Layouts.** Both Keymasters read each other's stores.
+
+| Backend | Layout |
+| --- | --- |
+| JSON | `<wallet file>.owned`, one JSON record per line: `{"state":{...}}`, `{"add":[prefix,entry,value]}`, `{"remove":[prefix,entry]}`, `{"drop":prefix}`. Each change is appended and flushed. A last line without its line feed was cut short and is ignored, and truncated before the next append. When removed and superseded records outnumber live entries, the log is rewritten through a temporary file and a rename. Writers hold `<log>.lock`, created exclusively. |
+| SQLite | tables `wallet_owned (prefix, entry, value, PRIMARY KEY (prefix, entry))` and `wallet_owned_state (id = 1, data)` beside `wallet` |
+| Redis | a hash per identity at `<wallet key>:owned:<prefix>` (entry to value), and the state as JSON at `<wallet key>:owned-state` |
+| MongoDB (TypeScript only) | collection `<wallet key>-owned`, documents `{ _id: prefix + entry, prefix, entry, value }` and `{ _id: "state", ... }` |
+
+**Replacing a wallet.** `saveWallet`, `newWallet(mnemonic, overwrite)` and
+`recoverWallet` save the new wallet first and then pair it with the store in
+the same turn, so a failed save leaves the old wallet and its store. A wallet
+of another seed empties the store. A wallet of the same seed is merged by
+identity DID: its lists are added, and the entries of identities it does not
+have are removed. Entries are never removed on the strength of a list that may
+be incomplete.
+
+**Removal order.** Removing an identity saves the wallet without it before
+removing its entries; entries under a prefix that matches no identity are
+removed at the next load. `listRevocations` adds a displaced asset back to the
+store before removing it from `revoking`. On a version 2 wallet,
+`removeFromOwned` removes any entry a failed migration wrote before saving the
+wallet without the DID. `listAssets` returns assets sorted by DID.
 
 ---
 
@@ -1452,7 +1522,8 @@ labels.
 | `ARCHON_ENCRYPTED_PASSPHRASE` | empty | Older name for `ARCHON_PASSPHRASE`, still read. Set only one; the newer name wins. Both set to different values is warned about at startup — see below. |
 | `ARCHON_WALLET_CACHE` | `false` | Enables the in-memory write-through cache. |
 | `ARCHON_DEFAULT_REGISTRY` | unset (uses `hyperswarm` in code) | Default registry for created DIDs. |
-| `ARCHON_KEYMASTER_JSON_LIMIT` | `4mb` | JSON request-body size cap, including `PUT /wallet`. Larger bodies get `413`. |
+| `ARCHON_KEYMASTER_JSON_LIMIT` | `4mb` | JSON request-body size cap for every route except `PUT /wallet`. Larger bodies get `413`. |
+| `ARCHON_KEYMASTER_WALLET_LIMIT` | `32mb` | Body size cap for `PUT /wallet`. Larger bodies get `413`. |
 | `ARCHON_KEYMASTER_UPLOAD_LIMIT` | `10mb` | Body cap for `/files`, `/images`, dmail attachments. |
 | `ARCHON_ADMIN_API_KEY` | empty | Admin auth header value. |
 | `GIT_COMMIT` | `unknown` | Build commit. |

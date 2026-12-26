@@ -860,10 +860,13 @@ describe('mcp server tools', () => {
         expectOk(await server.tools.get('archon_restore_wallet_file')!.handler({ wallet: v1, confirm: true }));
         expect(runtime.keymaster.saveWallet).toHaveBeenCalledWith(v1, true);
 
-        // Both guards require version 1|2, so a v3 wallet is rejected at the boundary
+        // A v3 wallet keeps its owned lists in the backend's owned store, and is accepted.
+        expectOk(await server.tools.get('archon_restore_wallet_file')!.handler({ wallet: { ...v1, version: 3 }, confirm: true }));
+
+        // Both guards require version 1|2|3, so a v4 wallet is rejected at the boundary
         // rather than reaching keymaster's "Unsupported wallet version." deeper in.
         expect(expectFail(await server.tools.get('archon_restore_wallet_file')!.handler({
-            wallet: { ...v1, version: 3 }, confirm: true,
+            wallet: { ...v1, version: 4 }, confirm: true,
         }))).toMatch(/version/);
     });
 

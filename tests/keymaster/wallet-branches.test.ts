@@ -113,7 +113,7 @@ describe('loadWallet', () => {
     it('refuses a stored wallet from a later version', async () => {
         await keymaster.createId('Alice');
         const stored = JSON.parse(wallet.walletCache!);
-        stored.version = 3;
+        stored.version = 4;
 
         const store = new WalletJsonMemory();
         await store.saveWallet(stored);

@@ -37,9 +37,10 @@ def _cold(testbed, passphrase: str = "passphrase") -> Keymaster:
 
 def test_load_wallet_returns_cached_wallet(testbed):
     wallet1 = run(testbed.keymaster.load_wallet())
+    testbed.wallet_store.wallet = None
     wallet2 = run(testbed.keymaster.load_wallet())
 
-    assert wallet1 is wallet2
+    assert wallet1 == wallet2
 
 
 def test_load_wallet_upgrades_legacy_names_and_v1_version(testbed):
@@ -427,15 +428,15 @@ def test_load_or_create_wallet_honours_the_cache_over_an_emptied_store():
     loaded = run(km.load_or_create_wallet())
     store.wallet = None
 
-    assert run(km.load_or_create_wallet()) is loaded
+    assert run(km.load_or_create_wallet()) == loaded
 
 
-def test_new_wallet_returns_the_object_load_wallet_will_serve():
+def test_new_wallet_returns_what_load_wallet_will_serve():
     km = Keymaster(gatekeeper=FakeGatekeeper(), wallet_store=FakeWalletStore(), passphrase="pass")
 
     created = run(km.new_wallet())
 
-    assert run(km.load_wallet()) is created
+    assert run(km.load_wallet()) == created
 
 
 def test_wallet_not_found_error_is_on_the_package_surface():

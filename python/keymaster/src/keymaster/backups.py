@@ -28,9 +28,14 @@ def _without_owned(id_info: dict[str, Any]) -> dict[str, Any]:
 
 def wallet_for_backup(wallet: dict[str, Any]) -> dict[str, Any]:
     """A copy of the wallet with each identity's ``owned`` list left out and
-    everything else kept. The wallet is not changed."""
+    everything else kept. The wallet is not changed. A backup is version 2 even
+    when the wallet keeps its lists in an owned store (version 3), since a
+    backup never holds the lists either way."""
     ids = {name: _without_owned(info) for name, info in (wallet.get("ids") or {}).items()}
-    return {**wallet, "ids": ids}
+    copy = {**wallet, "ids": ids}
+    if copy.get("version") == 3:
+        copy["version"] = 2
+    return copy
 
 
 def id_for_backup(name: str, id_info: dict[str, Any]) -> dict[str, Any]:
@@ -129,7 +134,8 @@ def rebuild_owned(
     """An identity's rebuilt ``owned`` list: the index's assets (``None`` when
     the index could not be read), then the DIDs of the other lists that are
     vouched for, each once, without any DID whose deletion waits to be
-    anchored."""
+    anchored. When the index could not be read, the list is incomplete, and
+    nothing is removed from the other lists."""
     leave_out = set(revoking or [])
     indexed = set(index or [])
     owned: dict[str, None] = {}
@@ -137,24 +143,35 @@ def rebuild_owned(
         owned[did] = None
     for items in lists:
         for did in items:
-            if did in indexed or vouched_for(controller, documents.get(did)):
+            if index is None or did in indexed or vouched_for(controller, documents.get(did)):
                 owned[did] = None
     return [did for did in owned if did not in leave_out]
 
 
-async def read_controller_index(gatekeeper: Any, controller: str) -> list[str]:
-    """Every asset the controller index lists for ``controller``, read page by
-    page. Raises when the Gatekeeper lacks the route or any page fails."""
-    assets: list[str] = []
+async def for_each_controller_page(gatekeeper: Any, controller: str, on_page: Any) -> None:
+    """Reads the controller index for ``controller`` page by page, awaiting
+    ``on_page`` with each page's assets before the next page is read. Raises
+    when the Gatekeeper lacks the route or any page fails."""
     after: str | None = None
     while True:
         page = await gatekeeper.list_controlled_assets(controller, after=after)
         if not isinstance(page, dict) or not isinstance(page.get("assets"), list):
             raise ValueError("Invalid controller index page")
-        assets.extend(page["assets"])
+        await on_page(list(page["assets"]))
         following = page.get("next")
         if not following:
-            return assets
+            return
         if following == after:
             raise ValueError("Controller index cursor did not advance")
         after = following
+
+
+async def read_controller_index(gatekeeper: Any, controller: str) -> list[str]:
+    """Every asset the controller index lists for ``controller``, read page by page."""
+    assets: list[str] = []
+
+    async def collect(page: list[str]) -> None:
+        assets.extend(page)
+
+    await for_each_controller_page(gatekeeper, controller, collect)
+    return assets

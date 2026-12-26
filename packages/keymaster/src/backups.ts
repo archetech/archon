@@ -18,12 +18,14 @@ function withoutOwned(id: IDInfo): IDInfo {
 
 // What a wallet backup encrypts: a copy of the wallet with each identity's
 // `owned` list left out and everything else kept. The wallet is not changed.
+// A backup is version 2 even when the wallet keeps its lists in an owned
+// store (version 3), since a backup never holds the lists either way.
 export function walletForBackup(wallet: WalletFile): WalletFile {
     const ids: Record<string, IDInfo> = {};
     for (const [name, id] of Object.entries(wallet.ids ?? {})) {
         ids[name] = withoutOwned(id);
     }
-    return { ...wallet, ids };
+    return { ...wallet, ...(wallet.version === 3 && { version: 2 }), ids };
 }
 
 // What an identity backup encrypts: its name and a copy of its IDInfo without `owned`.
@@ -151,7 +153,8 @@ export interface OwnedTarget {
 
 // An identity's rebuilt `owned` list: the index's assets, then the DIDs of the
 // other lists that are vouched for, each once, without any DID whose deletion
-// waits to be anchored.
+// waits to be anchored. When the index could not be read, the list is
+// incomplete, and nothing is removed from the other lists.
 export function rebuildOwned(controller: string, sources: OwnedSources): string[] {
     const revoking = new Set(sources.revoking ?? []);
     const indexed = new Set(sources.index ?? []);
@@ -162,7 +165,7 @@ export function rebuildOwned(controller: string, sources: OwnedSources): string[
     }
     for (const list of sources.lists) {
         for (const did of list) {
-            if (indexed.has(did) || vouchedFor(controller, sources.documents[did] ?? null)) {
+            if (!sources.index || indexed.has(did) || vouchedFor(controller, sources.documents[did] ?? null)) {
                 owned.add(did);
             }
         }
@@ -171,10 +174,14 @@ export function rebuildOwned(controller: string, sources: OwnedSources): string[
     return Array.from(owned).filter(did => !revoking.has(did));
 }
 
-// Every asset the controller index lists for `controller`, read page by page.
-// Throws when the Gatekeeper lacks the route or any page fails.
-export async function readControllerIndex(gatekeeper: GatekeeperInterface, controller: string): Promise<string[]> {
-    const assets: string[] = [];
+// Reads the controller index for `controller` page by page, handing each
+// page's assets to `onPage` before the next page is read. Throws when the
+// Gatekeeper lacks the route or any page fails.
+export async function forEachControllerPage(
+    gatekeeper: GatekeeperInterface,
+    controller: string,
+    onPage: (assets: string[]) => void | Promise<void>,
+): Promise<void> {
     let after: string | undefined;
 
     for (;;) {
@@ -182,13 +189,20 @@ export async function readControllerIndex(gatekeeper: GatekeeperInterface, contr
         if (!page || !Array.isArray(page.assets)) {
             throw new Error('Invalid controller index page');
         }
-        assets.push(...page.assets);
+        await onPage(page.assets);
         if (!page.next) {
-            return assets;
+            return;
         }
         if (page.next === after) {
             throw new Error('Controller index cursor did not advance');
         }
         after = page.next;
     }
+}
+
+// Every asset the controller index lists for `controller`, read page by page.
+export async function readControllerIndex(gatekeeper: GatekeeperInterface, controller: string): Promise<string[]> {
+    const assets: string[] = [];
+    await forEachControllerPage(gatekeeper, controller, page => { assets.push(...page); });
+    return assets;
 }

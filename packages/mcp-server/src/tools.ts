@@ -80,9 +80,10 @@ const MemeplexIdentity = z.string().optional().describe('The name or DID of the 
 // keymaster's isWalletEncFile/isWalletFile guards (db/typeGuards.ts) are what actually gate
 // a restore, and they are the contract mirrored here -- not the WalletFile type, which
 // disagrees with them (it marks `version` optional; the guards require it). Both guards
-// demand version 1|2 and seed.mnemonicEnc, so requiring those rejects at the boundary
-// exactly what keymaster would reject with "Unsupported wallet version.".
-const WalletVersionSchema = z.union([z.literal(1), z.literal(2)]);
+// demand version 1|2|3 and seed.mnemonicEnc, so requiring those rejects at the boundary
+// exactly what keymaster would reject with "Unsupported wallet version.". Version 3 is
+// a wallet whose owned lists are kept in the backend's owned store.
+const WalletVersionSchema = z.union([z.literal(1), z.literal(2), z.literal(3)]);
 const SeedSchema = z.object({
     mnemonicEnc: z.object({ salt: z.string(), iv: z.string(), data: z.string() }).passthrough(),
 }).passthrough();

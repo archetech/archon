@@ -10,6 +10,7 @@ import re
 from typing import Any
 
 from keymaster import Keymaster
+from keymaster.owned import MemoryOwnedStore
 
 
 MOCK_JSON = {
@@ -35,6 +36,7 @@ def run(coro: Any) -> Any:
 class FakeWalletStore:
     def __init__(self) -> None:
         self.wallet: dict[str, Any] | None = None
+        self.owned = MemoryOwnedStore()
 
     def save_wallet(self, wallet: dict[str, Any], overwrite: bool = False) -> bool:
         if self.wallet is not None and not overwrite:

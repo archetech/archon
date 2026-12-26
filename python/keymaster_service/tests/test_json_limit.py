@@ -79,12 +79,42 @@ def test_accepts_a_1_mb_wallet_on_put_wallet(client):
     assert len(saved) == 1
 
 
+@pytest.mark.skipif("ARCHON_KEYMASTER_WALLET_LIMIT" in os.environ, reason="the limit is set in the environment")
+def test_wallet_limit_defaults_to_32_mb():
+    assert Settings().wallet_limit == "32mb"
+
+
+def test_accepts_a_9_6_mb_wallet_on_put_wallet(client):
+    test_client, saved = client
+
+    response = test_client.put(
+        "/api/v1/wallet",
+        content=_wallet_body(int(9.6 * 1024 * 1024)),
+        headers={"content-type": "application/json", "x-archon-admin-key": ADMIN_KEY},
+    )
+
+    assert response.status_code == 200
+    assert len(saved) == 1
+
+
+def test_refuses_a_5_mb_body_on_another_route_with_413(client):
+    test_client, saved = client
+
+    response = test_client.post(
+        "/api/v1/wallet/new",
+        content=json.dumps({"mnemonic": "x" * (5 * 1024 * 1024)}).encode(),
+        headers={"content-type": "application/json", "x-archon-admin-key": ADMIN_KEY},
+    )
+
+    assert response.status_code == 413
+
+
 def test_refuses_a_wallet_over_the_limit_with_413(client):
     test_client, saved = client
 
     response = test_client.put(
         "/api/v1/wallet",
-        content=_wallet_body(4 * 1024 * 1024 + 1),
+        content=_wallet_body(32 * 1024 * 1024 + 1),
         headers={"content-type": "application/json", "x-archon-admin-key": ADMIN_KEY, "origin": "http://localhost:4227"},
     )
 
@@ -92,6 +122,20 @@ def test_refuses_a_wallet_over_the_limit_with_413(client):
     assert saved == []
     # Inside CORS, as Express's cors() runs before express.json.
     assert response.headers["access-control-allow-origin"] == "*"
+
+
+def test_applies_the_wallet_limit_only_to_put_wallet():
+    inner = FastAPI()
+
+    @inner.api_route("/api/v1/wallet", methods=["PUT", "POST"])
+    async def wallet(request: Request):
+        return {"bytes": len(await request.body())}
+
+    test_client = TestClient(app_module.BodyLimit(inner, 1024, 4096, 2048))
+    headers = {"content-type": "application/json"}
+    assert test_client.put("/api/v1/wallet", content=b"x" * 2048, headers=headers).status_code == 200
+    assert test_client.put("/api/v1/wallet", content=b"x" * 2049, headers=headers).status_code == 413
+    assert test_client.post("/api/v1/wallet", content=b"x" * 2048, headers=headers).status_code == 413
 
 
 def _small_app(limit: int, upload: int = 4096):

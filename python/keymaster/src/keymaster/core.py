@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 from collections.abc import AsyncIterable
+import contextvars
 from copy import deepcopy
 import json
 import logging
@@ -22,9 +23,18 @@ from .backups import (
     id_for_backup,
     largest_id_field,
     largest_wallet_field,
+    for_each_controller_page,
     read_controller_index,
     rebuild_owned,
     wallet_for_backup,
+)
+from .owned import (
+    OwnedKeys,
+    list_owned_assets,
+    owned_entry_key,
+    owned_keys,
+    owned_prefix,
+    seal_owned,
 )
 from .cashu import CashuStateError, CashuWallet, has_cashu_state
 from .errors import KeymasterError
@@ -243,6 +253,42 @@ class GatekeeperProtocol(Protocol):
 class WalletStoreProtocol(Protocol):
     def save_wallet(self, wallet: dict[str, Any], overwrite: bool = False) -> bool: ...
     def load_wallet(self) -> dict[str, Any] | None: ...
+    # A store may also have ``owned``, an OwnedStore (keymaster/owned.py). One
+    # without it keeps owned lists inside the wallet (version 2).
+
+
+class _WalletLock:
+    """The wallet queue: an asyncio lock that also records which task holds
+    it, so a load inside a turn does not wait on the turn it is in. The task is
+    compared, not only the context variable, because a task created during a
+    turn starts with a copy of its creator's context."""
+
+    def __init__(self) -> None:
+        self._lock = asyncio.Lock()
+        self._held: contextvars.ContextVar[asyncio.Task[Any] | None] = contextvars.ContextVar(f"wallet_lock_{id(self)}", default=None)
+        self._tokens: list[contextvars.Token[asyncio.Task[Any] | None]] = []
+
+    def held(self) -> bool:
+        task = self._held.get()
+        return task is not None and task is asyncio.current_task()
+
+    def locked(self) -> bool:
+        return self._lock.locked()
+
+    async def acquire(self) -> bool:
+        await self._lock.acquire()
+        self._tokens.append(self._held.set(asyncio.current_task()))
+        return True
+
+    def release(self) -> None:
+        self._held.reset(self._tokens.pop())
+        self._lock.release()
+
+    async def __aenter__(self) -> None:
+        await self.acquire()
+
+    async def __aexit__(self, *exc: Any) -> None:
+        self.release()
 
 
 class _RootCache(NamedTuple):
@@ -278,7 +324,12 @@ class Keymaster:
         self.max_data_length = 8 * 1024
         self._wallet_cache: dict[str, Any] | None = None
         self._root_cache: _RootCache | None = None
-        self._lock = asyncio.Lock()
+        self._lock = _WalletLock()
+        # The owned-store keys of the current seed, and whether a rebuild of
+        # an incomplete store waits for the end of the turn that found it.
+        self._owned_keys_cache: tuple[bytes, OwnedKeys] | None = None
+        self._owned_rebuild_wanted = False
+        self._owned_migration_error: str | None = None
         self.cashu = CashuWallet(self)
         self.memeplex = Memeplex(self)
         # Node capability manifest (<nodeURL>/api/v1/capabilities), fetched once and
@@ -291,11 +342,12 @@ class Keymaster:
 
     def _upgrade_wallet(self, wallet: dict[str, Any]) -> dict[str, Any]:
         version = wallet.get("version")
-        if version not in (None, 1, 2):
+        # Version 3 keeps its owned lists in the owned store.
+        if version not in (None, 1, 2, 3):
             raise KeymasterError("Unsupported wallet version.")
 
         upgraded = deepcopy(wallet)
-        upgraded["version"] = 2
+        upgraded["version"] = 3 if version == 3 else 2
         upgraded.setdefault("seed", {})
         if "mnemonicEnc" not in upgraded["seed"]:
             raise KeymasterError("Unsupported wallet version.")
@@ -316,6 +368,52 @@ class Keymaster:
         return ok
 
     async def load_wallet(self) -> dict[str, Any]:
+        """The wallet as it is handed out: version 2, with every identity's
+        ``owned`` list. A wallet whose lists are in the owned store (version 3)
+        gets them read from it, so this reads the whole store; everything
+        inside the Keymaster uses the stored form instead."""
+        wallet = await self._load_stored_wallet()
+        if wallet.get("version") != 3:
+            return wallet
+        return await self._wallet_with_owned(wallet)
+
+    async def _wallet_with_owned(self, wallet: dict[str, Any]) -> dict[str, Any]:
+        # A copy as version 2, with each identity's list from the store. While
+        # the store is incomplete, or holds another seed's entries because the
+        # wallet is being replaced, the lists may be missing assets, so every
+        # identity is listed in the copy's ownedIncomplete: a wallet saved from
+        # it is then not taken to hold complete lists.
+        store = self._owned_store()
+        if store is None:
+            return wallet
+        keys = await self._owned_keys_for(wallet)
+        copy = deepcopy(wallet)
+        copy["version"] = 2
+        for id_info in copy["ids"].values():
+            owned = list_owned_assets(store, keys, id_info["did"])
+            if owned:
+                id_info["owned"] = owned
+        state = store.get_owned_state()
+        if not state or not state.get("complete") or state.get("fingerprint") != keys.fingerprint:
+            incomplete = list(dict.fromkeys([*(copy.get("ownedIncomplete") or []), *(info["did"] for info in copy["ids"].values())]))
+            if incomplete:
+                copy["ownedIncomplete"] = incomplete
+        return copy
+
+    async def _load_stored_wallet(self) -> dict[str, Any]:
+        """The wallet as the Keymaster keeps it. When it has to be read from the
+        backend, that takes a turn in the wallet queue, because loading may
+        migrate the owned lists or empty a store of another seed."""
+        if self._wallet_cache is not None:
+            return self._wallet_cache
+        if self._lock.held():
+            return await self._load_stored_wallet_in_turn()
+        async with self._lock:
+            wallet = await self._load_stored_wallet_in_turn()
+        await self._after_turn()
+        return wallet
+
+    async def _load_stored_wallet_in_turn(self) -> dict[str, Any]:
         if self._wallet_cache is not None:
             return self._wallet_cache
 
@@ -328,8 +426,199 @@ class Keymaster:
             raise WalletNotFoundError("wallet store is empty")
 
         decrypted = await self.decrypt_wallet(stored)
-        self._wallet_cache = self._upgrade_wallet(decrypted)
+        upgraded = self._upgrade_wallet(decrypted)
+        self._wallet_cache = await self._settle_owned(upgraded)
         return self._wallet_cache
+
+    def _owned_store(self) -> Any:
+        return getattr(self.wallet_store, "owned", None)
+
+    async def _owned_keys_for(self, wallet: dict[str, Any]) -> OwnedKeys:
+        seed = await self._bip39_seed(wallet)
+        if self._owned_keys_cache is None or self._owned_keys_cache[0] != seed:
+            keys = owned_keys(seed)
+            previous = self._owned_keys_cache[1] if self._owned_keys_cache else None
+            if previous is not None and previous.fingerprint == keys.fingerprint:
+                keys.opened = previous.opened
+            self._owned_keys_cache = (seed, keys)
+        return self._owned_keys_cache[1]
+
+    async def _settle_owned(self, wallet: dict[str, Any]) -> dict[str, Any]:
+        """Pairs a wallet just loaded or saved with the owned store, in the turn
+        that loaded or saved it, and returns the wallet to keep in memory.
+
+        A version 2 wallet's lists are moved into the store. A version 3 wallet
+        whose store has another seed's fingerprint, or none, gets the store
+        emptied and marked incomplete, and a rebuild from the controller index.
+        Either way, entries under an identity the wallet does not have are
+        removed."""
+        store = self._owned_store()
+        if store is None:
+            if wallet.get("version") == 3:
+                # Only a backend with a store can hold the lists elsewhere. The
+                # lists of such a wallet are not here, so fix_wallet is asked
+                # to rebuild every one.
+                wallet["version"] = 2
+                incomplete = list(dict.fromkeys([*(wallet.get("ownedIncomplete") or []), *(info["did"] for info in wallet["ids"].values())]))
+                if incomplete:
+                    wallet["ownedIncomplete"] = incomplete
+            return wallet
+
+        keys = await self._owned_keys_for(wallet)
+        if wallet.get("version") != 3:
+            return await self._migrate_owned(wallet, keys)
+
+        state = store.get_owned_state()
+        if not state or state.get("fingerprint") != keys.fingerprint:
+            state = {"fingerprint": keys.fingerprint, "complete": False}
+            store.clear_owned(state)
+        await self._drop_stray_owned(wallet, keys)
+        if not state.get("complete"):
+            self._owned_rebuild_wanted = True
+        return wallet
+
+    async def _migrate_owned(self, wallet: dict[str, Any], keys: OwnedKeys) -> dict[str, Any]:
+        """Moves a version 2 wallet's lists into the store: every entry is
+        written, the store is marked complete, and only then is the wallet saved
+        without its lists, as version 3. A migration that fails leaves the
+        version 2 wallet in place, and the next load tries again; entries
+        already written are found there and not written twice."""
+        store = self._owned_store()
+        try:
+            state = store.get_owned_state()
+            same_seed = bool(state) and state.get("fingerprint") == keys.fingerprint
+            if same_seed:
+                # Merged into the store: entries of identities the wallet does
+                # not have are removed, and the lists of those it has are added.
+                await self._drop_stray_owned(wallet, keys)
+            else:
+                store.clear_owned({"fingerprint": keys.fingerprint, "complete": False})
+
+            for id_info in wallet["ids"].values():
+                owned = id_info.get("owned") or []
+                if owned:
+                    store.add_owned([seal_owned(keys, id_info["did"], did) for did in owned])
+
+            # A store that already held this seed's entries holds every list
+            # only if the wallet's own lists are complete.
+            complete = not same_seed or not wallet.get("ownedIncomplete") or bool(state.get("complete"))
+            store.set_owned_state({"fingerprint": keys.fingerprint, "complete": complete})
+
+            migrated = deepcopy(wallet)
+            migrated["version"] = 3
+            for id_info in migrated["ids"].values():
+                id_info.pop("owned", None)
+            stored = await self.encrypt_wallet_for_storage(migrated)
+            if not self.wallet_store.save_wallet(stored, overwrite=True):
+                raise KeymasterError("save wallet failed")
+
+            self._owned_migration_error = None
+            if not complete:
+                self._owned_rebuild_wanted = True
+            return migrated
+        except Exception as exc:
+            self._owned_migration_error = str(exc)
+            LOGGER.error("Owned assets were not moved out of the wallet, which keeps its lists for now: %s", exc)
+            return wallet
+
+    async def _drop_stray_owned(self, wallet: dict[str, Any], keys: OwnedKeys) -> None:
+        # Removes the entries under every prefix that names none of the
+        # wallet's identities: those of identities the wallet no longer has.
+        store = self._owned_store()
+        known = {owned_prefix(keys, info["did"]) for info in wallet["ids"].values()}
+        for prefix in store.list_owned_prefixes():
+            if prefix not in known:
+                store.remove_owned_prefix(prefix)
+
+    async def _after_turn(self) -> None:
+        # A rebuild that a load in the turn just ended asked for, tried once.
+        if not self._owned_rebuild_wanted:
+            return
+        self._owned_rebuild_wanted = False
+        try:
+            await self._rebuild_owned_store()
+        except Exception:
+            # The store stays incomplete, which check_wallet reports.
+            pass
+
+    async def _rebuild_owned_store(self) -> bool:
+        """Adds every asset the controller index lists for each identity, one
+        page per turn, and marks the store complete once every page of every
+        identity has been read. Nothing is removed."""
+        wallet = await self._load_stored_wallet()
+        if wallet.get("version") != 3 or self._owned_store() is None:
+            return False
+        fingerprint = (await self._owned_keys_for(wallet)).fingerprint
+        complete = True
+        for identity in [info["did"] for info in wallet["ids"].values()]:
+            async def add_page(assets: list[str], identity: str = identity) -> None:
+                async with self._lock:
+                    await self._add_indexed_assets(identity, assets, fingerprint)
+            try:
+                await for_each_controller_page(self.gatekeeper, identity, add_page)
+            except Exception:
+                complete = False
+        if complete:
+            async with self._lock:
+                await self._mark_owned_complete(fingerprint)
+        return complete
+
+    async def _add_indexed_assets(self, identity: str, assets: list[str], fingerprint: str) -> None:
+        # A page of the controller index, without assets whose deletion waits
+        # to be anchored. Nothing is written if the wallet was replaced.
+        wallet = await self._load_stored_wallet_in_turn()
+        store = self._owned_store()
+        if wallet.get("version") != 3 or store is None:
+            return
+        keys = await self._owned_keys_for(wallet)
+        id_info = next((info for info in wallet["ids"].values() if info["did"] == identity), None)
+        if keys.fingerprint != fingerprint or id_info is None:
+            return
+        revoking = set(id_info.get("revoking") or [])
+        store.add_owned([seal_owned(keys, identity, did) for did in assets if did not in revoking])
+
+    async def _mark_owned_complete(self, fingerprint: str) -> None:
+        wallet = await self._load_stored_wallet_in_turn()
+        store = self._owned_store()
+        if wallet.get("version") != 3 or store is None:
+            return
+        state = store.get_owned_state()
+        if (await self._owned_keys_for(wallet)).fingerprint == fingerprint and state and state.get("fingerprint") == fingerprint:
+            store.set_owned_state({"fingerprint": fingerprint, "complete": True})
+
+    async def _owned_store_incomplete(self, wallet: dict[str, Any]) -> bool:
+        store = self._owned_store()
+        if wallet.get("version") != 3 or store is None:
+            return False
+        state = store.get_owned_state()
+        return not state or not state.get("complete") or state.get("fingerprint") != (await self._owned_keys_for(wallet)).fingerprint
+
+    def _in_store(self, wallet: dict[str, Any]) -> bool:
+        return wallet.get("version") == 3 and self._owned_store() is not None
+
+    async def _owned_assets(self, wallet: dict[str, Any], id_info: dict[str, Any]) -> list[str]:
+        """The assets an identity owns, sorted by DID: from the store for a
+        version 3 wallet, from the identity's list otherwise."""
+        if self._in_store(wallet):
+            return list_owned_assets(self._owned_store(), await self._owned_keys_for(wallet), id_info["did"])
+        return sorted(dict.fromkeys(id_info.get("owned") or []))
+
+    async def _change_owned_entries(self, wallet: dict[str, Any], changes: list[dict[str, Any]]) -> None:
+        """Writes changes to identities' entries. For a version 2 wallet the
+        store holds only what a failed migration wrote, and only removals are
+        written to it, so a removed asset is not written back from the store."""
+        store = self._owned_store()
+        if store is None:
+            return
+        keys = await self._owned_keys_for(wallet)
+        for change in changes:
+            identity = change["identity"]
+            remove = change.get("remove") or []
+            add = change.get("add") or []
+            if remove:
+                store.remove_owned(owned_prefix(keys, identity), [owned_entry_key(keys, identity, did) for did in remove])
+            if add and wallet.get("version") == 3:
+                store.add_owned([seal_owned(keys, identity, did) for did in add])
 
     async def load_or_create_wallet(self) -> dict[str, Any]:
         """Load the wallet, creating one only when the store holds none.
@@ -341,9 +630,10 @@ class Keymaster:
         TypeScript ``loadOrCreateWallet``.
         """
         try:
-            return await self.load_wallet()
+            await self._load_stored_wallet()
         except WalletNotFoundError:
             return await self.new_wallet()
+        return await self.load_wallet()
 
     async def save_wallet(self, wallet: dict[str, Any], overwrite: bool = True) -> bool:
         # Under the lock, so a restore cannot land under a mutation working on its
@@ -351,7 +641,20 @@ class Keymaster:
         async with self._lock:
             decrypted = await self.decrypt_wallet(wallet)
             upgraded = self._upgrade_wallet(decrypted)
-            return await self._save_loaded_wallet(upgraded, overwrite=overwrite)
+            ok = await self._store_wallet(upgraded, overwrite)
+        await self._after_turn()
+        return ok
+
+    async def _store_wallet(self, wallet: dict[str, Any], overwrite: bool) -> bool:
+        # The wallet is saved as it arrives, and only then paired with the owned
+        # store, in the same turn: a failed save leaves the old wallet and its
+        # store as they were.
+        stored = await self.encrypt_wallet_for_storage(wallet)
+        ok = self.wallet_store.save_wallet(stored, overwrite=overwrite)
+        if ok:
+            self._wallet_cache = None
+            self._wallet_cache = await self._settle_owned(wallet)
+        return ok
 
     async def new_wallet(self, mnemonic: str | None = None, overwrite: bool = False) -> dict[str, Any]:
         if not mnemonic:
@@ -373,12 +676,11 @@ class Keymaster:
             }
             # Warm for the save below, which would otherwise re-derive this root.
             self._root_cache = _RootCache(root, bip39_seed_from_mnemonic(mnemonic), self._root_cache_identity(wallet["seed"]))
-            ok = await self._save_loaded_wallet(self._upgrade_wallet(wallet), overwrite=overwrite)
+            ok = await self._store_wallet(self._upgrade_wallet(wallet), overwrite)
             if not ok:
                 raise KeymasterError("save wallet failed")
-            # The save installed an upgraded copy as the cache; hand back that
-            # object, so a caller's edits are the ones load_wallet then sees.
-            return self._wallet_cache if self._wallet_cache is not None else wallet
+        await self._after_turn()
+        return await self.load_wallet()
 
     async def decrypt_wallet(self, stored: dict[str, Any]) -> dict[str, Any]:
         if "enc" not in stored:
@@ -405,7 +707,7 @@ class Keymaster:
         return {"version": wallet.get("version", 2), "seed": wallet["seed"], "enc": enc}
 
     async def decrypt_mnemonic(self) -> str:
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         return decrypt_with_passphrase(wallet["seed"]["mnemonicEnc"], self.passphrase)
 
     async def change_passphrase(self, new_passphrase: str) -> bool:
@@ -415,7 +717,7 @@ class Keymaster:
         # Under the lock, so it cannot land under a mutation working on its own copy
         # of the wallet, as Cashu's do.
         async with self._lock:
-            wallet = deepcopy(await self.load_wallet())
+            wallet = deepcopy(await self._load_stored_wallet())
             mnemonic = decrypt_with_passphrase(wallet["seed"]["mnemonicEnc"], self.passphrase)
             wallet["seed"]["mnemonicEnc"] = encrypt_with_passphrase(mnemonic, new_passphrase)
 
@@ -432,6 +734,7 @@ class Keymaster:
         return True
 
     async def export_encrypted_wallet(self) -> dict[str, Any]:
+        # Version 2, with every owned list, so it opens in any Keymaster.
         return await self.encrypt_wallet_for_storage(await self.load_wallet())
 
     @staticmethod
@@ -461,7 +764,7 @@ class Keymaster:
 
         if self._root_cache is not None:
             return self._root_cache
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         entry = self._derive_root_entry(wallet, self._root_cache_identity(wallet.get("seed", {})))
         self._root_cache = entry
         return entry
@@ -522,7 +825,7 @@ class Keymaster:
 
     async def fetch_id_info(self, identifier: str | None = None, wallet: dict[str, Any] | None = None) -> dict[str, Any]:
         if wallet is None:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
 
         id_info = None
         if identifier:
@@ -555,7 +858,7 @@ class Keymaster:
     async def lookup_did(self, name: str) -> str:
         if name.startswith("did:"):
             return name
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         aliases = wallet.get("aliases", {})
         if name in aliases:
             return aliases[name]
@@ -586,16 +889,16 @@ class Keymaster:
         return await self.gatekeeper.list_registries()
 
     async def list_ids(self) -> list[str]:
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         return sorted(wallet["ids"].keys())
 
     async def get_current_id(self) -> str | None:
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         return wallet.get("current") or None
 
     async def set_current_id(self, name: str) -> bool:
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             if name not in wallet["ids"]:
                 raise UnknownIDError("Unknown ID")
             wallet["current"] = name
@@ -603,7 +906,7 @@ class Keymaster:
         return True
 
     async def create_id_operation(self, name: str, account: int = 0, options: dict[str, Any] | None = None) -> dict[str, Any]:
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         options = options or {}
         registry = options.get("registry", self.default_registry)
         self.validate_alias(name, wallet)
@@ -625,7 +928,7 @@ class Keymaster:
 
     async def create_id(self, name: str, options: dict[str, Any] | None = None) -> str:
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             name = self.validate_alias(name, wallet)
             account = wallet["counter"]
             signed = await self.create_id_operation(name, account, options or {})
@@ -638,22 +941,29 @@ class Keymaster:
 
     async def remove_id(self, name: str) -> bool:
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             if name not in wallet["ids"]:
                 raise UnknownIDError("Unknown ID")
             if has_cashu_state(wallet["ids"][name]):
                 raise CashuStateError(f"{name} holds ecash or open operations; use removeCashu with force first")
             if has_lightning_keys(wallet["ids"][name]):
                 raise LightningStateError(f"{name} holds Lightning keys; remove its Lightning wallet first")
+            # Saved without the identity first, and its entries removed after.
+            # A stop between the two leaves entries under a prefix that matches
+            # no identity, which the next load removes.
+            removed = wallet["ids"][name]["did"]
             del wallet["ids"][name]
             if wallet.get("current") == name:
                 wallet["current"] = next(iter(wallet["ids"].keys()), "")
             await self._save_loaded_wallet(wallet, overwrite=True)
+            store = self._owned_store()
+            if store is not None:
+                store.remove_owned_prefix(owned_prefix(await self._owned_keys_for(wallet), removed))
         return True
 
     async def rename_id(self, identifier: str, name: str) -> bool:
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             if identifier not in wallet["ids"]:
                 raise UnknownIDError("Unknown ID")
             name = self.validate_alias(name, wallet)
@@ -666,30 +976,30 @@ class Keymaster:
 
     async def add_alias(self, alias: str, did: str) -> bool:
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             alias = self.validate_alias(alias, wallet, "alias")
             wallet.setdefault("aliases", {})[alias] = await self.lookup_did(did)
             await self._save_loaded_wallet(wallet, overwrite=True)
         return True
 
     async def list_aliases(self) -> dict[str, str]:
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         return wallet.get("aliases", {})
 
     async def get_alias(self, alias: str) -> str | None:
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         return wallet.get("aliases", {}).get(alias)
 
     async def remove_alias(self, alias: str) -> bool:
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             wallet.setdefault("aliases", {}).pop(alias, None)
             await self._save_loaded_wallet(wallet, overwrite=True)
         return True
 
     async def store_nostr_nsec(self, nsec: str, name: str | None = None) -> None:
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             id_info = await self.fetch_id_info(name, wallet)
             current_nostr = id_info.get("nostr")
             if isinstance(current_nostr, dict):
@@ -700,13 +1010,13 @@ class Keymaster:
 
     async def remove_stored_nostr(self, name: str | None = None) -> None:
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             id_info = await self.fetch_id_info(name, wallet)
             id_info.pop("nostr", None)
             await self._save_loaded_wallet(wallet, overwrite=True)
 
     async def fetch_nostr_key_pair(self, name: str | None = None) -> dict[str, dict[str, str]]:
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         id_info = await self.fetch_id_info(name, wallet)
         nostr_info = id_info.get("nostr")
 
@@ -754,7 +1064,7 @@ class Keymaster:
         return removed
 
     async def export_nsec(self, name: str | None = None) -> str:
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         id_info = await self.fetch_id_info(name, wallet)
         nostr_info = id_info.get("nostr")
 
@@ -804,7 +1114,7 @@ class Keymaster:
         # doesn't offer Lightning, before reporting a missing wallet.
         await self._require_node_capability("lightning", "Lightning")
         url = drawbridge.url
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         id_info = await self.fetch_id_info(name, wallet)
         lightning = id_info.get("lightning")
 
@@ -813,13 +1123,13 @@ class Keymaster:
 
         if {"walletId", "adminKey", "invoiceKey"}.issubset(lightning):
             async with self._lock:
-                current_wallet = await self.load_wallet()
+                current_wallet = await self._load_stored_wallet()
                 current_id = await self.fetch_id_info(name, current_wallet)
                 current_lightning = current_id.get("lightning")
                 if isinstance(current_lightning, dict) and {"walletId", "adminKey", "invoiceKey"}.issubset(current_lightning):
                     current_id["lightning"] = {url: dict(current_lightning)}
                     await self._save_loaded_wallet(current_wallet, overwrite=True)
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             id_info = await self.fetch_id_info(name, wallet)
             lightning = id_info.get("lightning")
 
@@ -848,7 +1158,7 @@ class Keymaster:
     # Every retained derivation, unlike fetch_key_pair, which finds only the key the
     # DID document names now: a token may be locked to a key since rotated away.
     async def _find_private_key(self, public_keys: list[str], name: str | None = None) -> str | None:
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         id_info = await self.fetch_id_info(name, wallet)
         # NUT-11 and BIP-340 work on the x-coordinate, so either parity prefix names
         # the same key.
@@ -948,7 +1258,7 @@ class Keymaster:
         result: dict[str, Any] = {}
 
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             id_info = await self.fetch_id_info(name, wallet)
             lightning = id_info.get("lightning")
             if isinstance(lightning, dict) and {"walletId", "adminKey", "invoiceKey"}.issubset(lightning):
@@ -1007,7 +1317,7 @@ class Keymaster:
                 raise LightningStateError(f"the wallet could not be unpublished ({exc}); use force to discard it") from exc
 
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             current = await self.fetch_id_info(did, wallet)
             store = current.get("lightning")
             if checked is None:
@@ -1323,7 +1633,7 @@ class Keymaster:
         return addresses
 
     async def list_addresses(self) -> dict[str, dict[str, Any]]:
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         current = wallet.get("current")
         if not current:
             return {}
@@ -1358,7 +1668,7 @@ class Keymaster:
         relay = await self.fetch_address_relay_agent(normalized_domain)
 
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             id_info = wallet["ids"][wallet["current"]]
             id_info.setdefault("addresses", {})
             for name, did in names.items():
@@ -1442,7 +1752,7 @@ class Keymaster:
         relay = await self.fetch_address_relay_agent(parsed["domain"])
 
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             id_info = wallet["ids"][wallet["current"]]
             id_info.setdefault("addresses", {})
             id_info["addresses"][parsed["domain"]] = {
@@ -1472,7 +1782,7 @@ class Keymaster:
         )
 
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             current = wallet["ids"][wallet["current"]]
             addresses = current.get("addresses", {})
             current_stored = addresses.get(parsed["domain"])
@@ -1541,7 +1851,7 @@ class Keymaster:
         return await self.update_did(did, {"didDocument": did_document, "didDocumentData": did_document_data})
 
     async def fetch_key_pair(self, name: str | None = None) -> dict[str, dict[str, str]] | None:
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         id_info = await self.fetch_id_info(name, wallet)
         document = await self.resolve_did(id_info["did"], {"confirm": "true"})
         public_key = await self.get_public_key_jwk(document)
@@ -1584,7 +1894,7 @@ class Keymaster:
         return self.generate_salted_id(vault, member_did)[: self.max_alias_length]
 
     async def decrypt_vault(self, vault: dict[str, Any]) -> dict[str, Any]:
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         id_info = await self.fetch_id_info(None, wallet)
         my_member_id = self.generate_salted_id(vault, id_info["did"])
         my_vault_key = vault.get("keys", {}).get(my_member_id)
@@ -2572,7 +2882,7 @@ class Keymaster:
 
     async def _add_to_revoking(self, did: str, owner: str) -> None:
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             id_info = await self.fetch_id_info(owner, wallet)
             revoking = dict.fromkeys(id_info.get("revoking", []))
             revoking[did] = None
@@ -2633,12 +2943,17 @@ class Keymaster:
 
         if settled:
             async with self._lock:
-                wallet = await self.load_wallet()
+                wallet = await self._load_stored_wallet()
                 info = await self.fetch_id_info(id_info["did"], wallet)
+                # Back among the owned assets first, and only then out of
+                # revoking, so a stop between the two leaves it in one.
+                in_store = self._in_store(wallet)
+                if in_store and restored:
+                    await self._change_owned_entries(wallet, [{"identity": info["did"], "add": restored}])
                 info["revoking"] = [did for did in info.get("revoking", []) if did not in settled]
                 if not info["revoking"]:
                     del info["revoking"]
-                if restored:
+                if restored and not in_store:
                     info["owned"] = list(dict.fromkeys([*info.get("owned", []), *restored]))
                 await self._save_loaded_wallet(wallet, overwrite=True)
 
@@ -2991,9 +3306,14 @@ class Keymaster:
         )
 
     async def add_to_owned(self, did: str, owner: str | None = None) -> bool:
+        """Writes one entry to the owned store, or for a version 2 wallet adds
+        the DID to the identity's list."""
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             id_info = await self.fetch_id_info(owner, wallet)
+            if self._in_store(wallet):
+                await self._change_owned_entries(wallet, [{"identity": id_info["did"], "add": [did]}])
+                return True
             id_info.setdefault("owned", [])
             if did not in id_info["owned"]:
                 id_info["owned"].append(did)
@@ -3001,12 +3321,22 @@ class Keymaster:
         return True
 
     async def remove_from_owned(self, did: str, owner: str | None = None) -> bool:
+        """Removes one entry from the owned store. For a version 2 wallet the
+        entry a failed migration may have written is removed first, and then
+        the wallet is saved without the DID: a stop between the two leaves the
+        DID listed, so the removal has not taken effect, and one that completed
+        is not undone by the next migration."""
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             try:
                 id_info = await self.fetch_id_info(owner, wallet)
             except Exception:
                 return False
+            if self._in_store(wallet):
+                removed = did in await self._owned_assets(wallet, id_info)
+                await self._change_owned_entries(wallet, [{"identity": id_info["did"], "remove": [did]}])
+                return removed
+            await self._change_owned_entries(wallet, [{"identity": id_info["did"], "remove": [did]}])
             id_info.setdefault("owned", [])
             removed = did in id_info["owned"]
             id_info["owned"] = [item for item in id_info["owned"] if item != did]
@@ -3015,7 +3345,7 @@ class Keymaster:
 
     async def add_to_held(self, did: str) -> bool:
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             current = wallet.get("current")
             if not current:
                 raise KeymasterError("No current ID")
@@ -3031,7 +3361,7 @@ class Keymaster:
     async def remove_from_held(self, did: str) -> bool:
         changed = False
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             current = wallet.get("current")
             if not current:
                 raise KeymasterError("No current ID")
@@ -3045,8 +3375,10 @@ class Keymaster:
         return changed
 
     async def list_assets(self, owner: str | None = None) -> list[str]:
-        id_info = await self.fetch_id_info(owner)
-        return id_info.get("owned", [])
+        """The identity's assets, sorted by DID."""
+        wallet = await self._load_stored_wallet()
+        id_info = await self.fetch_id_info(owner, wallet)
+        return await self._owned_assets(wallet, id_info)
 
     async def create_asset(self, data: Any, options: dict[str, Any] | None = None) -> str:
         options = options or {}
@@ -3057,7 +3389,7 @@ class Keymaster:
         # Before anything is created: an asset whose alias is refused is not made.
         # An alias that is given is checked, empty or not; None means no alias.
         if alias is not None:
-            self.validate_alias(alias, await self.load_wallet(), "alias")
+            self.validate_alias(alias, await self._load_stored_wallet(), "alias")
         id_info = await self.fetch_id_info(controller)
 
         # Gatekeeper rejects an asset operation whose controller is registered `local` unless the
@@ -3195,7 +3527,7 @@ class Keymaster:
         return "active"
 
     async def check_wallet(self) -> dict[str, Any]:
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         counts: dict[str, Any] = {"checked": 0, "unresolved": 0, "deleted": 0, "ownedElsewhere": 0}
         # Reading the wallet's keys fails for a key problem, which is raised.
         # Resolving the seed bank fails only because the Gatekeeper cannot
@@ -3225,7 +3557,7 @@ class Keymaster:
             await count(info["did"])
 
         for id_info in wallet["ids"].values():
-            for did in id_info.get("owned", []):
+            for did in await self._owned_assets(wallet, id_info):
                 state = await self._owned_did_state(did, id_info["did"])
                 if state == "deactivated":
                     counts["deleted"] += 1
@@ -3245,6 +3577,9 @@ class Keymaster:
         controller = seed_bank_did or (first["did"] if first else "did:cid:" + "x" * 59)
         payload = encrypt_message(keypair["publicJwk"], json.dumps(wallet_for_backup(wallet), separators=(",", ":")))
         counts["ownedIncomplete"] = list(wallet.get("ownedIncomplete") or [])
+        counts["ownedStoreIncomplete"] = await self._owned_store_incomplete(wallet)
+        if self._owned_migration_error is not None:
+            counts["ownedMigrationError"] = self._owned_migration_error
         counts["backupSize"] = backup_operation_size(payload, controller, self.default_registry)
         counts["backupLimit"] = BACKUP_LIMIT
         return counts
@@ -3257,7 +3592,13 @@ class Keymaster:
         owned_added = 0
         owned_incomplete: list[str] = []
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
+            in_store = self._in_store(wallet)
+            # Identities removed, whose entries go once the wallet is saved.
+            removed_ids: list[str] = []
+            # Entry changes, written after the wallet is saved.
+            changes: list[dict[str, Any]] = []
+            all_read = True
             for name in list(wallet["ids"].keys()):
                 state = await self._wallet_did_state(wallet["ids"][name]["did"])
                 if state == "unresolved":
@@ -3267,6 +3608,7 @@ class Keymaster:
                     if has_cashu_state(wallet["ids"][name]) or has_lightning_keys(wallet["ids"][name]):
                         ids_kept.append(name)
                         continue
+                    removed_ids.append(wallet["ids"][name]["did"])
                     del wallet["ids"][name]
                     removed["ids"] += 1
 
@@ -3282,8 +3624,9 @@ class Keymaster:
                 except Exception:
                     indexed = None
                     owned_incomplete.append(id_info["did"])
+                    all_read = False
 
-                items = list(id_info.get("owned", []))
+                items = await self._owned_assets(wallet, id_info) if in_store else list(id_info.get("owned", []))
                 kept = []
                 # Removed here, so not added back from the index.
                 rejected: set[str] = set()
@@ -3301,22 +3644,27 @@ class Keymaster:
                     if state == "unresolved":
                         unresolved["owned"] += 1
                     kept.append(did)
-                if items:
-                    id_info["owned"] = kept
 
+                added: list[str] = []
                 if indexed is not None:
                     # An asset whose deletion waits to be anchored is still
                     # listed by the index, but has already left owned.
-                    owned = list(id_info.get("owned", []))
-                    present = set(owned)
+                    present = set(kept)
                     revoking = set(id_info.get("revoking") or [])
                     for did in indexed:
                         if did not in present and did not in revoking and did not in rejected:
-                            owned.append(did)
+                            added.append(did)
                             present.add(did)
                             owned_added += 1
-                    if len(owned) > len(id_info.get("owned", [])):
-                        id_info["owned"] = owned
+
+                if in_store:
+                    changes.append({"identity": id_info["did"], "add": added, "remove": sorted(rejected)})
+                else:
+                    # A removal also takes out any entry a failed migration
+                    # wrote, before the wallet is saved without the DID.
+                    await self._change_owned_entries(wallet, [{"identity": id_info["did"], "remove": sorted(rejected)}])
+                    if "owned" in id_info or added:
+                        id_info["owned"] = [*kept, *added]
 
                 items = list(id_info.get("held", []))
                 kept = []
@@ -3348,6 +3696,19 @@ class Keymaster:
                     del wallet["ownedIncomplete"]
 
             await self._save_loaded_wallet(wallet, overwrite=True)
+
+            store = self._owned_store()
+            if store is not None:
+                keys = await self._owned_keys_for(wallet)
+                # Saved without these identities first, so a stop between the
+                # two writes leaves entries that the next load removes.
+                for did in removed_ids:
+                    store.remove_owned_prefix(owned_prefix(keys, did))
+                await self._change_owned_entries(wallet, changes)
+                # Every identity's index was read and added, which is what a
+                # rebuild of the store does.
+                if in_store and all_read:
+                    store.set_owned_state({"fingerprint": keys.fingerprint, "complete": True})
         return {
             "idsRemoved": removed["ids"],
             "ownedRemoved": removed["owned"],
@@ -3407,7 +3768,7 @@ class Keymaster:
 
     async def backup_wallet(self, registry: str | None = None, wallet: dict[str, Any] | None = None) -> str:
         if wallet is None:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
         registry = registry or self.default_registry
         keypair = await self.hd_key_pair(wallet)
         seed_bank = await self.resolve_seed_bank()
@@ -3447,70 +3808,105 @@ class Keymaster:
         return backup_did
 
     async def recover_wallet(self, did: str | None = None) -> dict[str, Any]:
-        current_wallet = await self.load_wallet()
+        await self._load_stored_wallet()
         if not did:
             seed_bank = await self.resolve_seed_bank()
             did = (seed_bank.get("didDocumentData") or {}).get("wallet")
             if not did:
-                return current_wallet
+                return await self.load_wallet()
 
         keypair = await self.hd_key_pair()
         try:
             data = await self.resolve_asset(did)
         except Exception:
-            return current_wallet
+            return await self.load_wallet()
         found = backup_in(data)
         if found is None:
-            return current_wallet
+            return await self.load_wallet()
 
         wallet = json.loads(decrypt_message(keypair["privateJwk"], found[0]))
 
         async with self._lock:
-            previous = deepcopy(await self.load_wallet())
+            before = await self._load_stored_wallet()
+            in_store = self._in_store(before)
+            previous = deepcopy(before)
             if isinstance(wallet, dict) and wallet.get("seed", {}).get("mnemonicEnc"):
                 mnemonic = await self.decrypt_mnemonic()
                 wallet["seed"]["mnemonicEnc"] = encrypt_with_passphrase(mnemonic, self.passphrase)
 
             upgraded = self._upgrade_wallet(wallet)
-            targets = self._start_owned_rebuild(upgraded, list(upgraded["ids"].values()), previous)
+            # The recovered wallet keeps its lists where the current one does.
+            upgraded["version"] = 3 if in_store else 2
+            targets, entries = await self._start_owned_rebuild(
+                upgraded, list(upgraded["ids"].values()), previous, before if in_store else None,
+            )
             await self._save_loaded_wallet(upgraded, overwrite=True)
+            await self._write_restored_entries(entries)
 
         # The wallet is restored. Rebuilding owned records what it could not
         # read in ownedIncomplete instead of failing the recovery.
         await self._finish_owned_rebuild(targets)
         return await self.load_wallet()
 
-    def _start_owned_rebuild(
-        self, wallet: dict[str, Any], restored: list[dict[str, Any]], previous: dict[str, Any],
-    ) -> list[dict[str, Any]]:
+    async def _start_owned_rebuild(
+        self,
+        wallet: dict[str, Any],
+        restored: list[dict[str, Any]],
+        previous: dict[str, Any],
+        stored: dict[str, Any] | None = None,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """The first half of rebuilding owned for restored identities, run in
         the change that restores them. Until the rebuild finishes, each identity
         lists every DID of its sources and is listed in ownedIncomplete, so
-        nothing is lost if it never does."""
+        nothing is lost if it never does.
+
+        With ``stored``, the wallet before the restore, the lists are in the
+        owned store: an identity's current list is its entries, and a restored
+        list is taken out of the wallet and returned, for
+        _write_restored_entries to add once the wallet is saved."""
         targets = []
+        entries = []
         incomplete = list(wallet.get("ownedIncomplete") or [])
         for id_info in restored:
             current = next(
                 (info for info in (previous.get("ids") or {}).values() if self.did_match(info["did"], id_info["did"])),
                 None,
             )
-            lists = [list((current or {}).get("owned") or []), list(id_info.get("owned") or [])]
+            if stored is not None:
+                current_list = await self._owned_assets(stored, {**id_info, "did": (current or id_info)["did"]})
+            else:
+                current_list = list((current or {}).get("owned") or [])
+            lists = [current_list, list(id_info.get("owned") or [])]
             provisional = list(dict.fromkeys(did for items in lists for did in items))
+            if stored is not None:
+                entries.append({"identity": id_info["did"], "add": list(id_info.get("owned") or [])})
+                id_info.pop("owned", None)
             # Deletions started since the backup are still waiting, and the
             # index still lists those assets.
             revoking = list(dict.fromkeys([*(id_info.get("revoking") or []), *((current or {}).get("revoking") or [])]))
             if revoking:
                 id_info["revoking"] = revoking
-            if provisional:
-                id_info["owned"] = provisional
-            else:
-                id_info.pop("owned", None)
+            if stored is None:
+                if provisional:
+                    id_info["owned"] = provisional
+                else:
+                    id_info.pop("owned", None)
             if id_info["did"] not in incomplete:
                 incomplete.append(id_info["did"])
             targets.append({"did": id_info["did"], "lists": lists, "provisional": provisional})
         if incomplete:
             wallet["ownedIncomplete"] = incomplete
-        return targets
+        return targets, entries
+
+    async def _write_restored_entries(self, entries: list[dict[str, Any]]) -> None:
+        """After a restore has been saved: removes the entries of identities
+        the restored wallet does not have, and adds the restored lists, so the
+        store holds every source until the rebuild finishes."""
+        wallet = await self._load_stored_wallet()
+        if not self._in_store(wallet):
+            return
+        await self._drop_stray_owned(wallet, await self._owned_keys_for(wallet))
+        await self._change_owned_entries(wallet, entries)
 
     async def _finish_owned_rebuild(self, targets: list[dict[str, Any]]) -> None:
         """The second half: read the controller index for each identity, check
@@ -3533,7 +3929,10 @@ class Keymaster:
             rebuilt[target["did"]] = (index, documents)
 
         async with self._lock:
-            wallet = deepcopy(await self.load_wallet())
+            wallet = deepcopy(await self._load_stored_wallet())
+            in_store = self._in_store(wallet)
+            changes: list[dict[str, Any]] = []
+            all_read = True
             incomplete = list(wallet.get("ownedIncomplete") or [])
             for target in targets:
                 id_info = next((info for info in wallet["ids"].values() if info["did"] == target["did"]), None)
@@ -3543,24 +3942,44 @@ class Keymaster:
                 index, documents = found
                 # Assets added to the identity while the rebuild ran are kept.
                 provisional = set(target["provisional"])
-                added = [did for did in id_info.get("owned") or [] if did not in provisional]
+                listed = await self._owned_assets(wallet, id_info) if in_store else list(id_info.get("owned") or [])
+                added = [did for did in listed if did not in provisional]
                 owned = rebuild_owned(
                     id_info["did"], index, [*target["lists"], added], documents, id_info.get("revoking"),
                 )
-                if owned:
+                if in_store:
+                    kept = set(owned)
+                    present = set(listed)
+                    changes.append({
+                        "identity": id_info["did"],
+                        "add": [did for did in owned if did not in present],
+                        "remove": [did for did in listed if did not in kept],
+                    })
+                elif owned:
                     id_info["owned"] = owned
                 else:
                     id_info.pop("owned", None)
-                if index is not None and id_info["did"] in incomplete:
-                    incomplete.remove(id_info["did"])
+                if index is not None:
+                    if id_info["did"] in incomplete:
+                        incomplete.remove(id_info["did"])
+                else:
+                    all_read = False
             if incomplete:
                 wallet["ownedIncomplete"] = incomplete
             else:
                 wallet.pop("ownedIncomplete", None)
             await self._save_loaded_wallet(wallet, overwrite=True)
 
+            if in_store:
+                await self._change_owned_entries(wallet, changes)
+                # A list the index could not be read for is incomplete, and so
+                # is the store; fix_wallet or the next load rebuilds it.
+                if not all_read:
+                    keys = await self._owned_keys_for(wallet)
+                    self._owned_store().set_owned_state({"fingerprint": keys.fingerprint, "complete": False})
+
     async def backup_id(self, identifier: str | None = None) -> bool:
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         name = identifier or wallet.get("current")
         if not name:
             raise KeymasterError("Invalid parameter: no current ID")
@@ -3595,15 +4014,19 @@ class Keymaster:
             raise KeymasterError("backup not found in backupStore")
         data = json.loads(decrypt_message(keypair["privateJwk"], found[0]))
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             if data["name"] in wallet["ids"]:
                 raise KeymasterError(f"{data['name']} already exists in wallet")
+            in_store = self._in_store(wallet)
             previous = deepcopy(wallet)
             wallet["ids"][data["name"]] = data["id"]
             wallet["current"] = data["name"]
             wallet["counter"] += 1
-            targets = self._start_owned_rebuild(wallet, [data["id"]], previous)
+            targets, entries = await self._start_owned_rebuild(
+                wallet, [data["id"]], previous, previous if in_store else None,
+            )
             await self._save_loaded_wallet(wallet, overwrite=True)
+            await self._write_restored_entries(entries)
         # The identity is restored. Rebuilding owned records what it could not
         # read in ownedIncomplete instead of failing the recovery.
         await self._finish_owned_rebuild(targets)
@@ -3611,7 +4034,7 @@ class Keymaster:
 
     async def rotate_keys(self) -> bool:
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             current_name = wallet.get("current")
             if not current_name:
                 raise KeymasterError("No current ID")
@@ -3685,7 +4108,7 @@ class Keymaster:
         return await self._decrypt_resolved_message(await self.resolve_did(did))
 
     async def _decrypt_resolved_message(self, msg_doc: dict[str, Any]) -> str:
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         id_info = await self.fetch_id_info()
         encrypted = (msg_doc.get("didDocumentData") or {}).get("encrypted") or (msg_doc.get("didDocumentData") or {})
         if not encrypted or "cipher_receiver" not in encrypted:
@@ -4353,7 +4776,7 @@ class Keymaster:
         if not isinstance(recipients, list):
             raise KeymasterError(f"Invalid parameter: {field}")
 
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         aliases = wallet.get("aliases", {})
         ids = wallet.get("ids", {})
         verified: list[str] = []
@@ -4395,7 +4818,7 @@ class Keymaster:
         return {did: name for name, did in names.items()}
 
     async def list_dmail(self) -> dict[str, Any]:
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         id_info = await self.fetch_id_info(None, wallet)
         dmail_map = id_info.get("dmail") or {}
         did_to_name = self.build_did_name_map(wallet)
@@ -4428,7 +4851,7 @@ class Keymaster:
     async def file_dmail(self, did: str, tags: list[str]) -> bool:
         verified_tags = self.verify_tag_list(tags)
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             current = wallet.get("current")
             if not current:
                 raise KeymasterError("No current ID")
@@ -4441,7 +4864,7 @@ class Keymaster:
 
     async def remove_dmail(self, did: str) -> bool:
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             current = wallet.get("current")
             if not current:
                 raise KeymasterError("No current ID")
@@ -4606,7 +5029,7 @@ class Keymaster:
     async def add_to_notices(self, did: str, tags: list[str]) -> bool:
         verified_tags = self.verify_tag_list(tags)
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             current = wallet.get("current")
             if not current:
                 raise KeymasterError("No current ID")
@@ -4618,7 +5041,7 @@ class Keymaster:
         return True
 
     async def import_notice(self, did: str) -> bool:
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         id_info = await self.fetch_id_info(None, wallet)
 
         if did in (id_info.get("notices") or {}):
@@ -4690,7 +5113,7 @@ class Keymaster:
     async def cleanup_notices(self) -> bool:
         changed = False
         async with self._lock:
-            wallet = await self.load_wallet()
+            wallet = await self._load_stored_wallet()
             current = wallet.get("current")
             if not current:
                 raise KeymasterError("No current ID")
@@ -4769,9 +5192,10 @@ class Keymaster:
         return await self.revoke_did(did)
 
     async def list_issued(self, issuer: str | None = None) -> list[str]:
-        id_info = await self.fetch_id_info(issuer)
+        wallet = await self._load_stored_wallet()
+        id_info = await self.fetch_id_info(issuer, wallet)
         issued = []
-        for did in id_info.get("owned", []):
+        for did in await self._owned_assets(wallet, id_info):
             try:
                 credential = await self.decrypt_json(did)
                 if self.is_verifiable_credential(credential) and credential.get("issuer") == id_info["did"]:
@@ -5321,7 +5745,7 @@ class Keymaster:
         identity's account, so it needs no backup of its own and any SLIP-0010
         wallet given the mnemonic finds the same key.
         """
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         id_info = await self.fetch_id_info(name, wallet)
         seed = await self._bip39_seed(wallet)
         derived = slip10_ed25519_bytes(seed, f"m/44'/0'/{id_info['account']}'/1'/0'")
@@ -5336,7 +5760,7 @@ class Keymaster:
         2' assertion. Signing keys stay on the BIP32 tree at change=0, where
         their index is the rotation counter.
         """
-        wallet = await self.load_wallet()
+        wallet = await self._load_stored_wallet()
         id_info = await self.fetch_id_info(name, wallet)
         seed = await self._bip39_seed(wallet)
         return dc.generate_ed25519_jwk(slip10_ed25519_bytes(seed, f"m/44'/0'/{id_info['account']}'/2'/0'"))

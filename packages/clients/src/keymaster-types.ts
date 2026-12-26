@@ -115,6 +115,13 @@ export interface CheckWalletResult {
     ownedElsewhere: number;
     // The wallet's `ownedIncomplete` list.
     ownedIncomplete: string[];
+    // Whether the wallet's owned-asset store does not yet hold every identity's
+    // list: it was emptied because it belonged to another seed, or a rebuild
+    // or recovery could not read the controller index. fixWallet rebuilds it.
+    ownedStoreIncomplete: boolean;
+    // Why moving the owned lists into the store failed, when it did. The
+    // wallet keeps its lists until a later load moves them.
+    ownedMigrationError?: string;
     // The size a wallet backup would have, and the most a backup may be.
     backupSize: number;
     backupLimit: number;
@@ -337,10 +344,44 @@ export interface VaultLogin {
 
 export type StoredWallet = WalletFile | WalletEncFile | null;
 
+// Whose store it is and whether it holds every list: the fingerprint of the
+// seed of the wallet it belongs to, and whether it is complete.
+export interface OwnedState {
+    fingerprint: string;
+    complete: boolean;
+}
+
+// One owned asset as a store keeps it: `prefix` names the identity, `entry`
+// the identity and asset together, and `value` is the encrypted asset DID.
+// None of the three shows either DID.
+export interface OwnedEntry {
+    prefix: string;
+    entry: string;
+    value: string;
+}
+
+// Where a wallet's owned assets are kept, outside the wallet itself, so that
+// adding or removing one asset writes one entry.
+export interface OwnedStore {
+    getOwnedState(): Promise<OwnedState | null>;
+    setOwnedState(state: OwnedState): Promise<void>;
+    // Writes each entry whose prefix and entry are not there yet. An entry
+    // already present is left as it is.
+    addOwned(entries: OwnedEntry[]): Promise<void>;
+    removeOwned(prefix: string, entries: string[]): Promise<void>;
+    listOwned(prefix: string): Promise<OwnedEntry[]>;
+    listOwnedPrefixes(): Promise<string[]>;
+    removeOwnedPrefix(prefix: string): Promise<void>;
+    // Removes every entry and records `state`.
+    clearOwned(state: OwnedState): Promise<void>;
+}
+
 export interface WalletBase {
     saveWallet(wallet: StoredWallet, overwrite?: boolean): Promise<boolean>;
     loadWallet(): Promise<StoredWallet | null>;
     updateWallet(mutator: (wallet: StoredWallet) => void | Promise<void>): Promise<void>;
+    // A backend without one keeps owned lists inside the wallet (version 2).
+    owned?: OwnedStore;
 }
 
 export type {

@@ -276,10 +276,11 @@ describe('saveWallet', () => {
         const ok = await keymaster.saveWallet(MOCK_WALLET_V1);
         expect(ok).toBe(true);
 
+        // Stored as version 3: its owned lists are in the owned store.
         const res = await wallet.loadWallet();
         expect(res).toEqual(
             expect.objectContaining({
-                version: 2,
+                version: 3,
                 enc: expect.any(String),
                 seed: expect.objectContaining({
                     mnemonicEnc: expect.any(Object),
@@ -1195,6 +1196,6 @@ describe('wallet provisioning', () => {
         const loaded = await km.loadOrCreateWallet();
         wallet.walletCache = null;
 
-        expect(await km.loadOrCreateWallet()).toBe(loaded);
+        expect(await km.loadOrCreateWallet()).toStrictEqual(loaded);
     });
 });

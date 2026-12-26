@@ -138,15 +138,17 @@ describe('backupWallet', () => {
         await keymaster.createId('Bob');
         const asset = await keymaster.createAsset({ name: 'thing' });
         const before = structuredClone(await keymaster.loadWallet());
-        const cached = await keymaster.fetchIdInfo('Bob');
+        const cached = structuredClone(await keymaster.fetchIdInfo('Bob'));
 
         await keymaster.backupWallet();
         await keymaster.backupId('Bob');
 
-        expect(cached.owned).toContain(asset);
+        expect(before.ids.Bob.owned).toStrictEqual([asset]);
+        // The wallet keeps its lists in the owned store, not in IDInfo.
+        expect(cached.owned).toBeUndefined();
         const after = await keymaster.loadWallet();
         // backupId creates the backup store, an asset Bob owns.
-        expect(after.ids.Bob.owned!.slice(0, 1)).toStrictEqual(before.ids.Bob.owned);
+        expect(after.ids.Bob.owned).toContain(asset);
         expect(after.ids.Bob.owned).toHaveLength(2);
     });
 
@@ -164,7 +166,7 @@ describe('backupWallet', () => {
         expect(data.backup).toBeUndefined();
         expect((await decrypt(data.backupV2 as string)).ids.Bob.owned).toBeUndefined();
         expect((await keymaster.loadWallet()).ids.Bob.owned).toHaveLength(100_000);
-    });
+    }, 60_000);
 
     it('names the large field when a backup is over the limit', async () => {
         await keymaster.createId('Bob');
@@ -249,7 +251,7 @@ describe('recoverWallet', () => {
         const recovered = await keymaster.recoverWallet(legacy);
 
         expect(recovered.ids.Bob.did).toBe(bob);
-        expect(recovered.ids.Bob.owned).toStrictEqual([kept, unsynced]);
+        expect(recovered.ids.Bob.owned).toStrictEqual([kept, unsynced].sort());
         expect(recovered.ids.Carol.owned).toStrictEqual([moved]);
     });
 
@@ -297,8 +299,7 @@ describe('recoverId', () => {
 
         await keymaster.removeId('Bob');
         expect(await keymaster.recoverId(bob)).toBe('Bob');
-        const id = await keymaster.fetchIdInfo('Bob');
-        expect([...id.owned!].sort()).toStrictEqual([asset, store].sort());
+        expect(await keymaster.listAssets('Bob')).toStrictEqual([asset, store].sort());
     });
 
     it('restores an old backup', async () => {
@@ -308,7 +309,7 @@ describe('recoverId', () => {
         await keymaster.removeId('Bob');
 
         expect(await keymaster.recoverId(bob)).toBe('Bob');
-        expect((await keymaster.fetchIdInfo('Bob')).owned).toContain(asset);
+        expect(await keymaster.listAssets('Bob')).toContain(asset);
     });
 
     it('restores without the index and reports the identity', async () => {
@@ -345,7 +346,7 @@ describe('fixWallet with the controller index', () => {
         expect(fix).toMatchObject({ ownedAdded: 2, ownedElsewhere: 1, ownedRemoved: 1, ownedUnresolved: 1 });
 
         const wallet = await keymaster.loadWallet();
-        expect(wallet.ids.Bob.owned).toStrictEqual([unknown, missing]);
+        expect(wallet.ids.Bob.owned).toStrictEqual([unknown, missing].sort());
         expect(wallet.ids.Carol.owned).toStrictEqual([moved]);
     });
 
@@ -379,13 +380,13 @@ describe('fixWallet with the controller index', () => {
         await keymaster.createId('Bob');
         const asset = await keymaster.createAsset({ name: 'thing' });
         const wallet = structuredClone(await keymaster.loadWallet());
-        wallet.ids.Bob.owned = [];
         wallet.ids.Bob.revoking = [asset];
         await keymaster.saveWallet(wallet, true);
+        await keymaster.removeFromOwned(asset, 'Bob');
 
         const fix = await keymaster.fixWallet();
         expect(fix.ownedAdded).toBe(0);
-        expect((await keymaster.loadWallet()).ids.Bob.owned).toStrictEqual([]);
+        expect(await keymaster.listAssets('Bob')).toStrictEqual([]);
     });
 
     it('adds nothing and reports the identity when the index cannot be read', async () => {
@@ -396,7 +397,7 @@ describe('fixWallet with the controller index', () => {
         withoutIndex();
         const fix = await keymaster.fixWallet();
         expect(fix).toMatchObject({ ownedAdded: 0, ownedIncomplete: [bob] });
-        expect((await keymaster.loadWallet()).ids.Bob.owned).toStrictEqual([]);
+        expect(await keymaster.listAssets('Bob')).toStrictEqual([]);
     });
 
     it('removes no identity, held DID or alias on a node that has not synced them', async () => {

@@ -32,6 +32,8 @@ export function hasLightningKeys(idInfo: IDInfo): boolean {
 
 // The private members of the Keymaster that the Lightning code uses.
 export interface LightningInternals {
+    // The wallet as the Keymaster keeps it, without reading the owned store.
+    loadStoredWallet: () => Promise<WalletFile>;
     readonly gatekeeper: GatekeeperInterface;
     mutateWallet(mutator: (wallet: WalletFile) => void | Promise<void>): Promise<void>;
     requireNodeCapability(capability: string, humanName: string): Promise<void>;
@@ -57,7 +59,7 @@ export class Lightning {
         // the node doesn't offer Lightning, before reporting a missing wallet.
         await this.internals.requireNodeCapability('lightning', 'Lightning');
         const url = drawbridge.url;
-        let wallet = await this.keymaster.loadWallet();
+        let wallet = await this.internals.loadStoredWallet();
         let idInfo = await this.keymaster.fetchIdInfo(name, wallet);
 
         if (!idInfo.lightning) {
@@ -72,7 +74,7 @@ export class Lightning {
                     idInfo.lightning = { [url]: idInfo.lightning as LightningConfig };
                 }
             });
-            wallet = await this.keymaster.loadWallet();
+            wallet = await this.internals.loadStoredWallet();
             idInfo = await this.keymaster.fetchIdInfo(name, wallet);
         }
 

@@ -50,7 +50,8 @@ class KeymasterService:
         # of whichever request happened to read the wallet first (#1037). Any
         # other failure to load propagates and ends startup.
         try:
-            await self.keymaster.load_wallet()
+            # Opens the wallet without reading its owned assets.
+            await self.keymaster.list_ids()
         except WalletNotFoundError:
             LOGGER.warning(
                 "No wallet found in %s — creating one. If this node has run before, its "

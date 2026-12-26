@@ -37,6 +37,7 @@ class Settings:
     default_registry: str = os.environ.get("ARCHON_DEFAULT_REGISTRY", "hyperswarm") or "hyperswarm"
     json_limit: str = os.environ.get("ARCHON_KEYMASTER_JSON_LIMIT", "4mb") or "4mb"
     upload_limit: str = os.environ.get("ARCHON_KEYMASTER_UPLOAD_LIMIT", "10mb") or "10mb"
+    wallet_limit: str = os.environ.get("ARCHON_KEYMASTER_WALLET_LIMIT", "32mb") or "32mb"
     admin_api_key: str = os.environ.get("ARCHON_ADMIN_API_KEY", "")
     node_id: str = os.environ.get("ARCHON_NODE_ID", "")
     data_dir: str = os.environ.get("ARCHON_DATA_DIR", "data")

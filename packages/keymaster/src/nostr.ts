@@ -12,6 +12,8 @@ import type Keymaster from './keymaster.js';
 
 // The private members of the Keymaster that the Nostr code uses.
 export interface NostrInternals {
+    // The wallet as the Keymaster keeps it, without reading the owned store.
+    loadStoredWallet: () => Promise<WalletFile>;
     readonly cipher: Cipher;
     mutateWallet(mutator: (wallet: WalletFile) => void | Promise<void>): Promise<void>;
 }
@@ -37,7 +39,7 @@ export class Nostr {
     }
 
     private async fetchNostrKeyPair(name?: string): Promise<EcdsaJwkPair> {
-        const wallet = await this.keymaster.loadWallet();
+        const wallet = await this.internals.loadStoredWallet();
         const id = await this.keymaster.fetchIdInfo(name, wallet);
 
         if (typeof id.nostr?.nsec === 'string' && id.nostr.nsec) {
@@ -93,7 +95,7 @@ export class Nostr {
     }
 
     async exportNsec(name?: string): Promise<string> {
-        const wallet = await this.keymaster.loadWallet();
+        const wallet = await this.internals.loadStoredWallet();
         const id = await this.keymaster.fetchIdInfo(name, wallet);
 
         if (typeof id.nostr?.nsec === 'string' && id.nostr.nsec) {

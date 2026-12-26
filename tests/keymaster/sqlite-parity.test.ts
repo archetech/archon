@@ -21,8 +21,8 @@ function statements(source: string): string[] {
 
     return [...literals]
         .map(match => (match[1] ?? match[2] ?? match[3] ?? match[4]).replace(/\s+/g, ' ').trim())
-        .filter(literal => /^(CREATE TABLE|SELECT|INSERT INTO|DELETE FROM)\b/.test(literal))
-        .filter(literal => /\bwallet\b/.test(literal))
+        .filter(literal => /^(CREATE TABLE|SELECT|INSERT (OR \w+ )?INTO|DELETE FROM)\b/.test(literal))
+        .filter(literal => /\bwallet(_owned|_owned_state)?\b/.test(literal))
         .sort();
 }
 
@@ -31,8 +31,9 @@ describe('SQLite wallet store', () => {
     const python = statements(readSource('python/keymaster/src/keymaster/wallet_store.py'));
 
     it('finds the statements it means to compare', () => {
-        expect(typescript.length).toBeGreaterThanOrEqual(4);
+        expect(typescript.length).toBeGreaterThanOrEqual(14);
         expect(typescript).toContain('CREATE TABLE IF NOT EXISTS wallet ( id INTEGER PRIMARY KEY, data TEXT NOT NULL )');
+        expect(typescript).toContain('INSERT OR IGNORE INTO wallet_owned (prefix, entry, value) VALUES (?, ?, ?)');
     });
 
     it('issues the same SQL from both ports', () => {

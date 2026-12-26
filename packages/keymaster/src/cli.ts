@@ -160,11 +160,26 @@ function writeSecret(file: string, passphrase: string): void {
     }
 }
 
+// Creates a wallet when the store holds none. Unlike loadOrCreateWallet it
+// hands nothing back, so it does not read the owned assets.
+async function provisionWallet(): Promise<void> {
+    try {
+        await keymaster.listIds();
+    }
+    catch (error) {
+        if (!(error instanceof WalletNotFoundError)) {
+            throw error;
+        }
+        await keymaster.newWallet();
+    }
+}
+
 // An empty store proves nothing either way, and is the first-run case: the
 // passphrase is about to become the wallet's.
 async function passphraseOpensWallet(): Promise<boolean> {
     try {
-        await keymaster.loadWallet();
+        // Opens the wallet without reading its owned assets.
+        await keymaster.listIds();
         return true;
     }
     catch (error) {
@@ -472,7 +487,7 @@ program
             const { registry } = options;
             // create-id is allowed to run before a wallet exists, so it is one
             // of the two commands that provision.
-            await keymaster.loadOrCreateWallet();
+            await provisionWallet();
             const did = await keymaster.createId(name, { registry });
             console.log(did);
             // A wallet is created on demand, so any create-id may be the run
