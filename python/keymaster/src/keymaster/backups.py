@@ -53,10 +53,11 @@ def backup_in(data: Any) -> tuple[str, bool] | None:
 
 def backup_operation_size(payload: str, controller: str, registry: str, blockid: str | None = None) -> int:
     """The length of the JSON of the create operation that stores ``payload``,
-    with a proof of the usual shape."""
+    with a proof of the usual shape. Its timestamps have microseconds, as
+    the operations and proofs this port writes do."""
     operation: dict[str, Any] = {
         "type": "create",
-        "created": "1970-01-01T00:00:00.000Z",
+        "created": "1970-01-01T00:00:00.000000Z",
     }
     if blockid is not None:
         operation["blockid"] = blockid
@@ -67,7 +68,7 @@ def backup_operation_size(payload: str, controller: str, registry: str, blockid:
         "proof": {
             "type": "DataIntegrityProof",
             "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
-            "created": "1970-01-01T00:00:00.000Z",
+            "created": "1970-01-01T00:00:00.000000Z",
             "verificationMethod": f"{controller}#key-1",
             "proofPurpose": "capabilityInvocation",
             "proofValue": "x" * 86,
