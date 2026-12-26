@@ -439,15 +439,39 @@ async def cmd_change_passphrase(km: Keymaster, args: argparse.Namespace) -> None
     _report_write(ok, UPDATE_OK, "Failed")
 
 
+def _incomplete_names(wallet: dict[str, Any], dids: list[str]) -> list[str]:
+    # The names of the identities whose owned assets may be incomplete, or their
+    # DIDs where the wallet has no identity with that DID.
+    names = {info.get("did"): name for name, info in (wallet.get("ids") or {}).items()}
+    return [names.get(did, did) for did in dids]
+
+
+def _warn_incomplete(wallet: dict[str, Any], dids: list[str] | None) -> None:
+    if dids:
+        print(
+            f"Warning: the owned assets of {', '.join(_incomplete_names(wallet, dids))} may be incomplete, "
+            "because the controller index could not be read. Run fix-wallet to finish rebuilding them.",
+            file=sys.stderr,
+        )
+
+
 async def cmd_check_wallet(km: Keymaster, args: argparse.Namespace) -> None:
     result = await km.check_wallet()
     checked = result.get("checked", 0)
     unresolved = result.get("unresolved", 0)
     deleted = result.get("deleted", 0)
-    if unresolved == 0 and deleted == 0:
+    elsewhere = result.get("ownedElsewhere", 0)
+    if unresolved == 0 and deleted == 0 and elsewhere == 0:
         print(f"{checked} DIDs checked, no problems found")
     else:
-        print(f"{checked} DIDs checked, {deleted} deactivated DIDs found, {unresolved} DIDs did not resolve")
+        print(
+            f"{checked} DIDs checked, {deleted} deactivated DIDs found, "
+            f"{elsewhere} owned DIDs controlled by another DID, {unresolved} DIDs did not resolve"
+        )
+    if result.get("backupSize") is not None:
+        print(f"A wallet backup would be {result['backupSize']} of at most {result.get('backupLimit')} bytes")
+    if result.get("ownedIncomplete"):
+        _warn_incomplete(await km.load_wallet(), result["ownedIncomplete"])
 
 
 async def cmd_fix_wallet(km: Keymaster, args: argparse.Namespace) -> None:
@@ -472,6 +496,10 @@ async def cmd_fix_wallet(km: Keymaster, args: argparse.Namespace) -> None:
     ids_kept = result.get("idsKept") or []
     if ids_kept:
         print(f"Deactivated IDs kept because they hold Cashu or Lightning state: {', '.join(ids_kept)}")
+    if result.get("ownedAdded"):
+        print(f"{result['ownedAdded']} owned DIDs were added from the controller index")
+    if result.get("ownedIncomplete"):
+        _warn_incomplete(await km.load_wallet(), result["ownedIncomplete"])
 
 
 async def cmd_import_wallet(km: Keymaster, args: argparse.Namespace) -> None:
@@ -504,7 +532,9 @@ async def cmd_backup_wallet_did(km: Keymaster, args: argparse.Namespace) -> None
 
 
 async def cmd_recover_wallet_did(km: Keymaster, args: argparse.Namespace) -> None:
-    _print_json(await km.recover_wallet(args.did))
+    wallet = await km.recover_wallet(args.did)
+    _print_json(wallet)
+    _warn_incomplete(wallet, wallet.get("ownedIncomplete"))
 
 
 # Identity --------------------------------------------------------------------
@@ -535,6 +565,8 @@ async def cmd_backup_id(km: Keymaster, args: argparse.Namespace) -> None:
 
 async def cmd_recover_id(km: Keymaster, args: argparse.Namespace) -> None:
     print(await km.recover_id(args.did))
+    wallet = await km.load_wallet()
+    _warn_incomplete(wallet, wallet.get("ownedIncomplete"))
 
 
 async def cmd_remove_id(km: Keymaster, args: argparse.Namespace) -> None:
@@ -1764,7 +1796,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("change-passphrase", "Re-encrypt wallet with a new passphrase", cmd_change_passphrase)
     sp.add_argument("new_passphrase")
     add("check-wallet", "Validate DIDs in wallet", cmd_check_wallet)
-    add("fix-wallet", "Remove deactivated DIDs from the wallet", cmd_fix_wallet)
+    add("fix-wallet", "Remove deactivated DIDs from the wallet, and add owned assets from the controller index", cmd_fix_wallet)
     sp = add("import-wallet", "Create new wallet from a recovery phrase", cmd_import_wallet)
     sp.add_argument("recovery_phrase")
     add("show-wallet", "Show wallet", cmd_show_wallet)

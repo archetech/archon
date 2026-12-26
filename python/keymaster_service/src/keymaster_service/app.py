@@ -274,7 +274,8 @@ async def backup_wallet() -> dict[str, str]:
 
 @protected_api.post("/wallet/recover")
 async def recover_wallet() -> dict[str, Any]:
-    return {"wallet": await service.recover_wallet()}
+    wallet = await service.recover_wallet()
+    return {"wallet": wallet, "ownedIncomplete": wallet.get("ownedIncomplete") or []}
 
 
 @protected_api.post("/wallet/check")
@@ -351,8 +352,10 @@ async def backup_id(identifier: str) -> dict[str, bool]:
 
 
 @protected_api.post("/ids/{identifier}/recover")
-async def recover_id(identifier: str, body: dict[str, Any] | None = None) -> dict[str, str]:
-    return {"recovered": await service.recover_id((body or {}).get("did") or identifier)}
+async def recover_id(identifier: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    recovered = await service.recover_id((body or {}).get("did") or identifier)
+    wallet = await service.load_wallet()
+    return {"recovered": recovered, "ownedIncomplete": wallet.get("ownedIncomplete") or []}
 
 
 @protected_api.get("/aliases")

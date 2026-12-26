@@ -14,6 +14,18 @@ from urllib.parse import urlparse
 
 import httpx
 
+from .backups import (
+    BACKUP_FIELD,
+    BACKUP_LIMIT,
+    backup_in,
+    backup_operation_size,
+    id_for_backup,
+    largest_id_field,
+    largest_wallet_field,
+    read_controller_index,
+    rebuild_owned,
+    wallet_for_backup,
+)
 from .cashu import CashuStateError, CashuWallet, has_cashu_state
 from .errors import KeymasterError
 from .grant import (
@@ -3163,16 +3175,38 @@ class Keymaster:
             return "deactivated"
         return "active"
 
-    async def check_wallet(self) -> dict[str, int]:
+    async def _owned_did_state(self, did: str, controller: str) -> str:
+        # The state of a DID in an identity's owned list. Besides the states of
+        # _wallet_did_state, "elsewhere" is an asset now controlled by another DID.
+        try:
+            doc = await self.resolve_did(did)
+        except Exception:
+            return "unresolved"
+        if (doc.get("didResolutionMetadata") or {}).get("error"):
+            return "unresolved"
+        # An asset with validUntil is deleted when it expires, and a wallet
+        # keeps neither in its owned list.
+        if (doc.get("didDocumentMetadata") or {}).get("deactivated") or (
+            doc.get("didDocumentRegistration") or {}
+        ).get("validUntil"):
+            return "deactivated"
+        if (doc.get("didDocument") or {}).get("controller") != controller:
+            return "elsewhere"
+        return "active"
+
+    async def check_wallet(self) -> dict[str, Any]:
         wallet = await self.load_wallet()
-        counts = {"checked": 0, "unresolved": 0, "deleted": 0}
+        counts: dict[str, Any] = {"checked": 0, "unresolved": 0, "deleted": 0, "ownedElsewhere": 0}
         # Reading the wallet's keys fails for a key problem, which is raised.
         # Resolving the seed bank fails only because the Gatekeeper cannot
         # answer, so the seed bank is then counted as one unresolved DID.
-        await self.hd_key_pair()
+        keypair = await self.hd_key_pair()
+        seed_bank_did = None
         try:
             seed_bank = await self.resolve_seed_bank()
             seed_bank_ok = not (seed_bank.get("didResolutionMetadata") or {}).get("error")
+            if seed_bank_ok:
+                seed_bank_did = (seed_bank.get("didDocument") or {}).get("id")
         except Exception:
             seed_bank_ok = False
         if not seed_bank_ok:
@@ -3191,19 +3225,37 @@ class Keymaster:
             await count(info["did"])
 
         for id_info in wallet["ids"].values():
-            for field in ("owned", "held"):
-                for did in id_info.get(field, []):
-                    await count(did)
+            for did in id_info.get("owned", []):
+                state = await self._owned_did_state(did, id_info["did"])
+                if state == "deactivated":
+                    counts["deleted"] += 1
+                elif state == "unresolved":
+                    counts["unresolved"] += 1
+                elif state == "elsewhere":
+                    counts["ownedElsewhere"] += 1
+                counts["checked"] += 1
+            for did in id_info.get("held", []):
+                await count(did)
 
         for did in wallet.get("aliases", {}).values():
             await count(did)
 
+        # A DID of the same length stands in for the seed bank's when it did not resolve.
+        first = next(iter(wallet["ids"].values()), None)
+        controller = seed_bank_did or (first["did"] if first else "did:cid:" + "x" * 59)
+        payload = encrypt_message(keypair["publicJwk"], json.dumps(wallet_for_backup(wallet), separators=(",", ":")))
+        counts["ownedIncomplete"] = list(wallet.get("ownedIncomplete") or [])
+        counts["backupSize"] = backup_operation_size(payload, controller, self.default_registry)
+        counts["backupLimit"] = BACKUP_LIMIT
         return counts
 
     async def fix_wallet(self) -> dict[str, Any]:
         ids_kept: list[str] = []
         removed = {"ids": 0, "owned": 0, "held": 0, "aliases": 0}
         unresolved = {"ids": 0, "owned": 0, "held": 0, "aliases": 0}
+        owned_elsewhere = 0
+        owned_added = 0
+        owned_incomplete: list[str] = []
         async with self._lock:
             wallet = await self.load_wallet()
             for name in list(wallet["ids"].keys()):
@@ -3218,20 +3270,66 @@ class Keymaster:
                     del wallet["ids"][name]
                     removed["ids"] += 1
 
+            # DIDs of the identities whose controller index was read in full.
+            index_read: set[str] = set()
+
             for id_info in wallet["ids"].values():
-                for field in ("owned", "held"):
-                    items = list(id_info.get(field, []))
-                    kept = []
-                    for did in items:
-                        state = await self._wallet_did_state(did)
-                        if state == "deactivated":
-                            removed[field] += 1
-                            continue
-                        if state == "unresolved":
-                            unresolved[field] += 1
-                        kept.append(did)
-                    if items:
-                        id_info[field] = kept
+                # Read once per identity per run. A failure is reported, and
+                # the next run tries again.
+                try:
+                    indexed: list[str] | None = await read_controller_index(self.gatekeeper, id_info["did"])
+                    index_read.add(id_info["did"])
+                except Exception:
+                    indexed = None
+                    owned_incomplete.append(id_info["did"])
+
+                items = list(id_info.get("owned", []))
+                kept = []
+                # Removed here, so not added back from the index.
+                rejected: set[str] = set()
+                for did in items:
+                    state = await self._owned_did_state(did, id_info["did"])
+                    if state == "deactivated":
+                        removed["owned"] += 1
+                        rejected.add(did)
+                        continue
+                    if state == "elsewhere":
+                        removed["owned"] += 1
+                        owned_elsewhere += 1
+                        rejected.add(did)
+                        continue
+                    if state == "unresolved":
+                        unresolved["owned"] += 1
+                    kept.append(did)
+                if items:
+                    id_info["owned"] = kept
+
+                if indexed is not None:
+                    # An asset whose deletion waits to be anchored is still
+                    # listed by the index, but has already left owned.
+                    owned = list(id_info.get("owned", []))
+                    present = set(owned)
+                    revoking = set(id_info.get("revoking") or [])
+                    for did in indexed:
+                        if did not in present and did not in revoking and did not in rejected:
+                            owned.append(did)
+                            present.add(did)
+                            owned_added += 1
+                    if len(owned) > len(id_info.get("owned", [])):
+                        id_info["owned"] = owned
+
+                items = list(id_info.get("held", []))
+                kept = []
+                for did in items:
+                    state = await self._wallet_did_state(did)
+                    if state == "deactivated":
+                        removed["held"] += 1
+                        continue
+                    if state == "unresolved":
+                        unresolved["held"] += 1
+                    kept.append(did)
+                if items:
+                    id_info["held"] = kept
 
             for alias, did in list(wallet.get("aliases", {}).items()):
                 state = await self._wallet_did_state(did)
@@ -3240,6 +3338,14 @@ class Keymaster:
                     removed["aliases"] += 1
                 elif state == "unresolved":
                     unresolved["aliases"] += 1
+
+            if "ownedIncomplete" in wallet:
+                dids = {info["did"] for info in wallet["ids"].values()}
+                left = [did for did in wallet["ownedIncomplete"] if did in dids and did not in index_read]
+                if left:
+                    wallet["ownedIncomplete"] = left
+                else:
+                    del wallet["ownedIncomplete"]
 
             await self._save_loaded_wallet(wallet, overwrite=True)
         return {
@@ -3251,7 +3357,10 @@ class Keymaster:
             "ownedUnresolved": unresolved["owned"],
             "heldUnresolved": unresolved["held"],
             "aliasesUnresolved": unresolved["aliases"],
+            "ownedElsewhere": owned_elsewhere,
+            "ownedAdded": owned_added,
             **({"idsKept": ids_kept} if ids_kept else {}),
+            **({"ownedIncomplete": owned_incomplete} if owned_incomplete else {}),
         }
 
     async def resolve_seed_bank(self) -> dict[str, Any]:
@@ -3302,24 +3411,33 @@ class Keymaster:
         registry = registry or self.default_registry
         keypair = await self.hd_key_pair(wallet)
         seed_bank = await self.resolve_seed_bank()
-        backup = encrypt_message(keypair["publicJwk"], json.dumps(wallet, separators=(",", ":")))
+        controller = seed_bank.get("didDocument", {}).get("id")
+        # owned is left out of a copy; the wallet itself is not changed.
+        copy = wallet_for_backup(wallet)
+        backup = encrypt_message(keypair["publicJwk"], json.dumps(copy, separators=(",", ":")))
         operation = {
             "type": "create",
             "created": __import__("datetime").datetime.utcnow().isoformat() + "Z",
             "registration": {"version": 1, "type": "asset", "registry": registry},
-            "controller": seed_bank.get("didDocument", {}).get("id"),
-            "data": {"backup": backup},
+            "controller": controller,
+            "data": {BACKUP_FIELD: backup},
         }
         signed = {
             **operation,
             "proof": self._operation_proof(
                 operation,
                 {
-                    "verificationMethod": f"{seed_bank.get('didDocument', {}).get('id')}#key-1",
+                    "verificationMethod": f"{controller}#key-1",
                     "keypair": keypair,
                 },
             ),
         }
+        size = len(json.dumps(signed, separators=(",", ":")))
+        if size > BACKUP_LIMIT:
+            raise KeymasterError(
+                f"Wallet backup is {size} bytes, over the {BACKUP_LIMIT}-byte limit; "
+                f"its largest field is {largest_wallet_field(copy)}"
+            )
         backup_did = await self.gatekeeper.create_did(signed)
         data = seed_bank.get("didDocumentData") or {}
         if isinstance(data, dict):
@@ -3341,20 +3459,105 @@ class Keymaster:
             data = await self.resolve_asset(did)
         except Exception:
             return current_wallet
-        backup = data.get("backup")
-        if not isinstance(backup, str):
+        found = backup_in(data)
+        if found is None:
             return current_wallet
 
-        wallet = json.loads(decrypt_message(keypair["privateJwk"], backup))
+        wallet = json.loads(decrypt_message(keypair["privateJwk"], found[0]))
 
         async with self._lock:
+            previous = deepcopy(await self.load_wallet())
             if isinstance(wallet, dict) and wallet.get("seed", {}).get("mnemonicEnc"):
                 mnemonic = await self.decrypt_mnemonic()
                 wallet["seed"]["mnemonicEnc"] = encrypt_with_passphrase(mnemonic, self.passphrase)
 
             upgraded = self._upgrade_wallet(wallet)
+            targets = self._start_owned_rebuild(upgraded, list(upgraded["ids"].values()), previous)
             await self._save_loaded_wallet(upgraded, overwrite=True)
-        return upgraded
+
+        # The wallet is restored. Rebuilding owned records what it could not
+        # read in ownedIncomplete instead of failing the recovery.
+        await self._finish_owned_rebuild(targets)
+        return await self.load_wallet()
+
+    def _start_owned_rebuild(
+        self, wallet: dict[str, Any], restored: list[dict[str, Any]], previous: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        """The first half of rebuilding owned for restored identities, run in
+        the change that restores them. Until the rebuild finishes, each identity
+        lists every DID of its sources and is listed in ownedIncomplete, so
+        nothing is lost if it never does."""
+        targets = []
+        incomplete = list(wallet.get("ownedIncomplete") or [])
+        for id_info in restored:
+            current = next(
+                (info for info in (previous.get("ids") or {}).values() if self.did_match(info["did"], id_info["did"])),
+                None,
+            )
+            lists = [list((current or {}).get("owned") or []), list(id_info.get("owned") or [])]
+            provisional = list(dict.fromkeys(did for items in lists for did in items))
+            # Deletions started since the backup are still waiting, and the
+            # index still lists those assets.
+            revoking = list(dict.fromkeys([*(id_info.get("revoking") or []), *((current or {}).get("revoking") or [])]))
+            if revoking:
+                id_info["revoking"] = revoking
+            if provisional:
+                id_info["owned"] = provisional
+            else:
+                id_info.pop("owned", None)
+            if id_info["did"] not in incomplete:
+                incomplete.append(id_info["did"])
+            targets.append({"did": id_info["did"], "lists": lists, "provisional": provisional})
+        if incomplete:
+            wallet["ownedIncomplete"] = incomplete
+        return targets
+
+    async def _finish_owned_rebuild(self, targets: list[dict[str, Any]]) -> None:
+        """The second half: read the controller index for each identity, check
+        the other sources against the node, and store the rebuilt lists."""
+        rebuilt: dict[str, tuple[list[str] | None, dict[str, Any]]] = {}
+        for target in targets:
+            try:
+                index: list[str] | None = await read_controller_index(self.gatekeeper, target["did"])
+            except Exception:
+                index = None
+            indexed = set(index or [])
+            documents: dict[str, Any] = {}
+            for did in target["provisional"]:
+                if did in indexed:
+                    continue
+                try:
+                    documents[did] = await self.resolve_did(did)
+                except Exception:
+                    documents[did] = None
+            rebuilt[target["did"]] = (index, documents)
+
+        async with self._lock:
+            wallet = deepcopy(await self.load_wallet())
+            incomplete = list(wallet.get("ownedIncomplete") or [])
+            for target in targets:
+                id_info = next((info for info in wallet["ids"].values() if info["did"] == target["did"]), None)
+                found = rebuilt.get(target["did"])
+                if id_info is None or found is None:
+                    continue
+                index, documents = found
+                # Assets added to the identity while the rebuild ran are kept.
+                provisional = set(target["provisional"])
+                added = [did for did in id_info.get("owned") or [] if did not in provisional]
+                owned = rebuild_owned(
+                    id_info["did"], index, [*target["lists"], added], documents, id_info.get("revoking"),
+                )
+                if owned:
+                    id_info["owned"] = owned
+                else:
+                    id_info.pop("owned", None)
+                if index is not None and id_info["did"] in incomplete:
+                    incomplete.remove(id_info["did"])
+            if incomplete:
+                wallet["ownedIncomplete"] = incomplete
+            else:
+                wallet.pop("ownedIncomplete", None)
+            await self._save_loaded_wallet(wallet, overwrite=True)
 
     async def backup_id(self, identifier: str | None = None) -> bool:
         wallet = await self.load_wallet()
@@ -3363,12 +3566,20 @@ class Keymaster:
             raise KeymasterError("Invalid parameter: no current ID")
         id_info = await self.fetch_id_info(name, wallet)
         keypair = await self.hd_key_pair(wallet)
-        backup = encrypt_message(keypair["publicJwk"], json.dumps({"name": name, "id": id_info}, separators=(",", ":")))
+        # fetch_id_info returns the cached IDInfo, so owned is left out of a copy.
+        data = id_for_backup(name, id_info)
+        backup = encrypt_message(keypair["publicJwk"], json.dumps(data, separators=(",", ":")))
         doc = await self.resolve_did(id_info["did"])
         registry = doc.get("didDocumentRegistration", {}).get("registry")
         if not registry:
             raise KeymasterError("no registry found for agent DID")
-        backup_store_did = await self.create_asset({"backup": backup}, {"registry": registry, "controller": name})
+        size = backup_operation_size(backup, id_info["did"], registry, "x" * 64)
+        if size > BACKUP_LIMIT:
+            raise KeymasterError(
+                f"Backup of {name} is {size} bytes, over the {BACKUP_LIMIT}-byte limit; "
+                f"its largest field is {largest_id_field(data['id'])}"
+            )
+        backup_store_did = await self.create_asset({BACKUP_FIELD: backup}, {"registry": registry, "controller": name})
         current_data = doc.get("didDocumentData") or {}
         updated_data = {**current_data, "backupStore": backup_store_did}
         return await self.update_did(name, {"didDocumentData": updated_data})
@@ -3379,19 +3590,23 @@ class Keymaster:
         backup_store_did = (doc.get("didDocumentData") or {}).get("backupStore")
         if not backup_store_did:
             raise KeymasterError("backup not found in backupStore")
-        backup_store = await self.resolve_asset(backup_store_did)
-        backup = backup_store.get("backup")
-        if not isinstance(backup, str):
+        found = backup_in(await self.resolve_asset(backup_store_did))
+        if found is None:
             raise KeymasterError("backup not found in backupStore")
-        data = json.loads(decrypt_message(keypair["privateJwk"], backup))
+        data = json.loads(decrypt_message(keypair["privateJwk"], found[0]))
         async with self._lock:
             wallet = await self.load_wallet()
             if data["name"] in wallet["ids"]:
                 raise KeymasterError(f"{data['name']} already exists in wallet")
+            previous = deepcopy(wallet)
             wallet["ids"][data["name"]] = data["id"]
             wallet["current"] = data["name"]
             wallet["counter"] += 1
+            targets = self._start_owned_rebuild(wallet, [data["id"]], previous)
             await self._save_loaded_wallet(wallet, overwrite=True)
+        # The identity is restored. Rebuilding owned records what it could not
+        # read in ownedIncomplete instead of failing the recovery.
+        await self._finish_owned_rebuild(targets)
         return data["name"]
 
     async def rotate_keys(self) -> bool:

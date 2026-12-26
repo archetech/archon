@@ -52,3 +52,42 @@ def test_fix_wallet_prints_removed_unresolved_and_kept_identities(capsys) -> Non
         "1 IDs and 0 owned DIDs and 1 held DIDs and 1 aliases did not resolve and were kept",
         "Deactivated IDs kept because they hold Cashu or Lightning state: Alice, Bob",
     ]
+
+
+INCOMPLETE_WALLET = {
+    "version": 2,
+    "ids": {"Bob": {"did": "did:cid:bob", "account": 0, "index": 0}},
+    "current": "Bob",
+    "ownedIncomplete": ["did:cid:bob"],
+}
+INCOMPLETE_WARNING = (
+    "Warning: the owned assets of Bob may be incomplete, because the controller index could not be read. "
+    "Run fix-wallet to finish rebuilding them."
+)
+
+
+def test_recovery_commands_warn_about_incomplete_owned_lists(capsys) -> None:
+    import asyncio
+    import json
+
+    from keymaster.cli import cmd_recover_id, cmd_recover_wallet_did
+
+    class FakeKeymaster:
+        async def recover_wallet(self, did=None):
+            return INCOMPLETE_WALLET
+
+        async def recover_id(self, did):
+            return "Bob"
+
+        async def load_wallet(self):
+            return INCOMPLETE_WALLET
+
+    asyncio.run(cmd_recover_wallet_did(FakeKeymaster(), argparse.Namespace(did=None)))
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == INCOMPLETE_WALLET
+    assert captured.err.strip() == INCOMPLETE_WARNING
+
+    asyncio.run(cmd_recover_id(FakeKeymaster(), argparse.Namespace(did="did:cid:bob")))
+    captured = capsys.readouterr()
+    assert captured.out.strip() == "Bob"
+    assert captured.err.strip() == INCOMPLETE_WARNING

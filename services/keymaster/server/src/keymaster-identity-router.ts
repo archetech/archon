@@ -765,6 +765,11 @@ export function createIdentityRouter(options: CreateKeymasterRouterOptions): exp
      *               properties:
      *                 recovered:
      *                   type: string
+     *                 ownedIncomplete:
+     *                   type: array
+     *                   items:
+     *                     type: string
+     *                   description: DIDs of the wallet's identities whose owned assets may be incomplete, because the controller index could not be read. fix-wallet finishes rebuilding them.
      *       404:
      *         description: Backup DID not found or invalid ID.
      *         content:
@@ -787,7 +792,8 @@ export function createIdentityRouter(options: CreateKeymasterRouterOptions): exp
     router.post('/ids/:id/recover', async (req, res) => {
         try {
             const current = await getKeymaster().recoverId(req.params.id);
-            res.json({ recovered: current });
+            const wallet = await getKeymaster().loadWallet();
+            res.json({ recovered: current, ownedIncomplete: wallet.ownedIncomplete ?? [] });
         } catch (error: any) {
             if (error.error === DIDNotFound.error) {
                 res.status(404).send(DIDNotFound);

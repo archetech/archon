@@ -413,6 +413,15 @@ export function createCoreRouter(options: CreateKeymasterRouterOptions): express
      *                       type: object
      *                       additionalProperties:
      *                         type: string
+     *                     ownedIncomplete:
+     *                       type: array
+     *                       items:
+     *                         type: string
+     *                 ownedIncomplete:
+     *                   type: array
+     *                   items:
+     *                     type: string
+     *                   description: DIDs of the wallet's identities whose owned assets may be incomplete, because the controller index could not be read. fix-wallet finishes rebuilding them.
      *       500:
      *         description: Internal server error.
      *         content:
@@ -426,7 +435,7 @@ export function createCoreRouter(options: CreateKeymasterRouterOptions): express
     router.post('/wallet/recover', async (req, res) => {
         try {
             const wallet = await getKeymaster().recoverWallet();
-            res.json({ wallet });
+            res.json({ wallet, ownedIncomplete: wallet.ownedIncomplete ?? [] });
         } catch (error: any) {
             sendError(res, error);
         }
@@ -458,6 +467,20 @@ export function createCoreRouter(options: CreateKeymasterRouterOptions): express
      *                     deleted:
      *                       type: integer
      *                       description: Number of DIDs that resolve as deactivated. The fix removes them.
+     *                     ownedElsewhere:
+     *                       type: integer
+     *                       description: Number of owned DIDs that resolve as controlled by another DID. The fix removes them.
+     *                     ownedIncomplete:
+     *                       type: array
+     *                       items:
+     *                         type: string
+     *                       description: DIDs of identities whose owned assets may be incomplete, because recovery could not read the controller index.
+     *                     backupSize:
+     *                       type: integer
+     *                       description: The size of the operation a wallet backup would make, in bytes.
+     *                     backupLimit:
+     *                       type: integer
+     *                       description: The largest a backup operation may be, in bytes.
      *       500:
      *         description: Internal server error.
      *         content:
@@ -481,8 +504,8 @@ export function createCoreRouter(options: CreateKeymasterRouterOptions): express
      * @swagger
      * /wallet/fix:
      *   post:
-     *     summary: Fix the wallet by removing entries whose DIDs resolve as deactivated.
-     *     description: Removes identities, owned DIDs, held DIDs and aliases whose DIDs resolve as deactivated. Entries whose DIDs do not resolve are kept and counted, because the Gatekeeper may be unreachable or not yet synced. An identity that holds Cashu state or Lightning keys is kept even when deactivated, and named in idsKept.
+     *     summary: Fix the wallet by removing entries whose DIDs resolve as deactivated, and adding owned assets from the controller index.
+     *     description: Removes identities, owned DIDs, held DIDs and aliases whose DIDs resolve as deactivated, and owned DIDs now controlled by another DID. Reads the controller index once for each identity and adds the assets it lists that are missing from the owned list, except those whose deletion waits to be anchored. Entries whose DIDs do not resolve are kept and counted, because the Gatekeeper may be unreachable or not yet synced. An identity that holds Cashu state or Lightning keys is kept even when deactivated, and named in idsKept.
      *     responses:
      *       200:
      *         description: The fix result object.
@@ -519,6 +542,17 @@ export function createCoreRouter(options: CreateKeymasterRouterOptions): express
      *                       items:
      *                         type: string
      *                       description: Deactivated identities kept because they hold Cashu state or Lightning keys.
+     *                     ownedElsewhere:
+     *                       type: integer
+     *                       description: Owned DIDs removed because they are now controlled by another DID, also counted in ownedRemoved.
+     *                     ownedAdded:
+     *                       type: integer
+     *                       description: Assets the controller index lists that were added to the owned lists.
+     *                     ownedIncomplete:
+     *                       type: array
+     *                       items:
+     *                         type: string
+     *                       description: DIDs of identities whose controller index could not be read, so their owned assets may be incomplete.
      *       500:
      *         description: Internal server error.
      *         content:

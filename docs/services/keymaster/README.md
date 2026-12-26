@@ -246,7 +246,8 @@ the configured backend. Its in-memory (decrypted) shape:
     "<id name>": IDInfo,
     ...
   },
-  "aliases": { "<alias>": "<DID>", ... }
+  "aliases": { "<alias>": "<DID>", ... },
+  "ownedIncomplete": ["<identity DID>", ...]   // optional; see §3.5
 }
 ```
 
@@ -257,8 +258,9 @@ the configured backend. Its in-memory (decrypted) shape:
   "did": "did:cid:...",
   "account": <int>,                            // BIP44-style account index
   "index": <int>,                              // key index inside the account
-  "owned":   ["<did>", ...],                   // assets created by this ID
+  "owned":   ["<did>", ...],                   // assets this ID controls
   "held":    ["<did>", ...],                   // credentials accepted by this ID
+  "revoking": ["<did>", ...],                  // assets whose deletion waits to be anchored
   "addresses": { "<address>": StoredAddressInfo, ... },
   "nostr":     { "nsec": "<nsec...>", ... } | undefined,
   "dmail":     { ... } | undefined,
@@ -338,10 +340,10 @@ decrement the counter — account numbers are never reused.
 | `GET /api/v1/wallet` | Returns the **decrypted** wallet object. Requires server to hold the passphrase (via `ARCHON_PASSPHRASE`). |
 | `PUT /api/v1/wallet` | Body: `{ "wallet": WalletFile }`. Validates passphrase by decrypting or re-encrypting the submitted wallet and saves it. Returns `{ "ok": boolean }`. |
 | `POST /api/v1/wallet/new` | Body: `{ "mnemonic"?: string, "overwrite"?: boolean }`. Generates a new mnemonic if not supplied. Returns `{ "wallet": WalletFile }`. |
-| `POST /api/v1/wallet/backup` | Encrypts the wallet to a new backup asset DID, records that DID on the seed bank document (see §3.5), and returns `{ "ok": "<backup DID>" }`. |
-| `POST /api/v1/wallet/recover` | Restores the wallet from the seed bank using the current passphrase. Returns `{ "wallet": WalletFile }`. |
-| `POST /api/v1/wallet/check` | Resolves every identity, owned DID, held DID and alias. Returns `{ "check": { checked, unresolved, deleted } }`: `deleted` counts DIDs that resolve as deactivated, and `unresolved` counts DIDs that did not resolve, which may only mean the Gatekeeper is unreachable or has not synced. |
-| `POST /api/v1/wallet/fix` | Removes the entries whose DIDs resolve as deactivated and keeps those whose DIDs do not resolve. Returns `{ "fix": { idsRemoved, ownedRemoved, heldRemoved, aliasesRemoved, idsUnresolved, ownedUnresolved, heldUnresolved, aliasesUnresolved, idsKept? } }`; the `*Unresolved` fields count the entries kept because they did not resolve, and `idsKept` names deactivated identities kept because they hold Cashu state or Lightning keys. |
+| `POST /api/v1/wallet/backup` | Encrypts the wallet, without the identities' `owned` lists, to a new backup asset DID, records that DID on the seed bank document (see §3.5), and returns `{ "ok": "<backup DID>" }`. A backup over 64 KB is refused with an error that names its largest field. |
+| `POST /api/v1/wallet/recover` | Restores the wallet from the seed bank using the current passphrase and rebuilds each identity's `owned` list (see §3.5). Returns `{ "wallet": WalletFile, "ownedIncomplete": string[] }`, where `ownedIncomplete` is the wallet's list of identities whose controller index could not be read. |
+| `POST /api/v1/wallet/check` | Resolves every identity, owned DID, held DID and alias. Returns `{ "check": { checked, unresolved, deleted, ownedElsewhere, ownedIncomplete, backupSize, backupLimit } }`: `deleted` counts DIDs that resolve as deactivated, and owned assets with `validUntil`, `unresolved` counts DIDs that did not resolve, which may only mean the Gatekeeper is unreachable or has not synced, `ownedElsewhere` counts owned DIDs now controlled by another DID, `ownedIncomplete` is the wallet's list, and `backupSize` is the size of the operation a wallet backup would make, against `backupLimit` (65,536). |
+| `POST /api/v1/wallet/fix` | Removes the entries whose DIDs resolve as deactivated, owned assets with `validUntil`, and owned DIDs now controlled by another DID, and keeps those whose DIDs do not resolve. Reads the controller index once for each identity and adds the assets it lists that `owned` lacks, except those in `revoking`. Returns `{ "fix": { idsRemoved, ownedRemoved, heldRemoved, aliasesRemoved, idsUnresolved, ownedUnresolved, heldUnresolved, aliasesUnresolved, ownedElsewhere, ownedAdded, idsKept?, ownedIncomplete? } }`; the `*Unresolved` fields count the entries kept because they did not resolve, `ownedElsewhere` counts the owned DIDs removed because another DID controls them (also counted in `ownedRemoved`), `ownedAdded` counts the assets added from the index, `idsKept` names deactivated identities kept because they hold Cashu state or Lightning keys, and `ownedIncomplete` lists the DIDs of identities whose index could not be read in this run. |
 | `GET /api/v1/wallet/mnemonic` | Returns the decrypted BIP39 mnemonic as `{ "mnemonic": string }`. |
 | `POST /api/v1/wallet/passphrase` | Body: `{ "passphrase": "<new>" }`. Re-encrypts `mnemonicEnc` and the wallet body with a new passphrase. Returns `{ "ok": boolean }`. |
 | `GET /api/v1/export/wallet/encrypted` | Returns the on-disk `WalletEncFile` (no decryption). Useful for manual backup. |
@@ -363,6 +365,56 @@ back itself up. Operations:
 
 A new implementation MUST use the same anchor algorithm so a wallet
 backed up by the TS implementation can be recovered by the new one.
+
+#### Backups without `owned`
+
+A wallet backup, and an identity backup (§5), encrypts a copy of the wallet
+or identity with each `owned` list left out. Every other field is kept,
+including `held`, `revoking`, Cashu and Lightning state, addresses, Nostr
+keys, `dmail`, `notices`, `ownedIncomplete` and any custom field. The live
+wallet is not changed. An `owned` list grows with every asset an identity
+creates, and a backup is a single operation, which a Gatekeeper refuses above
+64 KB.
+
+- The encrypted backup is stored in the asset's data as `backupV2`.
+  Keymasters before this change read only `backup`, so they find no backup in
+  such an asset and refuse it, instead of restoring identities with empty
+  `owned` lists. Current Keymasters read both: a `backup` field restores as
+  before, with its lists checked as below.
+- A backup that is still over 64 KB, for example from many dmail tags, fails
+  with an error that names the largest field, such as `ids.Alice.dmail`.
+  `wallet.check` reports `backupSize` and `backupLimit`, so a user can see a
+  backup approaching the limit.
+
+#### Rebuilding `owned` on recovery
+
+`wallet.recover` and `ids.recover` first restore everything else, then
+rebuild `owned` for each identity they restore. The rebuilt list is the
+union of:
+
+1. every asset the Gatekeeper's controller index lists for the identity
+   (`GET /api/v1/controllers/:did/assets`), read page by page;
+2. the current wallet's `owned` list for the identity with the same DID;
+3. an old `backup`'s `owned` list.
+
+The DIDs of the second and third lists that resolve must still be controlled
+by the identity, not deactivated and without `validUntil`; a DID that does
+not resolve is kept, because the node may not have synced it yet. Any DID in
+the identity's `revoking` list is left out.
+
+Reading the index asks the configured Gatekeeper, normally the node's own,
+which assets the identity controls, so its operator can link this client to
+the identity. Recovery asks once for each identity it restores, and
+`wallet.fix` asks again each time it runs.
+
+If the index cannot be read (the Gatekeeper lacks the route, or a page
+fails), the recovery still succeeds and keeps what the other two lists
+provide, and the identity's DID is added to the wallet's `ownedIncomplete`
+list. The recovery routes return the list as `ownedIncomplete`, the CLI's
+`recover-wallet-did` and `recover-id` print a warning naming the identities,
+and `wallet.check` reports it. `wallet.fix` removes an identity's DID once it
+has read the identity's whole index. Exports carry the list. The return values
+of `recoverWallet` and `recoverId` are unchanged.
 
 ### 3.6 Concurrency
 
@@ -477,8 +529,8 @@ identity for asset-creating operations that don't take an explicit owner.
 | `DELETE /api/v1/ids/:id` | Removes the ID from the wallet (does NOT deactivate the DID on the gatekeeper). Refused (400) while the ID holds ecash, open Cashu operations or Lightning keys; remove those first. Returns `{ "ok": boolean }`. |
 | `POST /api/v1/ids/:id/rename` | Body: `{ "name": string }`. Returns `{ "ok": boolean }`. |
 | `POST /api/v1/ids/:id/change-registry` | Body: `{ "registry": string }`. Submits an `update` op moving the DID to the new registry. Returns `{ "ok": boolean }`. |
-| `POST /api/v1/ids/:id/backup` | Anchors a JWE backup of the ID's owned-asset list to its DID document. Returns `{ "ok": boolean }`. |
-| `POST /api/v1/ids/:id/recover` | No body. The path `:id` IS the backup DID. Decrypts and re-imports an ID backup. Returns `{ "recovered": string }` (the ID name). |
+| `POST /api/v1/ids/:id/backup` | Encrypts the ID's `IDInfo`, without `owned`, to a new asset under `backupV2` and records it as `backupStore` in the ID's DID document data (see §3.5). Returns `{ "ok": boolean }`. |
+| `POST /api/v1/ids/:id/recover` | No body. The path `:id` is the ID's DID. Decrypts and re-imports the ID backup its document names, then rebuilds its `owned` list (see §3.5). Returns `{ "recovered": string, "ownedIncomplete": string[] }`: the ID name, and the wallet's list of identities whose controller index could not be read. |
 | `GET /api/v1/ids/current` | `{ "current": string | undefined }` |
 | `PUT /api/v1/ids/current` | Body: `{ "name": string }`. Sets the active ID. Returns `{ "ok": boolean }`. |
 

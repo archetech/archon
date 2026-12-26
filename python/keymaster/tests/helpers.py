@@ -68,6 +68,8 @@ class FakeGatekeeper:
         # When set, the time recorded for the next operations instead of the
         # operation's own timestamp.
         self.now: str | None = None
+        # The page size of list_controlled_assets when the caller names none.
+        self.index_page_limit = 1000
 
     def _operation_time(self, operation: dict[str, Any], field: str | None) -> str:
         if self.now:
@@ -223,6 +225,24 @@ class FakeGatekeeper:
         self.docs[did] = current
         self._record(did)
         return True
+
+    async def list_controlled_assets(
+        self, controller: str, after: str | None = None, limit: int | None = None,
+    ) -> dict[str, Any]:
+        # Like the Gatekeeper's controller index: assets only, not deactivated,
+        # without validUntil, in ascending DID order and paged by the last DID.
+        limit = limit or self.index_page_limit
+        assets = sorted(
+            did for did, doc in self.docs.items()
+            if (doc.get("didDocumentRegistration") or {}).get("type") == "asset"
+            and not (doc.get("didDocumentRegistration") or {}).get("validUntil")
+            and not (doc.get("didDocumentMetadata") or {}).get("deactivated")
+            and (doc.get("didDocument") or {}).get("controller") == controller
+        )
+        if after:
+            assets = [did for did in assets if did > after]
+        page = assets[:limit]
+        return {"assets": page, "next": page[-1]} if len(assets) > limit else {"assets": page}
 
     async def search(self, query: dict[str, Any]) -> list[str]:
         where = query.get("where") or {}

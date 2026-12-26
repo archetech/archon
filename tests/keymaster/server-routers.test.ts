@@ -653,7 +653,27 @@ describe('keymaster identity recovery', () => {
         keymaster.recoverId.mockResolvedValue('did:cid:recovered');
         const ok = await request(app).post('/ids/test-id/recover').send({});
         expect(ok.status).toBe(200);
-        expect(ok.body).toEqual({ recovered: 'did:cid:recovered' });
+        expect(ok.body).toEqual({ recovered: 'did:cid:recovered', ownedIncomplete: [] });
+    });
+
+    it('reports the identities whose owned lists could not be rebuilt', async () => {
+        const { app, keymaster } = mount();
+
+        keymaster.recoverId.mockResolvedValue('Bob');
+        keymaster.loadWallet.mockResolvedValue({ ids: {}, ownedIncomplete: ['did:cid:bob'] });
+        const id = await request(app).post('/ids/test-id/recover').send({});
+        expect(id.status).toBe(200);
+        expect(id.body).toEqual({ recovered: 'Bob', ownedIncomplete: ['did:cid:bob'] });
+
+        const wallet = { ids: {}, ownedIncomplete: ['did:cid:bob'] };
+        keymaster.recoverWallet.mockResolvedValue(wallet);
+        const recovered = await request(app).post('/wallet/recover').send({});
+        expect(recovered.status).toBe(200);
+        expect(recovered.body).toEqual({ wallet, ownedIncomplete: ['did:cid:bob'] });
+
+        keymaster.recoverWallet.mockResolvedValue({ ids: {} });
+        const complete = await request(app).post('/wallet/recover').send({});
+        expect(complete.body.ownedIncomplete).toEqual([]);
     });
 });
 

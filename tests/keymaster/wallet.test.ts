@@ -903,7 +903,7 @@ describe('checkWallet', () => {
         const resolve = jest.spyOn(gatekeeper, 'resolveDID').mockRejectedValue(refused);
         try {
             // The seed bank, the identity, the owned asset and the alias.
-            expect(await keymaster.checkWallet()).toStrictEqual({ checked: 4, unresolved: 4, deleted: 0 });
+            expect(await keymaster.checkWallet()).toMatchObject({ checked: 4, unresolved: 4, deleted: 0, ownedElsewhere: 0, ownedIncomplete: [] });
         }
         finally {
             create.mockRestore();
@@ -990,6 +990,8 @@ describe('fixWallet', () => {
             ownedUnresolved: 1,
             heldUnresolved: 0,
             aliasesUnresolved: 1,
+            ownedElsewhere: 0,
+            ownedAdded: 0,
         });
 
         const after = await keymaster.loadWallet();
@@ -1028,13 +1030,16 @@ describe('fixWallet', () => {
         await keymaster.addAlias('thing', asset);
         const before = await keymaster.loadWallet();
 
-        const resolve = jest.spyOn(gatekeeper, 'resolveDID').mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:4224'));
+        const refused = new Error('connect ECONNREFUSED 127.0.0.1:4224');
+        const resolve = jest.spyOn(gatekeeper, 'resolveDID').mockRejectedValue(refused);
+        const index = jest.spyOn(gatekeeper, 'listControlledAssets').mockRejectedValue(refused);
         let fix;
         try {
             fix = await keymaster.fixWallet();
         }
         finally {
             resolve.mockRestore();
+            index.mockRestore();
         }
 
         expect(fix).toStrictEqual({
@@ -1046,6 +1051,9 @@ describe('fixWallet', () => {
             ownedUnresolved: 1,
             heldUnresolved: 1,
             aliasesUnresolved: 1,
+            ownedElsewhere: 0,
+            ownedAdded: 0,
+            ownedIncomplete: [bob],
         });
 
         const after = await keymaster.loadWallet();

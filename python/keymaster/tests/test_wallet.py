@@ -287,7 +287,9 @@ def test_check_and_fix_wallet_count_owned_and_held_entries(testbed):
     check = run(testbed.keymaster.check_wallet())
     fixed = run(testbed.keymaster.fix_wallet())
 
-    assert check == {"checked": 3, "unresolved": 2, "deleted": 0}
+    assert {key: check[key] for key in ("checked", "unresolved", "deleted", "ownedElsewhere")} == {
+        "checked": 3, "unresolved": 2, "deleted": 0, "ownedElsewhere": 0,
+    }
     assert fixed == {
         "idsRemoved": 0,
         "ownedRemoved": 0,
@@ -297,6 +299,8 @@ def test_check_and_fix_wallet_count_owned_and_held_entries(testbed):
         "ownedUnresolved": 1,
         "heldUnresolved": 1,
         "aliasesUnresolved": 0,
+        "ownedElsewhere": 0,
+        "ownedAdded": 0,
     }
     wallet = run(testbed.keymaster.load_wallet())
     assert wallet["ids"]["Alice"]["owned"] == ["did:cid:mock1"]
@@ -320,6 +324,8 @@ ALL_UNRESOLVED = {
     "ownedUnresolved": 1,
     "heldUnresolved": 1,
     "aliasesUnresolved": 1,
+    "ownedElsewhere": 0,
+    "ownedAdded": 0,
 }
 
 
@@ -330,11 +336,15 @@ def test_fix_wallet_keeps_every_entry_when_the_gatekeeper_is_unreachable(testbed
     async def refused(did, options=None):
         raise ConnectionError("connect ECONNREFUSED 127.0.0.1:4224")
 
+    async def index_refused(controller, after=None, limit=None):
+        raise ConnectionError("connect ECONNREFUSED 127.0.0.1:4224")
+
     monkeypatch.setattr(testbed.gatekeeper, "resolve_did", refused)
+    monkeypatch.setattr(testbed.gatekeeper, "list_controlled_assets", index_refused)
     fixed = run(testbed.keymaster.fix_wallet())
     monkeypatch.undo()
 
-    assert fixed == ALL_UNRESOLVED
+    assert fixed == {**ALL_UNRESOLVED, "ownedIncomplete": [bob]}
     wallet = run(testbed.keymaster.load_wallet())
     assert wallet == before
     assert wallet["ids"]["Bob"]["did"] == bob
@@ -363,7 +373,8 @@ def test_check_wallet_counts_unresolved_apart_from_deactivated(testbed):
     run(testbed.keymaster.add_to_owned(revoked))
     del testbed.gatekeeper.docs[kept]
 
-    assert run(testbed.keymaster.check_wallet()) == {"checked": 5, "unresolved": 2, "deleted": 2}
+    check = run(testbed.keymaster.check_wallet())
+    assert {key: check[key] for key in ("checked", "unresolved", "deleted")} == {"checked": 5, "unresolved": 2, "deleted": 2}
 
     fixed = run(testbed.keymaster.fix_wallet())
     assert fixed == {
@@ -375,6 +386,8 @@ def test_check_wallet_counts_unresolved_apart_from_deactivated(testbed):
         "ownedUnresolved": 1,
         "heldUnresolved": 0,
         "aliasesUnresolved": 1,
+        "ownedElsewhere": 0,
+        "ownedAdded": 0,
     }
     wallet = run(testbed.keymaster.load_wallet())
     assert wallet["ids"]["Alice"]["owned"] == [kept]
@@ -443,7 +456,8 @@ def test_check_wallet_counts_every_did_as_unresolved_when_the_gatekeeper_is_unre
     monkeypatch.setattr(testbed.gatekeeper, "create_did", refused)
     monkeypatch.setattr(testbed.gatekeeper, "resolve_did", refused)
     # The seed bank, the identity, the owned and held asset, and the alias.
-    assert run(testbed.keymaster.check_wallet()) == {"checked": 5, "unresolved": 5, "deleted": 0}
+    check = run(testbed.keymaster.check_wallet())
+    assert {key: check[key] for key in ("checked", "unresolved", "deleted")} == {"checked": 5, "unresolved": 5, "deleted": 0}
 
 
 def test_check_wallet_still_raises_an_error_reading_the_wallet_keys(testbed, monkeypatch):
