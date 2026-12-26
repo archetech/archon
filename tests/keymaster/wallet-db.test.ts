@@ -1,5 +1,6 @@
 import { mkdtemp, rm } from 'fs/promises';
-import { existsSync, mkdirSync, readFileSync } from 'fs';
+import fs, { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'fs';
+import { jest } from '@jest/globals';
 import { join } from 'path';
 import { tmpdir } from 'os';
 
@@ -73,7 +74,79 @@ describe('WalletJson', () => {
     });
 });
 
+describe('WalletJson atomic saves', () => {
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    it('leaves the old wallet readable when the rename fails, and removes the temporary file', async () => {
+        await withTempDir(async dir => {
+            const wallet = new WalletJson('wallet.json', dir);
+            await wallet.saveWallet(walletOne);
+
+            jest.spyOn(fs, 'renameSync').mockImplementation(() => {
+                throw new Error('rename failed');
+            });
+            await expect(wallet.saveWallet(walletTwo, true)).rejects.toThrow('rename failed');
+
+            await expect(wallet.loadWallet()).resolves.toStrictEqual(walletOne);
+            expect(readdirSync(dir)).toEqual(['wallet.json']);
+        });
+    });
+
+    it('leaves the old wallet readable when the write fails', async () => {
+        await withTempDir(async dir => {
+            const wallet = new WalletJson('wallet.json', dir);
+            await wallet.saveWallet(walletOne);
+
+            jest.spyOn(fs, 'fsyncSync').mockImplementation(() => {
+                throw new Error('EIO');
+            });
+            await expect(wallet.saveWallet(walletTwo, true)).rejects.toThrow('EIO');
+
+            await expect(wallet.loadWallet()).resolves.toStrictEqual(walletOne);
+            expect(readdirSync(dir)).toEqual(['wallet.json']);
+        });
+    });
+
+    it('writes the wallet readable by its owner only, and flushes the file and the directory', async () => {
+        await withTempDir(async dir => {
+            const wallet = new WalletJson('wallet.json', dir);
+            const fsync = jest.spyOn(fs, 'fsyncSync');
+
+            await wallet.saveWallet(walletOne);
+
+            expect(readdirSync(dir)).toEqual(['wallet.json']);
+            if (process.platform !== 'win32') {
+                expect(statSync(join(dir, 'wallet.json')).mode & 0o777).toBe(0o600);
+                expect(fsync).toHaveBeenCalledTimes(2);
+            }
+        });
+    });
+});
+
 describe('WalletSQLite', () => {
+    it('leaves the old wallet readable when the insert fails', async () => {
+        await withTempDir(async dir => {
+            const wallet = new WalletSQLite('wallet.db', dir);
+            try {
+                await wallet.saveWallet(walletOne);
+
+                // JSON.stringify throws on a BigInt, after the delete has run.
+                const bad = { ...walletTwo, counter: 1n } as unknown as StoredWallet;
+                await expect(wallet.saveWallet(bad, true)).rejects.toThrow();
+
+                await expect(wallet.loadWallet()).resolves.toStrictEqual(walletOne);
+
+                await expect(wallet.saveWallet(walletTwo, true)).resolves.toBe(true);
+                await expect(wallet.loadWallet()).resolves.toStrictEqual(walletTwo);
+            } finally {
+                await wallet.disconnect();
+            }
+        });
+    });
+
+
     // ARCHON_WALLET_PATH is commonly absolute, and so is the default. Joining
     // one under dataFolder gives `data//home/you/...`, which is not a wallet
     // anyone asked for (#980).

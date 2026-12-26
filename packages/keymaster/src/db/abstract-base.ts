@@ -11,11 +11,14 @@ export abstract class AbstractBase implements WalletBase {
         mutator: (wallet: StoredWallet) => void | Promise<void>
     ): Promise<void> {
         const run = async () => {
-            const wallet = await this.loadWallet();
-            if (!wallet) {
+            const loaded = await this.loadWallet();
+            if (!loaded) {
                 throw new Error('updateWallet: no wallet found to update');
             }
-            const before = JSON.stringify(wallet);
+            // The mutator changes a copy, so a mutator that throws or a save
+            // that fails leaves a cached wallet (WalletCache) as it was.
+            const before = JSON.stringify(loaded);
+            const wallet: StoredWallet = JSON.parse(before);
             await mutator(wallet);
             const after = JSON.stringify(wallet);
 

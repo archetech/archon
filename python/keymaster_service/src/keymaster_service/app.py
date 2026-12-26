@@ -25,6 +25,7 @@ from .metrics import (
     normalize_path,
     set_service_version_info,
 )
+from .config import parse_size
 from .service import service, settings
 
 
@@ -1306,15 +1307,82 @@ async def unknown_api(path: str) -> JSONResponse:
     return JSONResponse(status_code=404, content={"message": "Endpoint not found"})
 
 
+class JsonBodyLimit:
+    """Refuse a request body over ``limit`` bytes with 413, before any route.
+
+    The TypeScript service parses JSON with ``express.json`` limited by
+    ARCHON_KEYMASTER_JSON_LIMIT and answers 413 above it. FastAPI sets no limit
+    of its own, so this middleware applies the same one. It covers every body
+    except ``application/octet-stream``, which the binary routes read, because
+    FastAPI also parses a body with no content type as JSON. A body is
+    refused from its Content-Length when it states one, and otherwise as soon
+    as the bytes received pass the limit.
+    """
+
+    def __init__(self, app: Any, limit: int):
+        self.app = app
+        self.limit = limit
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] != "http" or self._is_binary(scope):
+            await self.app(scope, receive, send)
+            return
+
+        length = self._header(scope, b"content-length")
+        if length is not None and length.isdigit() and int(length) > self.limit:
+            await self._refuse(scope, receive, send)
+            return
+
+        # Read the whole body first, as express.json does, so a body without a
+        # Content-Length is refused before the route runs.
+        messages: list[dict[str, Any]] = []
+        received = 0
+        while True:
+            message = await receive()
+            messages.append(message)
+            if message["type"] != "http.request":
+                break
+            received += len(message.get("body", b""))
+            if received > self.limit:
+                await self._refuse(scope, receive, send)
+                return
+            if not message.get("more_body", False):
+                break
+
+        async def replay() -> dict[str, Any]:
+            if messages:
+                return messages.pop(0)
+            return await receive()
+
+        await self.app(scope, replay, send)
+
+    @staticmethod
+    def _header(scope: dict[str, Any], name: bytes) -> str | None:
+        for key, value in scope.get("headers", []):
+            if key.lower() == name:
+                return value.decode("latin-1").strip()
+        return None
+
+    def _is_binary(self, scope: dict[str, Any]) -> bool:
+        content_type = self._header(scope, b"content-type") or ""
+        return content_type.split(";", 1)[0].strip().lower() == "application/octet-stream"
+
+    async def _refuse(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        response = JSONResponse(status_code=413, content={"error": "request entity too large"})
+        await response(scope, receive, send)
+
+
 # What uvicorn serves: the app inside CORS, with the settings of the TypeScript
 # service's `app.use(cors())` -- any origin, the `cors` package's default
 # methods, the preflight's requested headers allowed, no credentials. It wraps
 # the app rather than going through add_middleware because Starlette puts user
 # middleware inside ServerErrorMiddleware, so a 500 from an unhandled exception
 # would leave without the header; Express's cors() sets it on every response.
-# Being outermost also answers a preflight to any path before routing.
+# Being outermost also answers a preflight to any path before routing. The
+# body limit sits inside CORS and outside the metrics middleware, where
+# express.json sits in the TypeScript service.
 asgi_app = CORSMiddleware(
-    app,
+    JsonBodyLimit(app, parse_size(settings.json_limit)),
     allow_origins=["*"],
     allow_methods=["GET", "HEAD", "PUT", "PATCH", "POST", "DELETE"],
     allow_headers=["*"],

@@ -117,3 +117,16 @@ def test_open_wallet_store_refuses_an_empty_path_while_a_wallet_is_stranded(tmp_
         open_wallet_store("sqlite", "./wallet.json")
 
     assert not (tmp_path / "wallet.json").exists()
+
+
+def test_leaves_the_old_wallet_readable_when_the_insert_fails(tmp_path) -> None:
+    # The delete and the insert are one transaction, so a failure between them
+    # leaves the previous wallet rather than an empty table (#2304).
+    store = SqliteWalletStore("wallet.db", str(tmp_path))
+    store.save_wallet(WALLET)
+
+    with pytest.raises(TypeError):
+        # json.dumps cannot encode a set, and is called after the delete.
+        store.save_wallet({**WALLET, "counter": {1}}, overwrite=True)
+
+    assert store.load_wallet() == WALLET

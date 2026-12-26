@@ -28,6 +28,7 @@ import { createResponseRouter } from '../../services/keymaster/server/src/keymas
 import { createSchemaRouter } from '../../services/keymaster/server/src/keymaster-schema-router.ts';
 import { createSchemaTemplateRouter } from '../../services/keymaster/server/src/keymaster-schema-template-router.ts';
 import { createVaultRouter } from '../../services/keymaster/server/src/keymaster-vault-router.ts';
+import { jsonBodyParser } from '../../services/keymaster/server/src/keymaster-body-limit.ts';
 import { checkAdminApiKey, checkPassphrase, createRequireAdminKey, MIN_ADMIN_API_KEY_LENGTH } from '../../services/keymaster/server/src/keymaster-admin.ts';
 import defaultConfig from '../../services/keymaster/server/src/config.js';
 
@@ -937,4 +938,47 @@ test('grant routes pass the request, its options and the owner', async () => {
     expect(keymaster.createGrant).toHaveBeenCalledWith(named, options);
     expect(keymaster.listGrants).toHaveBeenNthCalledWith(1, undefined);
     expect(keymaster.listGrants).toHaveBeenNthCalledWith(2, 'Alice');
+});
+
+describe('keymaster JSON body limit', () => {
+    function mountWallet(config: { jsonLimit: string }) {
+        const keymaster = createMockKeymaster({ reject: false });
+        const app = express();
+        app.use(jsonBodyParser(config));
+        app.use(createCoreRouter({ getKeymaster: () => keymaster } as any));
+        return { app, keymaster };
+    }
+
+    function walletOfSize(bytes: number) {
+        return { wallet: { version: 2, padding: 'x'.repeat(bytes) } };
+    }
+
+    it('defaults to 4 MB', () => {
+        expect(defaultConfig.jsonLimit).toBe('4mb');
+    });
+
+    it('accepts a 1 MB wallet on PUT /wallet', async () => {
+        const { app, keymaster } = mountWallet(defaultConfig);
+
+        const response = await request(app).put('/wallet').send(walletOfSize(1024 * 1024));
+
+        expect(response.status).toBe(200);
+        expect(keymaster.saveWallet).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a wallet over the limit with 413', async () => {
+        const { app, keymaster } = mountWallet(defaultConfig);
+
+        const response = await request(app).put('/wallet').send(walletOfSize(4 * 1024 * 1024 + 1));
+
+        expect(response.status).toBe(413);
+        expect(keymaster.saveWallet).not.toHaveBeenCalled();
+    });
+
+    it('takes the limit from the configuration', async () => {
+        const { app } = mountWallet({ jsonLimit: '1kb' });
+
+        expect((await request(app).put('/wallet').send(walletOfSize(512))).status).toBe(200);
+        expect((await request(app).put('/wallet').send(walletOfSize(2048))).status).toBe(413);
+    });
 });

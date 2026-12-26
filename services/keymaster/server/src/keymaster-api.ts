@@ -19,6 +19,7 @@ import { WalletNotFoundError } from '@didcid/common/errors';
 import { createAddressRouter } from './keymaster-address-router.js';
 import { createAgentRouter } from './keymaster-agent-router.js';
 import { createAssetRouter } from './keymaster-asset-router.js';
+import { jsonBodyParser } from './keymaster-body-limit.js';
 import { createChallengeRouter } from './keymaster-challenge-router.js';
 import { checkAdminApiKey, checkPassphrase, createRequireAdminKey } from './keymaster-admin.js';
 import { createCoreRouter } from './keymaster-core-router.js';
@@ -145,7 +146,7 @@ if (process.env.NODE_ENV === 'production') {
     app.use(morgan('dev'));
 }
 app.use(cors());
-app.use(express.json());
+app.use(jsonBodyParser(config));
 
 // Metrics middleware - track HTTP requests
 app.use((req, res, next) => {
