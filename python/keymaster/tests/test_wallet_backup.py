@@ -185,6 +185,23 @@ def test_recover_wallet_rebuilds_owned_from_the_index_over_several_pages(testbed
     assert "ownedIncomplete" not in recovered
 
 
+def test_recover_wallet_keeps_a_deletion_started_since_the_backup(testbed):
+    km = testbed.keymaster
+    run(km.create_id("Bob"))
+    asset = run(km.create_asset({"name": "thing"}))
+    run(km.backup_wallet())
+
+    # A deletion that waits to be anchored: the index still lists the asset.
+    wallet = deepcopy(run(km.load_wallet()))
+    wallet["ids"]["Bob"]["owned"] = [did for did in wallet["ids"]["Bob"].get("owned", []) if did != asset]
+    wallet["ids"]["Bob"]["revoking"] = [asset]
+    run(km.save_wallet(wallet, overwrite=True))
+
+    recovered = run(km.recover_wallet())
+    assert asset not in recovered["ids"]["Bob"].get("owned", [])
+    assert recovered["ids"]["Bob"]["revoking"] == [asset]
+
+
 def test_recover_wallet_restores_an_old_backup_keeping_what_it_vouches_for(testbed):
     km = testbed.keymaster
     bob = run(km.create_id("Bob"))
@@ -316,6 +333,31 @@ def test_fix_wallet_drops_an_asset_with_valid_until(testbed):
 
     assert run(km.fix_wallet())["ownedRemoved"] == 1
     assert expiring not in run(km.load_wallet())["ids"]["Bob"].get("owned", [])
+
+
+def test_fix_wallet_does_not_add_back_from_the_index_an_asset_it_removes(testbed, monkeypatch):
+    km = testbed.keymaster
+    run(km.create_id("Bob"))
+    asset = run(km.create_asset({"name": "thing"}))
+
+    # The index lists the asset under Bob, but it resolves as deactivated.
+    async def listing(controller, after=None, limit=None):
+        return {"assets": [asset]}
+
+    monkeypatch.setattr(testbed.gatekeeper, "list_controlled_assets", listing)
+    resolve = km.resolve_did
+
+    async def resolved(did, options=None):
+        doc = await resolve(did, options) if options is not None else await resolve(did)
+        if did == asset:
+            doc = {**doc, "didDocumentMetadata": {**(doc.get("didDocumentMetadata") or {}), "deactivated": True}}
+        return doc
+
+    monkeypatch.setattr(km, "resolve_did", resolved)
+    fix = run(km.fix_wallet())
+    assert fix["ownedRemoved"] == 1
+    assert fix["ownedAdded"] == 0
+    assert asset not in run(km.load_wallet())["ids"]["Bob"].get("owned", [])
 
 
 def test_fix_wallet_does_not_re_add_an_asset_whose_deletion_waits(testbed):

@@ -761,6 +761,8 @@ export default class Keymaster implements KeymasterInterface {
                     ownedIncomplete.push(id.did);
                 }
 
+                // Removed here, so not added back from the index.
+                const rejected = new Set<string>();
                 if (id.owned) {
                     const kept: string[] = [];
                     for (const did of id.owned) {
@@ -768,11 +770,13 @@ export default class Keymaster implements KeymasterInterface {
 
                         if (state === 'deactivated') {
                             ownedRemoved++;
+                            rejected.add(did);
                             continue;
                         }
                         if (state === 'elsewhere') {
                             ownedRemoved++;
                             ownedElsewhere++;
+                            rejected.add(did);
                             continue;
                         }
                         if (state === 'unresolved') {
@@ -789,7 +793,7 @@ export default class Keymaster implements KeymasterInterface {
                     const owned = new Set(id.owned ?? []);
                     const revoking = new Set(id.revoking ?? []);
                     for (const did of indexed) {
-                        if (!owned.has(did) && !revoking.has(did)) {
+                        if (!owned.has(did) && !revoking.has(did) && !rejected.has(did)) {
                             owned.add(did);
                             ownedAdded++;
                         }
@@ -1045,6 +1049,13 @@ export default class Keymaster implements KeymasterInterface {
             const current = Object.values(previous.ids ?? {}).find(info => this.didMatch(info.did, id.did));
             const lists = [current?.owned ?? [], id.owned ?? []];
             const provisional = Array.from(new Set(lists.flat()));
+
+            // Deletions started since the backup are still waiting, and the
+            // index still lists those assets.
+            const revoking = Array.from(new Set([...(id.revoking ?? []), ...(current?.revoking ?? [])]));
+            if (revoking.length > 0) {
+                id.revoking = revoking;
+            }
 
             if (provisional.length > 0) {
                 id.owned = provisional;

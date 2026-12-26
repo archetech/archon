@@ -214,6 +214,22 @@ describe('recoverWallet', () => {
         expect(recovered.ownedIncomplete).toBeUndefined();
     });
 
+    it('keeps a deletion started since the backup', async () => {
+        await keymaster.createId('Bob');
+        const asset = await keymaster.createAsset({ name: 'thing' });
+        await keymaster.backupWallet();
+
+        // A deletion that waits to be anchored: the index still lists the asset.
+        const wallet = structuredClone(await keymaster.loadWallet());
+        wallet.ids.Bob.owned = (wallet.ids.Bob.owned ?? []).filter(did => did !== asset);
+        wallet.ids.Bob.revoking = [asset];
+        await keymaster.saveWallet(wallet, true);
+
+        const recovered = await keymaster.recoverWallet();
+        expect(recovered.ids.Bob.owned ?? []).not.toContain(asset);
+        expect(recovered.ids.Bob.revoking).toStrictEqual([asset]);
+    });
+
     it('restores an old backup, keeping only what it can still vouch for', async () => {
         const bob = await keymaster.createId('Bob');
         await keymaster.createId('Carol');
@@ -339,6 +355,22 @@ describe('fixWallet with the controller index', () => {
         const fix = await keymaster.fixWallet();
         expect(fix.ownedRemoved).toBe(1);
         expect((await keymaster.loadWallet()).ids.Bob.owned ?? []).not.toContain(expiring);
+    });
+
+    it('does not add back from the index an asset it removes', async () => {
+        await keymaster.createId('Bob');
+        const asset = await keymaster.createAsset({ name: 'thing' });
+        // The index lists the asset under Bob, but it resolves as deactivated.
+        jest.spyOn(gatekeeper, 'listControlledAssets').mockResolvedValue({ assets: [asset] });
+        const resolve = keymaster.resolveDID.bind(keymaster);
+        jest.spyOn(keymaster, 'resolveDID').mockImplementation(async (did, options) => {
+            const doc = await resolve(did, options);
+            return did === asset ? { ...doc, didDocumentMetadata: { ...doc.didDocumentMetadata, deactivated: true } } : doc;
+        });
+
+        const fix = await keymaster.fixWallet();
+        expect(fix).toMatchObject({ ownedRemoved: 1, ownedAdded: 0 });
+        expect((await keymaster.loadWallet()).ids.Bob.owned ?? []).not.toContain(asset);
     });
 
     it('does not re-add an asset whose deletion waits to be anchored', async () => {

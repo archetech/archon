@@ -3285,14 +3285,18 @@ class Keymaster:
 
                 items = list(id_info.get("owned", []))
                 kept = []
+                # Removed here, so not added back from the index.
+                rejected: set[str] = set()
                 for did in items:
                     state = await self._owned_did_state(did, id_info["did"])
                     if state == "deactivated":
                         removed["owned"] += 1
+                        rejected.add(did)
                         continue
                     if state == "elsewhere":
                         removed["owned"] += 1
                         owned_elsewhere += 1
+                        rejected.add(did)
                         continue
                     if state == "unresolved":
                         unresolved["owned"] += 1
@@ -3307,7 +3311,7 @@ class Keymaster:
                     present = set(owned)
                     revoking = set(id_info.get("revoking") or [])
                     for did in indexed:
-                        if did not in present and did not in revoking:
+                        if did not in present and did not in revoking and did not in rejected:
                             owned.append(did)
                             present.add(did)
                             owned_added += 1
@@ -3492,6 +3496,11 @@ class Keymaster:
             )
             lists = [list((current or {}).get("owned") or []), list(id_info.get("owned") or [])]
             provisional = list(dict.fromkeys(did for items in lists for did in items))
+            # Deletions started since the backup are still waiting, and the
+            # index still lists those assets.
+            revoking = list(dict.fromkeys([*(id_info.get("revoking") or []), *((current or {}).get("revoking") or [])]))
+            if revoking:
+                id_info["revoking"] = revoking
             if provisional:
                 id_info["owned"] = provisional
             else:
