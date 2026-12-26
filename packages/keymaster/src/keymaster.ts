@@ -289,6 +289,8 @@ const ARCHON_SECP256K1_CRYPTOSUITE = 'archon-ecdsa-secp256k1-jcs-2026';
 interface OwnedStart {
     targets: OwnedTarget[];
     entries: { identity: string, add: string[] }[];
+    // Whether the store held every list before the restore.
+    wasComplete: boolean;
 }
 
 export default class Keymaster implements KeymasterInterface {
@@ -703,15 +705,21 @@ export default class Keymaster implements KeymasterInterface {
         const { fingerprint } = await this.ownedKeysFor(wallet);
         const scanned = Object.values(wallet.ids).map(id => id.did);
         let complete = true;
+        const written: boolean[] = [];
 
         for (const identity of scanned) {
             try {
-                await forEachControllerPage(this.gatekeeper, identity, assets =>
-                    this.enqueue(() => this.addIndexedAssets(identity, assets, fingerprint)));
+                await forEachControllerPage(this.gatekeeper, identity, async (assets) => {
+                    written.push(await this.enqueue(() => this.addIndexedAssets(identity, assets, fingerprint)));
+                });
             }
             catch {
                 complete = false;
             }
+        }
+        // A page that could not be written leaves the store incomplete.
+        if (written.includes(false)) {
+            complete = false;
         }
 
         if (complete) {
@@ -722,20 +730,21 @@ export default class Keymaster implements KeymasterInterface {
 
     // Adds a page of the controller index to an identity's entries, leaving
     // out assets whose deletion waits to be anchored. Nothing is written if
-    // the wallet was replaced meanwhile.
-    private async addIndexedAssets(identity: string, assets: string[], fingerprint: string): Promise<void> {
+    // the wallet was replaced meanwhile. Returns whether the page was written.
+    private async addIndexedAssets(identity: string, assets: string[], fingerprint: string): Promise<boolean> {
         const wallet = await this.loadStoredWalletInTurn();
         const store = this.db.owned;
         if (wallet.version !== 3 || !store) {
-            return;
+            return false;
         }
         const keys = await this.ownedKeysFor(wallet);
         const id = Object.values(wallet.ids).find(info => info.did === identity);
         if (keys.fingerprint !== fingerprint || !id) {
-            return;
+            return false;
         }
         const revoking = new Set(id.revoking ?? []);
         await store.addOwned(assets.filter(did => !revoking.has(did)).map(did => sealOwned(keys, identity, did)));
+        return true;
     }
 
     // Marks the store complete, unless the wallet was replaced or has an
@@ -1354,6 +1363,7 @@ export default class Keymaster implements KeymasterInterface {
 
     async recoverWallet(did?: string): Promise<WalletFile> {
         let targets: OwnedTarget[];
+        let wasComplete = false;
 
         try {
             if (!did) {
@@ -1417,6 +1427,7 @@ export default class Keymaster implements KeymasterInterface {
                 });
 
                 targets = started!.targets;
+                wasComplete = started!.wasComplete;
                 await this.writeRestoredEntries(started!.entries);
             });
         }
@@ -1427,7 +1438,7 @@ export default class Keymaster implements KeymasterInterface {
 
         // The wallet is restored. Rebuilding `owned` records what it could not
         // read in `ownedIncomplete` instead of failing the recovery.
-        await this.finishOwnedRebuild(targets!);
+        await this.finishOwnedRebuild(targets!, wasComplete);
         return this.loadWallet();
     }
 
@@ -1444,6 +1455,17 @@ export default class Keymaster implements KeymasterInterface {
         const targets: OwnedTarget[] = [];
         const entries: { identity: string, add: string[] }[] = [];
         const incomplete = new Set(wallet.ownedIncomplete ?? []);
+        let wasComplete = false;
+
+        if (stored && this.db.owned) {
+            // Marked incomplete before the wallet is saved, and complete again
+            // once the restored lists are written and the indexes read: a stop
+            // in between leaves a store that the next load rebuilds.
+            const keys = await this.ownedKeysFor(stored);
+            const state = await this.db.owned.getOwnedState();
+            wasComplete = !!state?.complete && state.fingerprint === keys.fingerprint;
+            await this.db.owned.setOwnedState({ fingerprint: keys.fingerprint, complete: false });
+        }
 
         for (const id of restored) {
             const current = Object.values(previous.ids ?? {}).find(info => this.didMatch(info.did, id.did));
@@ -1479,7 +1501,7 @@ export default class Keymaster implements KeymasterInterface {
         if (incomplete.size > 0) {
             wallet.ownedIncomplete = Array.from(incomplete);
         }
-        return { targets, entries };
+        return { targets, entries, wasComplete };
     }
 
     // After a restore has been saved: removes the entries of identities the
@@ -1496,7 +1518,7 @@ export default class Keymaster implements KeymasterInterface {
 
     // The second half: read the controller index for each identity, check the
     // other sources against the node, and store the rebuilt lists.
-    private async finishOwnedRebuild(targets: OwnedTarget[]): Promise<void> {
+    private async finishOwnedRebuild(targets: OwnedTarget[], wasComplete: boolean): Promise<void> {
         const rebuilt = new Map<string, { index?: string[]; documents: Record<string, DidCidDocument | null> }>();
 
         for (const target of targets) {
@@ -1587,11 +1609,16 @@ export default class Keymaster implements KeymasterInterface {
             if (inStore) {
                 const wallet = await this.loadStoredWalletInTurn();
                 await this.changeOwnedEntries(wallet, changes);
-                // A list the index could not be read for is incomplete, and
-                // so is the store; fixWallet or the next load rebuilds it.
-                if (!allRead) {
-                    const keys = await this.ownedKeysFor(wallet);
-                    await this.db.owned!.setOwnedState({ fingerprint: keys.fingerprint, complete: false });
+                // The store holds every list once each restored identity's
+                // index was read, and every other identity's list was complete
+                // before. A list the index could not be read for is incomplete,
+                // and so is the store; fixWallet or the next load rebuilds it.
+                const restored = new Set(targets.map(target => target.did));
+                const covered = Object.values(wallet.ids).every(id => restored.has(id.did));
+                const keys = await this.ownedKeysFor(wallet);
+                const state = await this.db.owned!.getOwnedState();
+                if (state?.fingerprint === keys.fingerprint || !allRead) {
+                    await this.db.owned!.setOwnedState({ fingerprint: keys.fingerprint, complete: allRead && (wasComplete || covered) });
                 }
             }
         });
@@ -3353,6 +3380,7 @@ export default class Keymaster implements KeymasterInterface {
     async recoverId(did: string): Promise<string> {
         let name: string;
         let targets: OwnedTarget[];
+        let wasComplete = false;
 
         try {
             const keypair = await this.hdKeyPair();
@@ -3389,6 +3417,7 @@ export default class Keymaster implements KeymasterInterface {
                 });
 
                 targets = started!.targets;
+                wasComplete = started!.wasComplete;
                 await this.writeRestoredEntries(started!.entries);
             });
         } catch (error: any) {
@@ -3401,7 +3430,7 @@ export default class Keymaster implements KeymasterInterface {
 
         // The identity is restored. Rebuilding `owned` records what it could
         // not read in `ownedIncomplete` instead of failing the recovery.
-        await this.finishOwnedRebuild(targets!);
+        await this.finishOwnedRebuild(targets!, wasComplete);
         return name;
     }
 

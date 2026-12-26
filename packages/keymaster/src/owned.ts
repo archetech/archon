@@ -100,6 +100,11 @@ export async function listOwnedAssets(
         let asset = opened?.get(key) ?? null;
         if (asset === null) {
             asset = openOwned(keys, identity, entry.value);
+            // A value copied onto another entry's key opens, but does not
+            // match that key, and is ignored.
+            if (asset !== null && ownedEntryKey(keys, identity, asset) !== entry.entry) {
+                asset = null;
+            }
             if (asset !== null) {
                 opened?.set(key, asset);
             }

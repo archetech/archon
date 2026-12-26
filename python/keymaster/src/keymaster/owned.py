@@ -112,6 +112,10 @@ def list_owned_assets(store: OwnedStore, keys: OwnedKeys, identity: str) -> list
         asset = keys.opened.get(key)
         if asset is None:
             asset = open_owned(keys, identity, item["value"])
+            # A value copied onto another entry's key opens, but does not
+            # match that key, and is ignored.
+            if asset is not None and owned_entry_key(keys, identity, asset) != item["entry"]:
+                asset = None
             if asset is not None:
                 keys.opened[key] = asset
         if asset is not None:

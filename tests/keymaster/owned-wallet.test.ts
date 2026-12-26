@@ -437,6 +437,27 @@ describe('a store of another seed', () => {
         expect((await keymaster.checkWallet()).ownedStoreIncomplete).toBe(false);
     });
 
+    it('stays incomplete when a page of the rebuild could not be written', async () => {
+        const { db } = await walletWithForeignStore();
+        const keymaster = keymasterOn(db);
+        const list = gatekeeper.listControlledAssets.bind(gatekeeper);
+        // Alice's page is written while the wallet in memory is version 2,
+        // and Bob's after it is version 3 again.
+        jest.spyOn(gatekeeper, 'listControlledAssets').mockImplementation(async (controller, options) => {
+            const cache = (keymaster as any)._walletCache as WalletFile;
+            cache.version = cache.ids.Alice.did === controller ? 2 : 3;
+            return list(controller, options);
+        });
+        const loading = keymasterOn(db);
+        await loading.createId('Bob');
+
+        expect(await keymaster.listIds()).toStrictEqual(['Alice', 'Bob']);
+        await settled(keymaster);
+
+        expect((keymaster as any)._walletCache.version).toBe(3);
+        expect((await keymaster.checkWallet()).ownedStoreIncomplete).toBe(true);
+    });
+
     it('is reported incomplete while the index cannot be read, and fixWallet completes it', async () => {
         const { db, alice, asset } = await walletWithForeignStore();
         const index = jest.spyOn(gatekeeper, 'listControlledAssets').mockRejectedValue(new Error('no index'));
@@ -502,6 +523,45 @@ describe('a version 2 wallet beside a store', () => {
 });
 
 describe('recovery into a version 3 wallet', () => {
+    it('marks an incomplete store complete when every index was read', async () => {
+        const db = new WalletJsonMemory();
+        const keymaster = keymasterOn(db);
+        await keymaster.newWallet();
+        await keymaster.createId('Alice');
+        const asset = await keymaster.createAsset({ n: 1 });
+        await keymaster.backupWallet();
+        const state = (await db.owned.getOwnedState())!;
+        await db.owned.setOwnedState({ ...state, complete: false });
+        expect((await keymaster.checkWallet()).ownedStoreIncomplete).toBe(true);
+
+        await keymaster.recoverWallet();
+
+        expect((await keymaster.checkWallet()).ownedStoreIncomplete).toBe(false);
+        expect(await keymaster.listAssets('Alice')).toStrictEqual([asset]);
+    });
+
+    it('leaves the store incomplete when it stops after saving the restored wallet', async () => {
+        const db = new WalletJsonMemory();
+        const keymaster = keymasterOn(db);
+        await keymaster.newWallet();
+        await keymaster.createId('Alice');
+        const asset = await keymaster.createAsset({ n: 1 });
+        await keymaster.backupWallet();
+        expect((await db.owned.getOwnedState())?.complete).toBe(true);
+        // writeRestoredEntries reads the prefixes after the wallet is saved.
+        jest.spyOn(db.owned, 'listOwnedPrefixes').mockRejectedValueOnce(new Error('stopped'));
+
+        await keymaster.recoverWallet();
+
+        expect((await db.owned.getOwnedState())?.complete).toBe(false);
+        jest.restoreAllMocks();
+        const later = keymasterOn(db);
+        expect(await later.listIds()).toStrictEqual(['Alice']);
+        await settled(later);
+        expect(await later.listAssets('Alice')).toStrictEqual([asset]);
+        expect((await later.checkWallet()).ownedStoreIncomplete).toBe(false);
+    });
+
     it('removes nothing without the index, and with it only what the identity no longer controls', async () => {
         const db = new WalletJsonMemory();
         const keymaster = keymasterOn(db);

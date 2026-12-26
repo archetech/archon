@@ -28,7 +28,7 @@ def _state(state: dict[str, Any]) -> dict[str, Any]:
 # alone marks a holder that stopped.
 _LOCK_WAIT_SECONDS = 30.0
 _LOCK_STALE_SECONDS = 10.0
-# Lines written between two refreshes of the lock during a rewrite.
+# Lines written between two refreshes of the lock during an append or a rewrite.
 _REWRITE_CHUNK = 10_000
 
 
@@ -164,8 +164,12 @@ class OwnedLog:
                 # A record cut short: keep everything up to the last whole one.
                 contents = self._path.read_bytes()
                 os.ftruncate(fd, contents.rfind(b"\n") + 1)
-            os.write(fd, "".join(_compact(record) + "\n" for record in records).encode())
+            for start in range(0, len(records), _REWRITE_CHUNK):
+                chunk = records[start:start + _REWRITE_CHUNK]
+                os.write(fd, "".join(_compact(record) + "\n" for record in chunk).encode())
+                self._refresh_lock()
             os.fsync(fd)
+            self._refresh_lock()
             if before_size != size:
                 snapshot = None
             else:

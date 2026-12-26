@@ -155,6 +155,14 @@ def test_store_lists_the_assets_of_the_vectors_in_did_order(store):
     assert list_owned_assets(store, keys, alice) == VECTORS["log"]["owned"][alice]
 
 
+def test_ignores_a_value_copied_onto_another_entry_key():
+    keys = owned_keys(bytes.fromhex(VECTORS["seed"]))
+    store = MemoryOwnedStore()
+    first, second = VECTORS["entries"][0], VECTORS["entries"][1]
+    store.add_owned([first, {"prefix": second["prefix"], "entry": second["entry"], "value": first["value"]}])
+    assert list_owned_assets(store, keys, first["identity"]) == [first["asset"]]
+
+
 # The JSON log ----------------------------------------------------------------
 
 def test_log_reads_the_log_of_the_vectors_ignoring_a_record_cut_short(tmp_path):
@@ -466,7 +474,7 @@ def test_recovery_removes_nothing_without_the_index(gatekeeper, monkeypatch):
     assert run(km.list_assets("Alice")) == [kept]
 
 
-def test_log_refreshes_the_lock_it_holds_through_a_rewrite(tmp_path):
+def test_log_refreshes_the_lock_it_holds_through_an_append_and_a_rewrite(tmp_path):
     log_path = tmp_path / "wallet.json.owned"
     other = OwnedLog(log_path)
     observed: list[bool] = []
@@ -480,9 +488,13 @@ def test_log_refreshes_the_lock_it_holds_through_a_rewrite(tmp_path):
             observed.append(other.lock_is_stale())
 
     log = SlowLog(log_path)
-    log.add_owned([{"prefix": "aa", "entry": "e1", "value": "v1"}])
-    log.clear_owned({"fingerprint": "f", "complete": False})
 
+    log.add_owned([{"prefix": "aa", "entry": "e1", "value": "v1"}])
+    assert observed
+    assert True not in observed
+
+    observed.clear()
+    log.clear_owned({"fingerprint": "f", "complete": False})
     assert observed
     assert True not in observed
 
@@ -534,4 +546,71 @@ def test_rebuild_stays_incomplete_when_an_identity_is_added_between_pages(gateke
 
     monkeypatch.undo()
     run(later.fix_wallet())
+    assert run(later.check_wallet())["ownedStoreIncomplete"] is False
+
+
+def test_rebuild_stays_incomplete_when_a_page_could_not_be_written(gatekeeper, monkeypatch):
+    store = FakeWalletStore()
+    km = _on(gatekeeper, store)
+    run(km.new_wallet())
+    alice = run(km.create_id("Alice"))
+    run(km.create_id("Bob"))
+    run(km.create_asset({"n": 1}))
+    store.owned.clear_owned({"fingerprint": "another seed", "complete": True})
+
+    later = _on(gatekeeper, store)
+    listing = gatekeeper.list_controlled_assets
+
+    async def list_as_version_two(controller, after=None, limit=None):
+        # Alice's page is written while the wallet in memory is version 2,
+        # and Bob's after it is version 3 again.
+        cache = later._wallet_cache
+        if cache is not None:
+            cache["version"] = 2 if controller == alice else 3
+        return await listing(controller, after=after, limit=limit)
+
+    monkeypatch.setattr(gatekeeper, "list_controlled_assets", list_as_version_two)
+    assert run(later.list_ids()) == ["Alice", "Bob"]
+    assert later._wallet_cache["version"] == 3
+    assert run(later.check_wallet())["ownedStoreIncomplete"] is True
+
+
+def test_recovery_marks_an_incomplete_store_complete_when_every_index_was_read(gatekeeper):
+    store = FakeWalletStore()
+    km = _on(gatekeeper, store)
+    run(km.new_wallet())
+    run(km.create_id("Alice"))
+    asset = run(km.create_asset({"n": 1}))
+    run(km.backup_wallet())
+    state = store.owned.get_owned_state()
+    store.owned.set_owned_state({**state, "complete": False})
+    assert run(km.check_wallet())["ownedStoreIncomplete"] is True
+
+    run(km.recover_wallet())
+    assert run(km.check_wallet())["ownedStoreIncomplete"] is False
+    assert run(km.list_assets("Alice")) == [asset]
+
+
+def test_recovery_stopped_after_saving_the_wallet_leaves_the_store_incomplete(gatekeeper, monkeypatch):
+    store = FakeWalletStore()
+    km = _on(gatekeeper, store)
+    run(km.new_wallet())
+    run(km.create_id("Alice"))
+    asset = run(km.create_asset({"n": 1}))
+    run(km.backup_wallet())
+    assert store.owned.get_owned_state()["complete"] is True
+
+    def stopped():
+        raise RuntimeError("stopped")
+
+    # _write_restored_entries reads the prefixes after the wallet is saved.
+    monkeypatch.setattr(store.owned, "list_owned_prefixes", stopped)
+    with pytest.raises(RuntimeError):
+        run(km.recover_wallet())
+    assert store.owned.get_owned_state()["complete"] is False
+
+    monkeypatch.undo()
+    later = _on(gatekeeper, store)
+    assert run(later.list_ids()) == ["Alice"]
+    assert run(later.list_assets("Alice")) == [asset]
     assert run(later.check_wallet())["ownedStoreIncomplete"] is False

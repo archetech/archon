@@ -553,8 +553,11 @@ class Keymaster:
         complete = True
         for identity in scanned:
             async def add_page(assets: list[str], identity: str = identity) -> None:
+                nonlocal complete
                 async with self._lock:
-                    await self._add_indexed_assets(identity, assets, fingerprint)
+                    # A page that could not be written leaves the store incomplete.
+                    if not await self._add_indexed_assets(identity, assets, fingerprint):
+                        complete = False
             try:
                 await for_each_controller_page(self.gatekeeper, identity, add_page)
             except Exception:
@@ -564,19 +567,21 @@ class Keymaster:
                 complete = await self._mark_owned_complete(fingerprint, set(scanned))
         return complete
 
-    async def _add_indexed_assets(self, identity: str, assets: list[str], fingerprint: str) -> None:
+    async def _add_indexed_assets(self, identity: str, assets: list[str], fingerprint: str) -> bool:
         # A page of the controller index, without assets whose deletion waits
         # to be anchored. Nothing is written if the wallet was replaced.
+        # Returns whether the page was written.
         wallet = await self._load_stored_wallet_in_turn()
         store = self._owned_store()
         if wallet.get("version") != 3 or store is None:
-            return
+            return False
         keys = await self._owned_keys_for(wallet)
         id_info = next((info for info in wallet["ids"].values() if info["did"] == identity), None)
         if keys.fingerprint != fingerprint or id_info is None:
-            return
+            return False
         revoking = set(id_info.get("revoking") or [])
         store.add_owned([seal_owned(keys, identity, did) for did in assets if did not in revoking])
+        return True
 
     async def _mark_owned_complete(self, fingerprint: str, scanned: set[str]) -> bool:
         """Marks the store complete, unless the wallet was replaced or has an
@@ -3852,7 +3857,7 @@ class Keymaster:
             upgraded = self._upgrade_wallet(wallet)
             # The recovered wallet keeps its lists where the current one does.
             upgraded["version"] = 3 if in_store else 2
-            targets, entries = await self._start_owned_rebuild(
+            targets, entries, was_complete = await self._start_owned_rebuild(
                 upgraded, list(upgraded["ids"].values()), previous, before if in_store else None,
             )
             await self._save_loaded_wallet(upgraded, overwrite=True)
@@ -3860,7 +3865,7 @@ class Keymaster:
 
         # The wallet is restored. Rebuilding owned records what it could not
         # read in ownedIncomplete instead of failing the recovery.
-        await self._finish_owned_rebuild(targets)
+        await self._finish_owned_rebuild(targets, was_complete)
         return await self.load_wallet()
 
     async def _start_owned_rebuild(
@@ -3869,7 +3874,7 @@ class Keymaster:
         restored: list[dict[str, Any]],
         previous: dict[str, Any],
         stored: dict[str, Any] | None = None,
-    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
         """The first half of rebuilding owned for restored identities, run in
         the change that restores them. Until the rebuild finishes, each identity
         lists every DID of its sources and is listed in ownedIncomplete, so
@@ -3878,10 +3883,21 @@ class Keymaster:
         With ``stored``, the wallet before the restore, the lists are in the
         owned store: an identity's current list is its entries, and a restored
         list is taken out of the wallet and returned, for
-        _write_restored_entries to add once the wallet is saved."""
+        _write_restored_entries to add once the wallet is saved. The store is
+        then marked incomplete before the wallet is saved, and complete again
+        once the restored lists are written and the indexes read, so a stop in
+        between leaves a store that the next load rebuilds. Also returns
+        whether the store held every list before the restore."""
         targets = []
         entries = []
         incomplete = list(wallet.get("ownedIncomplete") or [])
+        was_complete = False
+        store = self._owned_store()
+        if stored is not None and store is not None:
+            keys = await self._owned_keys_for(stored)
+            state = store.get_owned_state()
+            was_complete = bool(state and state.get("complete") and state.get("fingerprint") == keys.fingerprint)
+            store.set_owned_state({"fingerprint": keys.fingerprint, "complete": False})
         for id_info in restored:
             current = next(
                 (info for info in (previous.get("ids") or {}).values() if self.did_match(info["did"], id_info["did"])),
@@ -3911,7 +3927,7 @@ class Keymaster:
             targets.append({"did": id_info["did"], "lists": lists, "provisional": provisional})
         if incomplete:
             wallet["ownedIncomplete"] = incomplete
-        return targets, entries
+        return targets, entries, was_complete
 
     async def _write_restored_entries(self, entries: list[dict[str, Any]]) -> None:
         """After a restore has been saved: removes the entries of identities
@@ -3923,7 +3939,7 @@ class Keymaster:
         await self._drop_stray_owned(wallet, await self._owned_keys_for(wallet))
         await self._change_owned_entries(wallet, entries)
 
-    async def _finish_owned_rebuild(self, targets: list[dict[str, Any]]) -> None:
+    async def _finish_owned_rebuild(self, targets: list[dict[str, Any]], was_complete: bool = False) -> None:
         """The second half: read the controller index for each identity, check
         the other sources against the node, and store the rebuilt lists."""
         rebuilt: dict[str, tuple[list[str] | None, dict[str, Any]]] = {}
@@ -3987,11 +4003,20 @@ class Keymaster:
 
             if in_store:
                 await self._change_owned_entries(wallet, changes)
+                # The store holds every list once each restored identity's index
+                # was read, and every other identity's list was complete before.
                 # A list the index could not be read for is incomplete, and so
                 # is the store; fix_wallet or the next load rebuilds it.
-                if not all_read:
-                    keys = await self._owned_keys_for(wallet)
-                    self._owned_store().set_owned_state({"fingerprint": keys.fingerprint, "complete": False})
+                restored = {target["did"] for target in targets}
+                covered = all(info["did"] in restored for info in wallet["ids"].values())
+                keys = await self._owned_keys_for(wallet)
+                store = self._owned_store()
+                state = store.get_owned_state()
+                if (state and state.get("fingerprint") == keys.fingerprint) or not all_read:
+                    store.set_owned_state({
+                        "fingerprint": keys.fingerprint,
+                        "complete": all_read and (was_complete or covered),
+                    })
 
     async def backup_id(self, identifier: str | None = None) -> bool:
         wallet = await self._load_stored_wallet()
@@ -4037,14 +4062,14 @@ class Keymaster:
             wallet["ids"][data["name"]] = data["id"]
             wallet["current"] = data["name"]
             wallet["counter"] += 1
-            targets, entries = await self._start_owned_rebuild(
+            targets, entries, was_complete = await self._start_owned_rebuild(
                 wallet, [data["id"]], previous, previous if in_store else None,
             )
             await self._save_loaded_wallet(wallet, overwrite=True)
             await self._write_restored_entries(entries)
         # The identity is restored. Rebuilding owned records what it could not
         # read in ownedIncomplete instead of failing the recovery.
-        await self._finish_owned_rebuild(targets)
+        await self._finish_owned_rebuild(targets, was_complete)
         return data["name"]
 
     async def rotate_keys(self) -> bool:

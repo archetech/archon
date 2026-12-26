@@ -26,7 +26,7 @@ const LOCK_WAIT_MS = 30_000;
 // holder refreshes the lock's time during long work (refreshLock), so age
 // alone marks a holder that stopped.
 const LOCK_STALE_MS = 10_000;
-// Lines written between two refreshes of the lock during a rewrite.
+// Lines written between two refreshes of the lock during an append or a rewrite.
 const REWRITE_CHUNK = 10_000;
 
 type OwnedRecord =
@@ -219,8 +219,12 @@ export default class OwnedLog implements OwnedStore {
                 }
             }
 
-            fs.writeSync(fd, records.map(line).join(''));
+            for (let start = 0; start < records.length; start += REWRITE_CHUNK) {
+                fs.writeSync(fd, records.slice(start, start + REWRITE_CHUNK).map(line).join(''));
+                this.refreshLock();
+            }
             fs.fsyncSync(fd);
+            this.refreshLock();
 
             const stat = fs.fstatSync(fd);
             if (before.size !== size) {

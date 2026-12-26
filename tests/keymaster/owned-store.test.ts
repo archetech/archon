@@ -57,6 +57,14 @@ describe('owned-store keys and entries', () => {
         expect(openOwned(keys, identity, first.value)).toBe(asset);
     });
 
+    it('ignores a value copied onto another entry key', async () => {
+        const store = new WalletJsonMemory().owned;
+        const [first, second] = vectors.entries;
+        await store.addOwned([first, { prefix: second.prefix, entry: second.entry, value: first.value }]);
+
+        expect(await listOwnedAssets(store, keys, first.identity)).toStrictEqual([first.asset]);
+    });
+
     it('writes no DID into a key or value', () => {
         for (const entry of vectors.entries) {
             const sealed = sealOwned(keys, entry.identity, entry.asset);
@@ -292,7 +300,7 @@ describe('JSON owned log', () => {
         expect(fs.existsSync(lock)).toBe(false);
     });
 
-    it('refreshes the lock it holds through a rewrite, so another writer does not take it', async () => {
+    it('refreshes the lock it holds through an append and a rewrite, so another writer does not take it', async () => {
         const other = new OwnedLog(logName);
         const observed: boolean[] = [];
         class SlowLog extends OwnedLog {
@@ -305,10 +313,13 @@ describe('JSON owned log', () => {
             }
         }
         const log = new SlowLog(logName);
+
         await log.addOwned([{ prefix: 'aa', entry: 'e1', value: 'v1' }]);
+        expect(observed.length).toBeGreaterThan(0);
+        expect(observed).not.toContain(true);
 
+        observed.length = 0;
         await log.clearOwned({ fingerprint: 'f', complete: false });
-
         expect(observed.length).toBeGreaterThan(0);
         expect(observed).not.toContain(true);
     });
