@@ -106,14 +106,16 @@ describe('wallet backup vectors', () => {
         expect(id).toEqual(vectors.wallet.ids.Alice);
     });
 
-    it.each(vectors.rebuild.map((c: any) => [c.description, c]))('rebuilds owned: %s', (_description, c: any) => {
-        expect(rebuildOwned(c.controller, {
-            index: c.index ?? undefined,
-            lists: c.lists,
-            documents: c.documents as Record<string, DidCidDocument | null>,
-            revoking: c.revoking,
-        })).toStrictEqual(c.owned);
-    });
+    for (const c of vectors.rebuild as any[]) {
+        it(`rebuilds owned: ${c.description}`, () => {
+            expect(rebuildOwned(c.controller, {
+                index: c.index ?? undefined,
+                lists: c.lists,
+                documents: c.documents as Record<string, DidCidDocument | null>,
+                revoking: c.revoking,
+            })).toStrictEqual(c.owned);
+        });
+    }
 });
 
 describe('backupWallet', () => {
