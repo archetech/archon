@@ -2320,3 +2320,233 @@ describe('herald member lookup timeouts', () => {
         });
     });
 });
+
+describe('herald Nostr zaps (NIP-57)', () => {
+    const originalFetch = global.fetch;
+    afterEach(() => { global.fetch = originalFetch; });
+
+    let helpers: any;
+    let zapsModule: any;
+    beforeAll(async () => {
+        helpers = await import('./zap-helpers.ts');
+        zapsModule = await import('../../services/herald/server/src/zaps.ts');
+    });
+
+    // An invoice committed to its description, as the mediator makes it.
+    function invoiceFor(description: string, count: number, options: { commit?: boolean; answerHash?: string | null } = {}) {
+        const paymentHash = count.toString(16).padStart(64, '0');
+        const answer: any = {
+            paymentRequest: helpers.bolt11({
+                paymentHash,
+                descriptionHash: helpers.sha256(options.commit === false ? 'other' : description),
+                timestamp: Math.floor(Date.now() / 1000),
+            }),
+        };
+        if (options.answerHash !== null) {
+            answer.paymentHash = options.answerHash ?? paymentHash;
+        }
+        return answer;
+    }
+
+    function setup(options: {
+        nostr?: unknown;
+        published?: boolean | Error;
+        zaps?: boolean;
+        maxPending?: number;
+        endpoint?: string;
+        commit?: boolean;
+        answerHash?: string | null;
+    } = {}) {
+        const recipient = helpers.randomSigner();
+        const db = createDb({ 'did:cid:alice': { name: 'alice' } });
+        const keymaster = {
+            resolveDID: jest.fn<any>().mockResolvedValue({
+                didDocument: { service: [{ type: 'Lightning', serviceEndpoint: options.endpoint ?? 'https://ln.test/invoice/did:cid:alice' }] },
+                didDocumentData: { nostr: { pubkey: 'nostr' in options ? options.nostr : recipient.pubkey } },
+            }),
+        };
+        const mounted = mount({ db, keymaster });
+        const signer = helpers.randomSigner();
+        let count = 0;
+        const mediator = {
+            published: jest.fn<any>(async () => {
+                if (options.published instanceof Error) throw options.published;
+                return options.published ?? true;
+            }),
+            payment: jest.fn<any>(async () => ({ paid: false })),
+            invoice: jest.fn<any>(async (_did: string, _sats: number, description: string) =>
+                invoiceFor(description, ++count, options)),
+        };
+        const watcher = new zapsModule.ZapWatcher({ mediator, signer, publish: async () => [], maxPending: options.maxPending });
+        if (options.zaps !== false) {
+            mounted.ctx.zaps = { signer, mediator, watcher };
+        }
+        return { ...mounted, recipient, signer, mediator, watcher };
+    }
+
+    // The DID's own invoice endpoint, which plain payments use.
+    function invoiceEndpoint() {
+        let count = 0;
+        global.fetch = jest.fn<any>(async (url: string) => ({
+            ok: true,
+            json: async () => invoiceFor(new URL(url).searchParams.get('description') ?? '', ++count),
+        }));
+        return global.fetch as any;
+    }
+
+    function zapTags(recipient: string, amount = '21000') {
+        return [['relays', 'wss://relay.example.com'], ['amount', amount], ['p', recipient]];
+    }
+
+    function callback(app: any, nostr: string, amount: number | string = 21000) {
+        return request(app).get(`/api/lnurlp/alice/callback?amount=${amount}&nostr=${encodeURIComponent(nostr)}`);
+    }
+
+    describe('metadata answer', () => {
+        it('advertises zaps with Herald\'s key when every condition holds', async () => {
+            const { app, signer, mediator } = setup();
+
+            const response = await request(app).get('/.well-known/lnurlp/alice');
+
+            expect(response.body).toMatchObject({ tag: 'payRequest', allowsNostr: true, nostrPubkey: signer.pubkey });
+            expect(mediator.published).toHaveBeenCalledWith('did:cid:alice');
+        });
+
+        it.each([
+            ['zaps are not configured', { zaps: false }],
+            ['the DID publishes no Nostr key', { nostr: undefined }],
+            ['the DID publishes an invalid Nostr key', { nostr: 'AB'.repeat(32) }],
+            ['the Lightning wallet is not on this node', { published: false }],
+            ['the mediator cannot be asked', { published: new Error('down') }],
+        ])('does not advertise zaps when %s', async (_, options) => {
+            const { app } = setup(options as any);
+
+            const response = await request(app).get('/.well-known/lnurlp/alice');
+
+            expect(response.body.tag).toBe('payRequest');
+            expect(response.body).not.toHaveProperty('allowsNostr');
+            expect(response.body).not.toHaveProperty('nostrPubkey');
+        });
+    });
+
+    it('commits a plain payment\'s invoice to the metadata the name serves', async () => {
+        const { app, mediator } = setup();
+        const fetchMock = invoiceEndpoint();
+
+        const metadata = (await request(app).get('/.well-known/lnurlp/alice')).body.metadata;
+        const response = await request(app).get('/api/lnurlp/alice/callback?amount=21000');
+
+        expect(response.body.pr).toMatch(/^lnbc/);
+        const url = new URL(fetchMock.mock.calls[0][0]);
+        expect(url.origin + url.pathname).toBe('https://ln.test/invoice/did:cid:alice');
+        expect(url.searchParams.get('amount')).toBe('21');
+        expect(url.searchParams.get('description')).toBe(metadata);
+        expect(mediator.invoice).not.toHaveBeenCalled();
+    });
+
+    it('asks this node\'s mediator for an invoice committed to the zap request exactly as sent, and watches its payment hash', async () => {
+        const { app, recipient, watcher, mediator } = setup();
+        const fetchMock = invoiceEndpoint();
+        const sender = helpers.randomSigner();
+        // Spacing that a re-serialization would change.
+        const raw = JSON.stringify(helpers.zapRequest(sender, zapTags(recipient.pubkey)), null, 1);
+
+        const response = await callback(app, raw);
+
+        expect(response.body).toEqual({ pr: expect.stringMatching(/^lnbc/), routes: [] });
+        expect(mediator.invoice).toHaveBeenCalledWith('did:cid:alice', 21, raw);
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(watcher.has('1'.padStart(64, '0'))).toBe(true);
+    });
+
+    it('takes a zap\'s invoice from this node\'s mediator when the DID\'s endpoint points elsewhere', async () => {
+        const { app, recipient, watcher, mediator } = setup({ endpoint: 'https://elsewhere.example/invoice/did:cid:alice' });
+        const fetchMock = invoiceEndpoint();
+
+        const response = await callback(app, JSON.stringify(helpers.zapRequest(helpers.randomSigner(), zapTags(recipient.pubkey))));
+
+        expect(response.body.pr).toMatch(/^lnbc/);
+        expect(mediator.invoice).toHaveBeenCalledTimes(1);
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(watcher.size).toBe(1);
+    });
+
+    it.each([
+        ['does not commit to the zap request', { commit: false }],
+        ['comes with a payment hash other than its own', { answerHash: 'ff'.repeat(32) }],
+    ])('refuses a zap whose invoice %s', async (_, options) => {
+        const { app, recipient, watcher } = setup(options as any);
+
+        const response = await callback(app, JSON.stringify(helpers.zapRequest(helpers.randomSigner(), zapTags(recipient.pubkey))));
+
+        expect(response.body).toMatchObject({ status: 'ERROR' });
+        expect(watcher.size).toBe(0);
+    });
+
+    it('watches the invoice\'s payment hash when the answer gives none', async () => {
+        const { app, recipient, watcher } = setup({ answerHash: null });
+
+        const response = await callback(app, JSON.stringify(helpers.zapRequest(helpers.randomSigner(), zapTags(recipient.pubkey))));
+
+        expect(response.body.pr).toMatch(/^lnbc/);
+        expect(watcher.has('1'.padStart(64, '0'))).toBe(true);
+    });
+
+    it('refuses a zap to a name that does not advertise zaps', async () => {
+        for (const options of [{ zaps: false }, { nostr: undefined }, { published: false }]) {
+            const { app, recipient, mediator } = setup(options as any);
+            const fetchMock = invoiceEndpoint();
+
+            const response = await callback(app, JSON.stringify(helpers.zapRequest(helpers.randomSigner(), zapTags(recipient.pubkey))));
+
+            expect(response.body).toEqual({ status: 'ERROR', reason: 'This name does not accept zaps' });
+            expect(fetchMock).not.toHaveBeenCalled();
+            expect(mediator.invoice).not.toHaveBeenCalled();
+        }
+    });
+
+    it('refuses zap requests that fail NIP-57 Appendix D', async () => {
+        const { app, recipient, watcher, mediator } = setup();
+        const sender = helpers.randomSigner();
+        const p = recipient.pubkey;
+        const good = helpers.zapRequest(sender, zapTags(p));
+        const cases: [string, string, (number | string)?][] = [
+            ['bad signature', JSON.stringify({ ...good, sig: (good.sig[0] === '0' ? '1' : '0') + good.sig.slice(1) })],
+            ['wrong kind', JSON.stringify(sender.sign({ kind: 1, created_at: 1, content: '', tags: zapTags(p) }))],
+            ['no p tag', JSON.stringify(helpers.zapRequest(sender, zapTags(p).filter((tag: string[]) => tag[0] !== 'p')))],
+            ['two p tags', JSON.stringify(helpers.zapRequest(sender, [...zapTags(p), ['p', p]]))],
+            ['wrong p tag', JSON.stringify(helpers.zapRequest(sender, zapTags(sender.pubkey)))],
+            ['two e tags', JSON.stringify(helpers.zapRequest(sender, [...zapTags(p), ['e', 'ab'.repeat(32)], ['e', 'cd'.repeat(32)]]))],
+            ['P tag not the receipt key', JSON.stringify(helpers.zapRequest(sender, [...zapTags(p), ['P', sender.pubkey]]))],
+            ['amount mismatch', JSON.stringify(helpers.zapRequest(sender, zapTags(p, '22000')))],
+            ['no relays tag', JSON.stringify(helpers.zapRequest(sender, zapTags(p).filter((tag: string[]) => tag[0] !== 'relays')))],
+            ['non-whole-sat amount', JSON.stringify(helpers.zapRequest(sender, zapTags(p, '21500'))), 21500],
+            ['too long', JSON.stringify(sender.sign({ kind: 9734, created_at: 1, content: 'x'.repeat(4096), tags: zapTags(p) }))],
+            ['not JSON', '{'],
+            ['amount not written as a whole number', JSON.stringify(helpers.zapRequest(sender, zapTags(p))), '21000.5'],
+        ];
+
+        for (const [label, nostr, amount] of cases) {
+            const response = await callback(app, nostr, amount);
+            expect([label, response.body.status]).toEqual([label, 'ERROR']);
+        }
+        const repeated = await request(app).get(`/api/lnurlp/alice/callback?amount=21000&nostr=${encodeURIComponent(JSON.stringify(good))}&nostr=x`);
+        expect(repeated.body.status).toBe('ERROR');
+
+        expect(mediator.invoice).not.toHaveBeenCalled();
+        expect(watcher.size).toBe(0);
+    });
+
+    it('refuses a zap when too many are waiting for payment', async () => {
+        const { app, recipient, watcher, mediator } = setup({ maxPending: 1 });
+        const sender = helpers.randomSigner();
+
+        const first = await callback(app, JSON.stringify(helpers.zapRequest(sender, zapTags(recipient.pubkey))));
+        const second = await callback(app, JSON.stringify(helpers.zapRequest(sender, [...zapTags(recipient.pubkey), ['e', 'ab'.repeat(32)]])));
+
+        expect(first.body.pr).toMatch(/^lnbc/);
+        expect(second.body).toMatchObject({ status: 'ERROR' });
+        expect(mediator.invoice).toHaveBeenCalledTimes(1);
+        expect(watcher.size).toBe(1);
+    });
+});

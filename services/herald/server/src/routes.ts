@@ -23,6 +23,14 @@ import { MemoryKV, RedisKV, type PoppyKV } from './poppy/kv.js';
 import { createPoppy, type Poppy } from './poppy/router.js';
 import { PoppyStore } from './poppy/store.js';
 import {
+    isNostrPubkey,
+    readBolt11,
+    readZapRequest,
+    sha256Hex,
+    ZAP_DESCRIPTION_LIMIT,
+    type Zaps,
+} from './zaps.js';
+import {
     DRAWBRIDGE_PUBLIC_HOST,
     EXPLORER_URL,
     IPFS_API_URL,
@@ -65,6 +73,9 @@ export interface HeraldContext {
     db: DatabaseInterface;
     emailBridge: EmailBridge | null;
     serviceDID: string;
+    // Nostr zaps (NIP-57), when the Lightning mediator is configured and
+    // Herald's Nostr key is loaded.
+    zaps?: Zaps | null;
     // Overrides the Personal Agent Protocol store, for tests.
     poppyKv?: PoppyKV;
 }
@@ -412,7 +423,7 @@ export function createHeraldRoutes(ctx: HeraldContext): {
         };
     }
 
-    async function resolveLightningEndpoint(name: string): Promise<{ did: string; endpoint: string } | null> {
+    async function resolveLightningEndpoint(name: string): Promise<{ did: string; endpoint: string; nostrPubkey?: string } | null> {
         const did = await findNameDid(name);
         if (!did) return null;
 
@@ -424,7 +435,26 @@ export function createHeraldRoutes(ctx: HeraldContext): {
         );
         if (!lightning?.serviceEndpoint) return null;
 
-        return { did, endpoint: lightning.serviceEndpoint };
+        const pubkey = didDoc.didDocumentData?.nostr?.pubkey;
+        return { did, endpoint: lightning.serviceEndpoint, ...(isNostrPubkey(pubkey) ? { nostrPubkey: pubkey } : {}) };
+    }
+
+    // The recipient's Nostr key when Herald can take zaps for the name: zaps
+    // are configured, the name's DID publishes a Nostr key, and its Lightning
+    // wallet is on this node. A zap's invoice is then made by this node's
+    // mediator, whatever endpoint the DID names, so the mediator that makes it
+    // is the one that reports its payment.
+    async function zapRecipient(lightning: { did: string; nostrPubkey?: string }): Promise<string | null> {
+        if (!ctx.zaps || !lightning.nostrPubkey) {
+            return null;
+        }
+        try {
+            return await ctx.zaps.mediator.published(lightning.did) ? lightning.nostrPubkey : null;
+        }
+        catch (error: any) {
+            console.log(`Lightning mediator recipient check failed: ${error?.message ?? error}`);
+            return null;
+        }
     }
 
     async function resolveAvatarImage(name: string): Promise<{
@@ -1434,6 +1464,15 @@ export function createHeraldRoutes(ctx: HeraldContext): {
     const LN_MIN_SENDABLE = 1000;        // 1 sat in msats
     const LN_MAX_SENDABLE = 100000000000; // 100k sats in msats
 
+    // The LUD-06 metadata of a name. The metadata answer serves it, and a
+    // plain payment's invoice commits to its SHA-256, so both use this.
+    function lnurlMetadata(name: string): string {
+        return JSON.stringify([
+            ['text/plain', `Payment to ${name}@${SERVICE_DOMAIN}`],
+            ['text/identifier', `${name}@${SERVICE_DOMAIN}`]
+        ]);
+    }
+
     router.get('/.well-known/lnurlp/:name', async (req: Request, res: Response) => {
         try {
             const name = (req.params.name as string).trim().toLowerCase();
@@ -1444,17 +1483,18 @@ export function createHeraldRoutes(ctx: HeraldContext): {
                 return;
             }
 
-            const metadata = JSON.stringify([
-                ['text/plain', `Payment to ${name}@${SERVICE_DOMAIN}`],
-                ['text/identifier', `${name}@${SERVICE_DOMAIN}`]
-            ]);
+            // zapRecipient answers only when ctx.zaps is set.
+            const zaps = await zapRecipient(result)
+                ? { allowsNostr: true, nostrPubkey: ctx.zaps!.signer.pubkey }
+                : {};
 
             res.json({
                 tag: 'payRequest',
                 callback: `${PUBLIC_URL}/api/lnurlp/${name}/callback`,
                 minSendable: LN_MIN_SENDABLE,
                 maxSendable: LN_MAX_SENDABLE,
-                metadata,
+                metadata: lnurlMetadata(name),
+                ...zaps,
             });
         }
         catch (error: any) {
@@ -1479,9 +1519,81 @@ export function createHeraldRoutes(ctx: HeraldContext): {
                 return;
             }
 
+            // A zap request (NIP-57) is the invoice's description; otherwise
+            // the name's metadata is, as LUD-06 asks.
+            let description = lnurlMetadata(name);
+            let zap: Exclude<ReturnType<typeof readZapRequest>, string> | null = null;
+            const nostr = req.query.nostr;
+
+            if (nostr !== undefined) {
+                const recipient = await zapRecipient(result);
+                if (!recipient || !ctx.zaps) {
+                    res.json({ status: 'ERROR', reason: 'This name does not accept zaps' });
+                    return;
+                }
+                if (typeof nostr !== 'string') {
+                    res.json({ status: 'ERROR', reason: 'nostr must be given once' });
+                    return;
+                }
+                // The amount tag is compared with the amount as written, and
+                // the invoice is made in whole satoshis.
+                if (req.query.amount !== String(amount) || amount % 1000 !== 0) {
+                    res.json({ status: 'ERROR', reason: 'A zap amount must be a whole number of satoshis, given in millisatoshis' });
+                    return;
+                }
+                if (Buffer.byteLength(nostr, 'utf8') > ZAP_DESCRIPTION_LIMIT) {
+                    res.json({ status: 'ERROR', reason: `Zap request must be at most ${ZAP_DESCRIPTION_LIMIT} bytes` });
+                    return;
+                }
+                const read = readZapRequest(nostr, { recipient, amount, receiptPubkey: ctx.zaps.signer.pubkey });
+                if (typeof read === 'string') {
+                    res.json({ status: 'ERROR', reason: read });
+                    return;
+                }
+                if (ctx.zaps.watcher.full) {
+                    res.json({ status: 'ERROR', reason: 'Too many zaps are waiting for payment; try again later' });
+                    return;
+                }
+                zap = read;
+                description = nostr;
+            }
+
             // LUD16 amount is in millisatoshis, convert to satoshis for Lightning endpoint
             const amountSats = Math.floor(amount / 1000);
-            const invoiceUrl = `${result.endpoint}?amount=${amountSats}`;
+
+            if (zap && ctx.zaps) {
+                // A zap's invoice comes from this node's mediator, the one
+                // that reports its payment, whatever endpoint the DID names.
+                const data: any = await ctx.zaps.mediator.invoice(result.did, amountSats, description);
+                const pr = data?.paymentRequest;
+                // The receipt is valid only for an invoice that commits to the
+                // zap request, and is published only once the invoice is paid.
+                // The payment hash watched is the invoice's own.
+                const fields = typeof pr === 'string' ? readBolt11(pr) : null;
+                if (!fields || !fields.paymentHash
+                    || (data.paymentHash !== undefined && data.paymentHash !== fields.paymentHash)
+                    || fields.descriptionHash !== sha256Hex(description)) {
+                    res.json({ status: 'ERROR', reason: 'Lightning service did not return an invoice for the zap request' });
+                    return;
+                }
+                const added = ctx.zaps.watcher.add({
+                    did: result.did,
+                    paymentHash: fields.paymentHash,
+                    request: description,
+                    event: zap.event,
+                    relays: zap.relays,
+                    bolt11: pr,
+                    expiresAt: (fields.timestamp + fields.expiry) * 1000,
+                });
+                if (!added) {
+                    res.json({ status: 'ERROR', reason: 'Too many zaps are waiting for payment; try again later' });
+                    return;
+                }
+                res.json({ pr, routes: [] });
+                return;
+            }
+
+            const invoiceUrl = `${result.endpoint}?amount=${amountSats}&description=${encodeURIComponent(description)}`;
             const fetchOptions: any = {};
 
             if (result.endpoint.includes('.onion') && TOR_PROXY) {
@@ -1503,10 +1615,11 @@ export function createHeraldRoutes(ctx: HeraldContext): {
             }
 
             const data: any = await response.json();
+            const pr = data.pr || data.paymentRequest;
 
             // Normalize to LUD06 format (pr + routes)
             res.json({
-                pr: data.pr || data.paymentRequest,
+                pr,
                 routes: data.routes || [],
             });
         }

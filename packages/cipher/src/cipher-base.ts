@@ -209,6 +209,24 @@ export default abstract class CipherBase implements Cipher {
         return Buffer.from(sig).toString('hex');
     }
 
+    verifySchnorr(msgHash: string, sigHex: string, pubkeyHex: string): boolean {
+        const hex = /^[0-9a-f]*$/;
+        if (msgHash.length !== 64 || sigHex.length !== 128 || pubkeyHex.length !== 64
+            || !hex.test(msgHash) || !hex.test(sigHex) || !hex.test(pubkeyHex)) {
+            return false;
+        }
+        try {
+            return schnorr.verify(
+                Uint8Array.from(Buffer.from(sigHex, 'hex')),
+                Uint8Array.from(Buffer.from(msgHash, 'hex')),
+                Uint8Array.from(Buffer.from(pubkeyHex, 'hex')),
+            );
+        }
+        catch {
+            return false;
+        }
+    }
+
     jwkToNsec(privateJwk: EcdsaJwkPrivate): string {
         const privKeyBytes = base64url.baseDecode(privateJwk.d);
         return bech32.encode('nsec', bech32.toWords(Buffer.from(privKeyBytes)), 1000);

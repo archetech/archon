@@ -106,6 +106,9 @@ export interface Cipher {
 
     signHash(msgHash: string, privateJwk: EcdsaJwkPrivate): string,
     signSchnorr(msgHash: string, privateJwk: EcdsaJwkPrivate): string,
+    // BIP-340 verification of a Schnorr signature over a 32-byte hash, by an
+    // x-only public key, all in hex, as Nostr events carry them.
+    verifySchnorr(msgHash: string, sigHex: string, pubkeyHex: string): boolean,
     verifySig(msgHash: string, sigHex: string, publicJwk: EcdsaJwkPublic): boolean,
 
     jwkToNsec(privateJwk: EcdsaJwkPrivate): string,

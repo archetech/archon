@@ -28,6 +28,14 @@ export const IPNS_KEY_NAME = process.env.ARCHON_HERALD_IPNS_KEY_NAME || SERVICE_
 export const DEFAULT_MEMBERSHIP_SCHEMA_DID = 'did:cid:bagaaieravnv5onsflewvrz6urhwfjixfnwq7bgc3ejhlrj2nekx75ddhdupq';
 export const MEMBERSHIP_SCHEMA_DID = process.env.ARCHON_HERALD_MEMBERSHIP_SCHEMA_DID || DEFAULT_MEMBERSHIP_SCHEMA_DID;
 export const TOR_PROXY = process.env.ARCHON_HERALD_TOR_PROXY || '';
+// Nostr zaps (NIP-57) to name@domain need the node's Lightning mediator, which
+// says whether a name's Lightning wallet is on this node and whether an
+// invoice is paid, and the key its internal routes take. Unset, the mediator
+// is the `lightning` profile's container where COMPOSE_PROFILES lists that
+// profile. Zaps are offered only when both are set.
+export const LIGHTNING_URL = process.env.ARCHON_HERALD_LIGHTNING_URL
+    || ((process.env.ARCHON_COMPOSE_PROFILES ?? '').split(',').map(profile => profile.trim()).includes('lightning') ? 'http://lightning-mediator:4235' : '');
+export const LIGHTNING_INVOICE_API_KEY = process.env.ARCHON_LIGHTNING_INVOICE_API_KEY || '';
 export const ADMIN_API_KEY = process.env.ARCHON_ADMIN_API_KEY || process.env.ARCHON_HERALD_ADMIN_API_KEY || '';
 
 // The value sample.env and minimal-sample.env ship for ARCHON_ADMIN_API_KEY.
@@ -62,8 +70,9 @@ export function webhookSecretProblem(sendgridApiKey: string, webhookSecret: stri
 
 // The logged form of a request URL: the value of a `secret` query parameter,
 // which the inbound email webhook carries, is replaced.
+// Also leaves out a zap request (`nostr`), which can be 4 KB.
 export function redactSecretParam(url: string): string {
-    return url.replace(/([?&]secret=)[^&#]*/gi, '$1[redacted]');
+    return url.replace(/([?&](?:secret|nostr)=)[^&#]*/gi, '$1[redacted]');
 }
 // Personal Agent Protocol (Poppy) Company support; see docs/plans/poppy-1395.md.
 export const POPPY_ENABLED = process.env.ARCHON_HERALD_POPPY_ENABLED === 'true';
