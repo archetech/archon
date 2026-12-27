@@ -185,16 +185,22 @@ program
             const check = await keymaster.checkWallet();
             const { checked, unresolved, deleted } = check;
             const elsewhere = check.ownedElsewhere ?? 0;
+            const missing = check.ownedMissing ?? 0;
 
-            if (unresolved === 0 && deleted === 0 && elsewhere === 0) {
+            if (unresolved === 0 && deleted === 0 && elsewhere === 0 && missing === 0 && !check.ownedUnchecked?.length) {
                 console.log(`${checked} DIDs checked, no problems found`);
             }
             else {
-                console.log(`${checked} DIDs checked, ${deleted} deactivated DIDs found, ${elsewhere} owned DIDs controlled by another DID, ${unresolved} DIDs did not resolve`);
+                console.log(`${checked} DIDs checked, ${deleted} deactivated DIDs found, ${elsewhere} owned DIDs controlled by another DID, ${missing} owned DIDs missing from the wallet, ${unresolved} DIDs did not resolve`);
             }
 
             if (check.backupSize !== undefined) {
                 console.log(`A wallet backup would be ${check.backupSize} of at most ${check.backupLimit} bytes`);
+            }
+
+            if (check.ownedUnchecked && check.ownedUnchecked.length > 0) {
+                const wallet = await keymaster.loadWallet();
+                note(`Warning: owned DIDs missing from the wallet were not counted for ${incompleteNames(wallet, check.ownedUnchecked).join(', ')}, because the controller index could not be read`);
             }
 
             if (check.ownedIncomplete && check.ownedIncomplete.length > 0) {

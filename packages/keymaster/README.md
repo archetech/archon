@@ -171,7 +171,7 @@ It then uses `ARCHON_NODE_URL` and `ARCHON_PASSPHRASE` during setup, creates the
 | Wallet | `create-wallet` | Create a new wallet (or show existing) |
 | Wallet | `new-wallet` | Create a new wallet |
 | Wallet | `show-wallet` | Display wallet contents |
-| Wallet | `check-wallet` | Validate DIDs in wallet, and report the size a backup would have |
+| Wallet | `check-wallet` | Validate DIDs in wallet, count owned assets missing from it, and report the size a backup would have |
 | Wallet | `fix-wallet` | Remove deactivated DIDs from wallet, and add owned assets from the controller index |
 | Wallet | `import-wallet <phrase>` | Create wallet from recovery phrase |
 | Wallet | `show-mnemonic` | Show recovery phrase |
@@ -437,6 +437,8 @@ These commands do not apply the attribution rules, which decide whether an objec
 When the index cannot be read, the recovery still succeeds, keeps the other two sources, and records the identity's DID in the wallet's `ownedIncomplete` list. The recovery commands print a warning naming those identities, the recovery routes return the list as `ownedIncomplete`, `check-wallet` reports it, and wallet exports carry it.
 
 `fix-wallet` removes an identity, held DID or alias only when its DID resolves as deactivated, and keeps and reports one that does not resolve. It reads the controller index once for each identity and adds the assets missing from `owned`, except those in `revoking`; it removes an owned DID that is deactivated, has `validUntil` or is now controlled by another DID, and keeps one that does not resolve. After a full read of an identity's index it removes the identity from `ownedIncomplete`. When the index cannot be read it adds nothing, does the rest, and reports the identity.
+
+`check-wallet` reads the controller index in the same way and counts the assets that `fix-wallet` would add, so a check after a fix reports none. An identity whose index cannot be read is named in a warning, and its missing assets are not counted.
 
 ### Client
 

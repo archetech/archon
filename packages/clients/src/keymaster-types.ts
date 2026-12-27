@@ -113,6 +113,12 @@ export interface CheckWalletResult {
     deleted: number;
     // Owned DIDs that resolve as controlled by another DID, which fixWallet removes.
     ownedElsewhere: number;
+    // Assets the controller index lists for an identity that its owned list
+    // lacks and that are not in its `revoking` list, which fixWallet adds.
+    ownedMissing: number;
+    // DIDs of identities whose controller index could not be read, so
+    // ownedMissing does not count their missing assets.
+    ownedUnchecked: string[];
     // The wallet's `ownedIncomplete` list.
     ownedIncomplete: string[];
     // Whether the wallet's owned-asset store does not yet hold every identity's

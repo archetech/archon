@@ -141,6 +141,13 @@ import { decryptWithPassphrase, encryptWithPassphrase } from '@didcid/cipher/pas
 // name such as `constructor` or `__proto__` must be looked up and stored as an
 // own property: `in` and indexing also see Object.prototype, and assigning
 // `__proto__` replaces the prototype instead of adding an entry.
+// Whether fixWallet removes an identity whose DID is in this state. One that
+// holds Cashu state or Lightning keys is kept, because its funds do not depend
+// on the DID resolving.
+function fixRemovesId(id: IDInfo, state: string): boolean {
+    return state === 'deactivated' && !hasCashuState(id) && !hasLightningKeys(id);
+}
+
 function hasName(map: object | undefined, name: string): boolean {
     return !!map && Object.prototype.hasOwnProperty.call(map, name);
 }
@@ -990,6 +997,8 @@ export default class Keymaster implements KeymasterInterface {
         let unresolved = 0;
         let deleted = 0;
         let ownedElsewhere = 0;
+        let ownedMissing = 0;
+        const ownedUnchecked: string[] = [];
 
         const count = async (did: string) => {
             const state = await this.walletDidState(did);
@@ -1002,6 +1011,7 @@ export default class Keymaster implements KeymasterInterface {
             }
 
             checked += 1;
+            return state;
         };
 
         // Reading the wallet's keys fails for a key problem, which is raised.
@@ -1021,12 +1031,35 @@ export default class Keymaster implements KeymasterInterface {
             checked += 1;
         }
 
+        // Identities that fixWallet removes, which get no assets added.
+        const removedIds = new Set<string>();
         for (const name of Object.keys(wallet.ids)) {
-            await count(wallet.ids[name].did);
+            if (fixRemovesId(wallet.ids[name], await count(wallet.ids[name].did))) {
+                removedIds.add(wallet.ids[name].did);
+            }
         }
 
         for (const id of Object.values(wallet.ids)) {
-            for (const did of await this.ownedAssets(wallet, id)) {
+            const owned = await this.ownedAssets(wallet, id);
+
+            // Assets the controller index lists that the identity's list lacks,
+            // which fixWallet adds. One whose deletion waits to be anchored has
+            // left the list but is still in the index.
+            if (!removedIds.has(id.did)) {
+                try {
+                    const listed = new Set([...owned, ...(id.revoking ?? [])]);
+                    for (const did of new Set(await readControllerIndex(this.gatekeeper, id.did))) {
+                        if (!listed.has(did)) {
+                            ownedMissing += 1;
+                        }
+                    }
+                }
+                catch {
+                    ownedUnchecked.push(id.did);
+                }
+            }
+
+            for (const did of owned) {
                 const state = await this.ownedDidState(did, id.did);
 
                 if (state === 'deactivated') {
@@ -1060,6 +1093,8 @@ export default class Keymaster implements KeymasterInterface {
             unresolved,
             deleted,
             ownedElsewhere,
+            ownedMissing,
+            ownedUnchecked,
             ownedIncomplete: [...(wallet.ownedIncomplete ?? [])],
             ownedStoreIncomplete: await this.ownedStoreIncomplete(wallet),
             ...(this._ownedMigrationError !== undefined && { ownedMigrationError: this._ownedMigrationError }),
@@ -1100,7 +1135,7 @@ export default class Keymaster implements KeymasterInterface {
                         idsUnresolved++;
                     }
                     else if (state === 'deactivated') {
-                        if (hasCashuState(wallet.ids[name]) || hasLightningKeys(wallet.ids[name])) {
+                        if (!fixRemovesId(wallet.ids[name], state)) {
                             idsKept.push(name);
                             continue;
                         }

@@ -446,7 +446,7 @@ export function createCoreRouter(options: CreateKeymasterRouterOptions): express
      * /wallet/check:
      *   post:
      *     summary: Check that the wallet's DIDs resolve.
-     *     description: Resolves every identity, owned DID, held DID and alias in the wallet, and counts those that resolve as deactivated apart from those that do not resolve. A DID that does not resolve may only be unknown to the Gatekeeper for now, for example while it is unreachable or has not synced.
+     *     description: Resolves every identity, owned DID, held DID and alias in the wallet, and counts those that resolve as deactivated apart from those that do not resolve. Reads the controller index for each identity and counts the assets it lists that the identity's owned list lacks. A DID that does not resolve may only be unknown to the Gatekeeper for now, for example while it is unreachable or has not synced.
      *     responses:
      *       200:
      *         description: The check result object.
@@ -470,6 +470,14 @@ export function createCoreRouter(options: CreateKeymasterRouterOptions): express
      *                     ownedElsewhere:
      *                       type: integer
      *                       description: Number of owned DIDs that resolve as controlled by another DID. The fix removes them.
+     *                     ownedMissing:
+     *                       type: integer
+     *                       description: Number of assets the Gatekeeper's controller index lists for an identity that its owned list lacks and that are not waiting to be deleted. The fix adds them.
+     *                     ownedUnchecked:
+     *                       type: array
+     *                       items:
+     *                         type: string
+     *                       description: DIDs of identities whose controller index could not be read, so ownedMissing does not count their missing assets.
      *                     ownedIncomplete:
      *                       type: array
      *                       items:

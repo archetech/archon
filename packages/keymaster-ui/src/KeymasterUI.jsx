@@ -1,4 +1,5 @@
 import DIDRepairDialog from '@didcid/wallet-ui/did-repair';
+import { describeWalletCheck, describeWalletFix } from '@didcid/wallet-ui/wallet-check';
 import CashuPanel from './CashuPanel.jsx';
 import GrantsPanel from './GrantsPanel.jsx';
 import { useEffect, useRef, useState, useMemo, useCallback } from 'react';
@@ -3626,24 +3627,16 @@ function KeymasterUI({ keymaster, title, challengeDID, grantDID, onWalletUpload,
     async function checkWallet() {
         setCheckingWallet(true);
         try {
-            const { checked, unresolved, deleted } = await keymaster.checkWallet();
-            // The fix removes only deactivated DIDs. A DID that does not resolve
-            // may only be unknown to the node for now, so it is a reason to
-            // wait, not to fix.
-            const wait = `${unresolved} DIDs did not resolve. The node may be unreachable or still syncing. Check again later; fixing the wallet keeps them.`;
+            const report = describeWalletCheck(await keymaster.checkWallet());
 
-            if (unresolved === 0 && deleted === 0) {
-                showError(`${checked} DIDs checked, no problems found`);
+            if (report.kind === 'ok') {
+                showSuccess(report.message);
             }
-            else if (deleted === 0) {
-                showError(`${checked} DIDs checked\n${wait}`);
+            else if (report.kind === 'unresolved') {
+                showAlert(report.message);
             }
-            else if (await showConfirm(`${checked} DIDs checked\n${deleted} deactivated DIDs found\n` + (unresolved > 0 ? wait + '\n' : '') + '\nRemove the deactivated DIDs from the wallet?')) {
-                const fix = await keymaster.fixWallet();
-                const kept = fix.idsUnresolved + fix.ownedUnresolved + fix.heldUnresolved + fix.aliasesUnresolved;
-                showError(`${fix.idsRemoved} IDs removed\n${fix.ownedRemoved} owned DIDs removed\n${fix.heldRemoved} held DIDs removed\n${fix.aliasesRemoved} aliases removed` +
-                    (kept > 0 ? `\n${kept} entries kept because their DIDs did not resolve` : '') +
-                    (fix.idsKept?.length > 0 ? '\nDeactivated IDs kept because they hold Cashu or Lightning state: ' + fix.idsKept.join(', ') : ''));
+            else if (await showConfirm(report.message)) {
+                showSuccess(describeWalletFix(await keymaster.fixWallet()));
                 refreshAll();
             }
 

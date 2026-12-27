@@ -323,11 +323,14 @@ def test_a_store_of_another_seed_is_emptied_and_rebuilt(gatekeeper, monkeypatch)
     assert run(later.list_assets("Alice")) == []
     assert run(later.check_wallet())["ownedStoreIncomplete"] is True
     assert run(later.load_wallet())["ownedIncomplete"] == [alice]
+    assert run(later.check_wallet())["ownedUnchecked"] == [alice]
 
     monkeypatch.undo()
+    assert run(later.check_wallet())["ownedMissing"] == 1
     assert run(later.fix_wallet())["ownedAdded"] == 1
     assert run(later.list_assets("Alice")) == [asset]
-    assert run(later.check_wallet())["ownedStoreIncomplete"] is False
+    checked = run(later.check_wallet())
+    assert (checked["ownedStoreIncomplete"], checked["ownedMissing"]) == (False, 0)
 
 
 def test_a_store_of_another_seed_is_rebuilt_from_the_index_at_load(gatekeeper):
@@ -340,7 +343,8 @@ def test_a_store_of_another_seed_is_rebuilt_from_the_index_at_load(gatekeeper):
 
     later = _on(gatekeeper, store)
     assert run(later.list_assets("Alice")) == [asset]
-    assert run(later.check_wallet())["ownedStoreIncomplete"] is False
+    checked = run(later.check_wallet())
+    assert (checked["ownedStoreIncomplete"], checked["ownedMissing"]) == (False, 0)
 
 
 def test_same_seed_wallet_is_merged_by_identity_did(gatekeeper):
@@ -546,7 +550,8 @@ def test_rebuild_stays_incomplete_when_an_identity_is_added_between_pages(gateke
 
     monkeypatch.undo()
     run(later.fix_wallet())
-    assert run(later.check_wallet())["ownedStoreIncomplete"] is False
+    checked = run(later.check_wallet())
+    assert (checked["ownedStoreIncomplete"], checked["ownedMissing"]) == (False, 0)
 
 
 def test_rebuild_stays_incomplete_when_a_page_could_not_be_written(gatekeeper, monkeypatch):
@@ -613,4 +618,5 @@ def test_recovery_stopped_after_saving_the_wallet_leaves_the_store_incomplete(ga
     later = _on(gatekeeper, store)
     assert run(later.list_ids()) == ["Alice"]
     assert run(later.list_assets("Alice")) == [asset]
-    assert run(later.check_wallet())["ownedStoreIncomplete"] is False
+    checked = run(later.check_wallet())
+    assert (checked["ownedStoreIncomplete"], checked["ownedMissing"]) == (False, 0)

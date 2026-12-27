@@ -278,7 +278,7 @@ const WalletTab = () => {
             />
 
             <WarningModal
-                title="Remove Deactivated DIDs?"
+                title="Fix Wallet?"
                 warningText={checkResultMessage}
                 isOpen={showFixModal}
                 onClose={handleCloseFixModal}

@@ -461,15 +461,24 @@ async def cmd_check_wallet(km: Keymaster, args: argparse.Namespace) -> None:
     unresolved = result.get("unresolved", 0)
     deleted = result.get("deleted", 0)
     elsewhere = result.get("ownedElsewhere", 0)
-    if unresolved == 0 and deleted == 0 and elsewhere == 0:
+    missing = result.get("ownedMissing", 0)
+    if unresolved == 0 and deleted == 0 and elsewhere == 0 and missing == 0 and not result.get("ownedUnchecked"):
         print(f"{checked} DIDs checked, no problems found")
     else:
         print(
             f"{checked} DIDs checked, {deleted} deactivated DIDs found, "
-            f"{elsewhere} owned DIDs controlled by another DID, {unresolved} DIDs did not resolve"
+            f"{elsewhere} owned DIDs controlled by another DID, {missing} owned DIDs missing from the wallet, "
+            f"{unresolved} DIDs did not resolve"
         )
     if result.get("backupSize") is not None:
         print(f"A wallet backup would be {result['backupSize']} of at most {result.get('backupLimit')} bytes")
+    if result.get("ownedUnchecked"):
+        names = _incomplete_names(await km.load_wallet(), result["ownedUnchecked"])
+        print(
+            f"Warning: owned DIDs missing from the wallet were not counted for {', '.join(names)}, "
+            "because the controller index could not be read",
+            file=sys.stderr,
+        )
     if result.get("ownedIncomplete"):
         _warn_incomplete(await km.load_wallet(), result["ownedIncomplete"])
 

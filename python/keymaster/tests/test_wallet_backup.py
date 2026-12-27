@@ -296,6 +296,95 @@ def test_recover_id_without_the_index_reports_the_identity(testbed, monkeypatch)
     assert run(km.load_wallet())["ownedIncomplete"] == [bob]
 
 
+# check_wallet with the controller index ---------------------------------------
+
+def test_check_wallet_counts_an_asset_the_owned_list_lacks_and_fix_adds_it(testbed):
+    km = testbed.keymaster
+    run(km.create_id("Bob"))
+    asset = run(km.create_asset({"name": "thing"}))
+    run(km.create_asset({"name": "listed"}))
+    run(km.remove_from_owned(asset, "Bob"))
+
+    checked = run(km.check_wallet())
+    assert (checked["ownedMissing"], checked["ownedUnchecked"]) == (1, [])
+    assert run(km.fix_wallet())["ownedAdded"] == 1
+    assert run(km.check_wallet())["ownedMissing"] == 0
+
+
+def test_check_wallet_counts_a_did_the_index_lists_twice_once(testbed, monkeypatch):
+    km = testbed.keymaster
+    run(km.create_id("Bob"))
+    asset = run(km.create_asset({"name": "thing"}))
+    run(km.remove_from_owned(asset, "Bob"))
+
+    async def listing(controller, after=None, limit=None):
+        return {"assets": [asset, asset]}
+
+    monkeypatch.setattr(testbed.gatekeeper, "list_controlled_assets", listing)
+    assert run(km.check_wallet())["ownedMissing"] == 1
+    assert run(km.fix_wallet())["ownedAdded"] == 1
+
+
+def test_check_wallet_does_not_count_the_assets_of_an_identity_fix_removes(testbed):
+    km = testbed.keymaster
+    bob = run(km.create_id("Bob"))
+    asset = run(km.create_asset({"name": "thing"}))
+    run(km.remove_from_owned(asset, "Bob"))
+    run(km.create_id("Carol"))
+    run(km.revoke_did(bob))
+
+    checked = run(km.check_wallet())
+    fixed = run(km.fix_wallet())
+    assert fixed["idsRemoved"] == 1
+    assert checked["ownedMissing"] == fixed["ownedAdded"] == 0
+
+
+def test_check_wallet_counts_the_assets_of_a_deactivated_identity_fix_keeps(testbed):
+    km = testbed.keymaster
+    bob = run(km.create_id("Bob"))
+    asset = run(km.create_asset({"name": "thing"}))
+    run(km.remove_from_owned(asset, "Bob"))
+    wallet = deepcopy(run(km.load_wallet()))
+    wallet["ids"]["Bob"]["lightning"] = {"walletId": "w", "adminKey": "a", "invoiceKey": "i"}
+    run(km.save_wallet(wallet, overwrite=True))
+    run(km.revoke_did(bob))
+
+    checked = run(km.check_wallet())
+    fixed = run(km.fix_wallet())
+    assert fixed["idsKept"] == ["Bob"]
+    assert checked["ownedMissing"] == fixed["ownedAdded"] == 1
+
+
+def test_check_wallet_does_not_count_an_asset_whose_deletion_waits(testbed):
+    km = testbed.keymaster
+    run(km.create_id("Bob"))
+    asset = run(km.create_asset({"name": "thing"}))
+    wallet = deepcopy(run(km.load_wallet()))
+    wallet["ids"]["Bob"]["revoking"] = [asset]
+    run(km.save_wallet(wallet, overwrite=True))
+    run(km.remove_from_owned(asset, "Bob"))
+
+    assert run(km.check_wallet())["ownedMissing"] == 0
+
+
+def test_check_wallet_reports_an_identity_whose_index_cannot_be_read(testbed, monkeypatch):
+    km = testbed.keymaster
+    bob = run(km.create_id("Bob"))
+    run(km.create_id("Carol"))
+    asset = run(km.create_asset({"name": "thing"}))
+    run(km.remove_from_owned(asset, "Carol"))
+    list_assets = testbed.gatekeeper.list_controlled_assets
+
+    async def listing(controller, after=None, limit=None):
+        if controller == bob:
+            raise RuntimeError("Client error '404 Not Found'")
+        return await list_assets(controller, after=after, limit=limit)
+
+    monkeypatch.setattr(testbed.gatekeeper, "list_controlled_assets", listing)
+    checked = run(km.check_wallet())
+    assert (checked["ownedMissing"], checked["ownedUnchecked"]) == (1, [bob])
+
+
 # fix_wallet with the controller index -----------------------------------------
 
 def test_fix_wallet_adds_missing_drops_moved_and_keeps_unresolved(testbed):
@@ -314,7 +403,8 @@ def test_fix_wallet_adds_missing_drops_moved_and_keeps_unresolved(testbed):
     run(km.update_did(moved, {"didDocument": {**doc["didDocument"], "controller": carol}}))
     run(km.remove_from_owned(moved, "Carol"))
 
-    assert run(km.check_wallet())["ownedElsewhere"] == 1
+    checked = run(km.check_wallet())
+    assert (checked["ownedElsewhere"], checked["ownedMissing"]) == (1, 2)
 
     fixed = run(km.fix_wallet())
     assert {key: fixed[key] for key in ("ownedAdded", "ownedElsewhere", "ownedRemoved", "ownedUnresolved")} == {
