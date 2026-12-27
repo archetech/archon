@@ -530,11 +530,25 @@ describe('publish routes', () => {
         const { app, store } = build({ config: baseConfig({ publicHost: 'https://node.example' }) });
 
         await post(app, '/api/v1/lightning/publish', publishBody('did:cid:alice', 'inkey'));
-        expect(store.published.get('did:cid:alice')).toBe('inkey');
+        expect(store.published.get('alice')).toBe('inkey');
 
         const removed = await del(app, `/api/v1/lightning/publish/${encodeURIComponent('did:cid:alice')}`, unpublishBody('did:cid:alice'));
         expect(removed.status).toBe(200);
         expect(store.published.size).toBe(0);
+    });
+
+    it('finds a published wallet by the DID in full or by its suffix', async () => {
+        const { app, store } = build({ config: baseConfig({ publicHost: 'https://node.example' }) });
+        // Keymaster publishes by the suffix, and Herald asks with the full DID.
+        store.published.set('alice', 'inkey');
+
+        const recipient = (did: string) => request(app).post('/api/v1/lightning/recipient')
+            .set('X-Archon-Invoice-Key', INVOICE_KEY).send({ did });
+        expect((await recipient('did:cid:alice')).body).toStrictEqual({ published: true });
+
+        await post(app, '/api/v1/lightning/publish', publishBody('did:cid:bob', 'bob-inkey'));
+        expect(store.published.get('bob')).toBe('bob-inkey');
+        expect((await recipient('did:cid:bob')).body).toStrictEqual({ published: true });
     });
 
     it('answers 500 when the store fails', async () => {
@@ -550,6 +564,8 @@ describe('publish routes', () => {
 
 describe('proof of control of the DID', () => {
     const ALICE = 'did:cid:alice';
+    // The store keeps a published wallet under the DID's suffix.
+    const STORED = 'alice';
     const publicHost = () => baseConfig({ publicHost: 'https://node.example' });
     const publish = (app: any, body: any) => post(app, '/api/v1/lightning/publish', body);
     const unpublish = (app: any, did: string, body?: any) => del(app, `/api/v1/lightning/publish/${encodeURIComponent(did)}`, body);
@@ -567,12 +583,12 @@ describe('proof of control of the DID', () => {
 
     it('refuses to unpublish without a proof', async () => {
         const { app, store } = build({ config: publicHost() });
-        store.published.set(ALICE, 'inkey');
+        store.published.set(STORED, 'inkey');
 
         const response = await unpublish(app, ALICE);
 
         expect(response.status).toBe(401);
-        expect(store.published.get(ALICE)).toBe('inkey');
+        expect(store.published.get(STORED)).toBe('inkey');
     });
 
     it('publishes under the DID suffix when the proof is by the full DID', async () => {
@@ -588,7 +604,7 @@ describe('proof of control of the DID', () => {
 
     it('refuses a proof by another DID', async () => {
         const { app, store } = build({ config: publicHost() });
-        store.published.set(ALICE, 'alice-key');
+        store.published.set(STORED, 'alice-key');
 
         const published = await publish(app, { did: ALICE, invoiceKey: 'mallory-key', proof: proofFor('publish', 'did:cid:mallory', 'mallory-key') });
         const unpublished = await unpublish(app, ALICE, { proof: proofFor('unpublish', 'did:cid:mallory') });
@@ -596,7 +612,7 @@ describe('proof of control of the DID', () => {
         expect(published.status).toBe(403);
         expect(published.body.error).toBe('The proof is not by the DID being published');
         expect(unpublished.status).toBe(403);
-        expect(store.published.get(ALICE)).toBe('alice-key');
+        expect(store.published.get(STORED)).toBe('alice-key');
     });
 
     it('refuses a proof signed by a key the DID does not hold', async () => {
@@ -658,7 +674,7 @@ describe('proof of control of the DID', () => {
 
     it('refuses a proof made for the other action', async () => {
         const { app, store } = build({ config: publicHost() });
-        store.published.set(ALICE, 'inkey');
+        store.published.set(STORED, 'inkey');
 
         const published = await publish(app, { did: ALICE, invoiceKey: 'inkey', proof: proofFor('unpublish', ALICE) });
         const unpublished = await unpublish(app, ALICE, { proof: proofFor('publish', ALICE, 'inkey') });
@@ -666,7 +682,7 @@ describe('proof of control of the DID', () => {
         expect(published.status).toBe(403);
         expect(published.body.error).toBe('The proof signature does not verify');
         expect(unpublished.status).toBe(403);
-        expect(store.published.get(ALICE)).toBe('inkey');
+        expect(store.published.get(STORED)).toBe('inkey');
     });
 
     it('refuses a proof made for another invoice key', async () => {
@@ -704,7 +720,7 @@ describe('proof of control of the DID', () => {
     it('removes a deactivated DID\'s entry with a proof made before it was deactivated', async () => {
         const { app, store, resolveDID } = build({ config: publicHost() });
         resolveDID.mockResolvedValue({ didDocument: {}, didDocumentMetadata: { deactivated: true } });
-        store.published.set(ALICE, 'inkey');
+        store.published.set(STORED, 'inkey');
 
         const response = await unpublish(app, ALICE, unpublishBody(ALICE));
 
@@ -714,18 +730,18 @@ describe('proof of control of the DID', () => {
 
     it('refuses an unpublish that names a live DID as deactivated', async () => {
         const { app, store } = build({ config: publicHost() });
-        store.published.set(ALICE, 'inkey');
+        store.published.set(STORED, 'inkey');
 
         const response = await unpublish(app, ALICE, { deactivated: ALICE });
 
         expect(response.status).toBe(401);
         expect(response.body.error).toBe('The DID is not deactivated; a proof of control of the DID is required');
-        expect(store.published.get(ALICE)).toBe('inkey');
+        expect(store.published.get(STORED)).toBe('inkey');
     });
 
     it('refuses an unpublish that names another DID as deactivated, without resolving it', async () => {
         const { app, store, resolveDID } = build({ config: publicHost() });
-        store.published.set(ALICE, 'inkey');
+        store.published.set(STORED, 'inkey');
 
         const other = await unpublish(app, ALICE, { deactivated: 'did:cid:mallory' });
         const malformed = await unpublish(app, ALICE, { deactivated: ['did:cid:alice'] });
@@ -734,7 +750,7 @@ describe('proof of control of the DID', () => {
         expect(other.body.error).toBe('The deactivated DID named is not the DID being unpublished');
         expect(malformed.status).toBe(403);
         expect(resolveDID).not.toHaveBeenCalled();
-        expect(store.published.get(ALICE)).toBe('inkey');
+        expect(store.published.get(STORED)).toBe('inkey');
     });
 
     it('does not accept a deactivated DID in place of a proof to publish', async () => {
@@ -750,7 +766,7 @@ describe('proof of control of the DID', () => {
     it('refuses a request it cannot accept without waiting for the Gatekeeper', async () => {
         const getResolver = jest.fn<any>(() => new Promise(() => {}));
         const { app, store } = build({ config: publicHost(), getResolver });
-        store.published.set(ALICE, 'inkey');
+        store.published.set(STORED, 'inkey');
 
         const missing = await publish(app, { did: ALICE, invoiceKey: 'inkey' });
         const unproved = await unpublish(app, ALICE);
@@ -762,7 +778,7 @@ describe('proof of control of the DID', () => {
         expect(expired.status).toBe(403);
         expect(another.status).toBe(403);
         expect(getResolver).not.toHaveBeenCalled();
-        expect(store.published.get(ALICE)).toBe('inkey');
+        expect(store.published.get(STORED)).toBe('inkey');
     });
 
     it.each([
@@ -771,7 +787,7 @@ describe('proof of control of the DID', () => {
     ])('answers 500 when the Gatekeeper is %s, not a refusal', async (_name, error) => {
         const { app, store, resolveDID } = build({ config: publicHost() });
         resolveDID.mockRejectedValue(error);
-        store.published.set(ALICE, 'inkey');
+        store.published.set(STORED, 'inkey');
 
         const published = await publish(app, publishBody('did:cid:bob', 'inkey'));
         const unpublished = await unpublish(app, ALICE, unpublishBody(ALICE));
@@ -781,8 +797,8 @@ describe('proof of control of the DID', () => {
         expect(published.body.error).toBe(error.message);
         expect(unpublished.status).toBe(500);
         expect(deactivated.status).toBe(500);
-        expect(store.published.get(ALICE)).toBe('inkey');
-        expect(store.published.has('did:cid:bob')).toBe(false);
+        expect(store.published.get(STORED)).toBe('inkey');
+        expect(store.published.has('bob')).toBe(false);
     });
 
     it('refuses a DID the Gatekeeper does not find', async () => {
@@ -1419,7 +1435,7 @@ describe('L402 pending invoice lifecycle', () => {
 describe('public invoice endpoint', () => {
     it('needs no admin key -- it is what a payer fetches', async () => {
         const { app, store } = build();
-        await store.savePublishedLightning('did:cid:alice', 'inkey');
+        await store.savePublishedLightning('alice', 'inkey');
 
         const response = await request(app).get(`/invoice/${encodeURIComponent('did:cid:alice')}?amount=100&memo=tip`);
 
@@ -1437,7 +1453,7 @@ describe('public invoice endpoint', () => {
         expect(unpublished.status).toBe(404);
         expect(unpublished.body.error).toBe('DID has not published Lightning');
 
-        await store.savePublishedLightning('did:cid:alice', 'inkey');
+        await store.savePublishedLightning('alice', 'inkey');
         expect((await request(app).get(`/invoice/${encodeURIComponent('did:cid:alice')}?amount=-1`)).status).toBe(400);
     });
 
@@ -1450,7 +1466,7 @@ describe('public invoice endpoint', () => {
 
     it('commits the invoice to a description when one is given', async () => {
         const { app, store, lnbits } = build();
-        await store.savePublishedLightning('did:cid:alice', 'inkey');
+        await store.savePublishedLightning('alice', 'inkey');
         const zapRequest = JSON.stringify({ kind: 9734, content: 'Zap ⚡', tags: [['p', 'ab'], ['amount', '100000']] });
 
         const response = await request(app)
@@ -1464,7 +1480,7 @@ describe('public invoice endpoint', () => {
 
     it('creates a plain memo invoice without a description', async () => {
         const { app, store, lnbits } = build();
-        await store.savePublishedLightning('did:cid:alice', 'inkey');
+        await store.savePublishedLightning('alice', 'inkey');
 
         const response = await request(app).get(`/invoice/${encodeURIComponent('did:cid:alice')}?amount=100&memo=tip`);
 
@@ -1474,7 +1490,7 @@ describe('public invoice endpoint', () => {
 
     it('refuses a description that is repeated, empty or too long', async () => {
         const { app, store, lnbits } = build();
-        await store.savePublishedLightning('did:cid:alice', 'inkey');
+        await store.savePublishedLightning('alice', 'inkey');
         const path = `/invoice/${encodeURIComponent('did:cid:alice')}`;
 
         const repeated = await request(app).get(`${path}?amount=100&description=a&description=b`);
@@ -1508,7 +1524,7 @@ describe('recipients on this node, for internal clients', () => {
         // Drawbridge adds the admin key to every public request it passes on
         // under /api/v1/lightning, so the admin key would make this public.
         const { app, store } = build();
-        await store.savePublishedLightning('did:cid:alice', 'inkey');
+        await store.savePublishedLightning('alice', 'inkey');
         const body = { did: 'did:cid:alice', paymentHash: HASH };
 
         expect((await request(app).post(path).send(body)).status).toBe(401);
@@ -1520,7 +1536,7 @@ describe('recipients on this node, for internal clients', () => {
 
     it('reports whether a DID has published Lightning here', async () => {
         const { app, store } = build();
-        await store.savePublishedLightning('did:cid:alice', 'inkey');
+        await store.savePublishedLightning('alice', 'inkey');
         const path = '/api/v1/lightning/recipient';
 
         expect((await ask(app, path, { did: 'did:cid:alice' })).body).toStrictEqual({ published: true });
@@ -1533,7 +1549,7 @@ describe('recipients on this node, for internal clients', () => {
         const lnbits = fakeLnbits();
         lnbits.checkPayment.mockResolvedValue({ paid: true, status: 'success', preimage: 'p1' });
         const { app, store } = build({ lnbits });
-        await store.savePublishedLightning('did:cid:alice', 'alice-inkey');
+        await store.savePublishedLightning('alice', 'alice-inkey');
 
         const response = await ask(app, '/api/v1/lightning/recipient-payment', { did: 'did:cid:alice', paymentHash: 'A'.repeat(64) });
 
@@ -1546,7 +1562,7 @@ describe('recipients on this node, for internal clients', () => {
         const lnbits = fakeLnbits();
         lnbits.checkPayment.mockResolvedValue({ paid: false, status: 'pending', preimage: 'p1' });
         const { app, store } = build({ lnbits });
-        await store.savePublishedLightning('did:cid:alice', 'inkey');
+        await store.savePublishedLightning('alice', 'inkey');
 
         const response = await ask(app, '/api/v1/lightning/recipient-payment', { did: 'did:cid:alice', paymentHash: HASH });
 
@@ -1564,7 +1580,7 @@ describe('recipients on this node, for internal clients', () => {
         expect(unknown.body.error).toBe('DID has not published Lightning');
         expect(lnbits.checkPayment).not.toHaveBeenCalled();
 
-        await store.savePublishedLightning('did:cid:alice', 'inkey');
+        await store.savePublishedLightning('alice', 'inkey');
         lnbits.checkPayment.mockRejectedValueOnce(new PaymentNotFoundError('Payment does not exist.'));
         const missing = await ask(app, path, { did: 'did:cid:alice', paymentHash: HASH });
         expect(missing.status).toBe(404);
@@ -1576,7 +1592,7 @@ describe('recipients on this node, for internal clients', () => {
 
     it('refuses a payment hash that is not 64 hexadecimal characters', async () => {
         const { app, store, lnbits } = build();
-        await store.savePublishedLightning('did:cid:alice', 'inkey');
+        await store.savePublishedLightning('alice', 'inkey');
         const path = '/api/v1/lightning/recipient-payment';
 
         for (const paymentHash of [undefined, '', 'a'.repeat(63), 'g'.repeat(64), `${'a'.repeat(64)}/x`, 64]) {
@@ -1899,7 +1915,7 @@ describe('LNBits failures', () => {
 
     it('answers the public invoice route by the kind of failure', async () => {
         const store = new FakeStore();
-        store.published.set('did:cid:bob', 'invoice-key');
+        store.published.set('bob', 'invoice-key');
         const lnbits = fakeLnbits();
         const { app } = build({ store, lnbits });
 

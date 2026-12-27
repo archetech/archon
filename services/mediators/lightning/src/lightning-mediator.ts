@@ -60,6 +60,13 @@ const INVOICE_TIMEOUT_MS = 30_000;
 // leaves room for that at the worst case.
 const DESCRIPTION_LIMIT = 4 * 1024;
 const PAYMENT_HASH = /^[0-9a-fA-F]{64}$/;
+
+// Published wallets are stored under the DID's suffix, the form Keymaster
+// publishes and the invoice endpoint on the DID document names, so a DID
+// given in full or by its suffix finds the same entry.
+function publishedId(did: string): string {
+    return did.split(':').pop() ?? did;
+}
 const INVOICE_RESPONSE_LIMIT = 16 * 1024;
 
 // How much of a Lightning Address's LNURL-pay answer is read. Its `metadata`
@@ -559,7 +566,7 @@ export function createApp(deps: AppDeps): Express {
         }
 
         try {
-            res.json({ published: Boolean(await store.getPublishedLightning(did)) });
+            res.json({ published: Boolean(await store.getPublishedLightning(publishedId(did))) });
         }
         catch (error: any) {
             logger.error({ err: error }, 'Recipient lookup error');
@@ -593,7 +600,7 @@ export function createApp(deps: AppDeps): Express {
         }
 
         try {
-            const invoiceKey = await store.getPublishedLightning(did);
+            const invoiceKey = await store.getPublishedLightning(publishedId(did));
             if (!invoiceKey) {
                 res.status(404).json({ error: 'DID has not published Lightning' });
                 return;
@@ -805,7 +812,7 @@ export function createApp(deps: AppDeps): Express {
                 }
             }
 
-            await store.savePublishedLightning(did, invoiceKey);
+            await store.savePublishedLightning(publishedId(did), invoiceKey);
             res.json({ ok: true, publicHost });
         } catch (error: any) {
             logger.error({ err: error }, 'Failed to publish Lightning');
@@ -819,7 +826,7 @@ export function createApp(deps: AppDeps): Express {
             if (!await provePublication(res, 'unpublish', did, { proof: req.body?.proof, deactivated: req.body?.deactivated })) {
                 return;
             }
-            await store.deletePublishedLightning(did);
+            await store.deletePublishedLightning(publishedId(did));
             res.json({ ok: true });
         } catch (error: any) {
             logger.error({ err: error }, 'Failed to unpublish Lightning');
@@ -1091,7 +1098,7 @@ export function createApp(deps: AppDeps): Express {
                 return;
             }
 
-            const invoiceKey = await store.getPublishedLightning(did);
+            const invoiceKey = await store.getPublishedLightning(publishedId(did));
             if (!invoiceKey) {
                 res.status(404).json({ error: 'DID has not published Lightning' });
                 return;
