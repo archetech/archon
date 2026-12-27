@@ -188,6 +188,7 @@ When calling this flow from a browser app on another origin, requests must inclu
 | `/names/api/member/:name` | GET | No | Member DID document |
 | `/.well-known/names/:name` | GET | No | Public name discovery |
 | `/.well-known/lnurlp/:name` | GET | No | Lightning address discovery |
+| `/.well-known/nostr.json?name=` | GET | No | NIP-05 Nostr identifier |
 | `/names/api/lnurlp/:name/callback` | GET | No | LNURL-pay callback |
 
 ## Lightning Address (LUD16)

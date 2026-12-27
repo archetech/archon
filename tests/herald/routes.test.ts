@@ -360,6 +360,46 @@ describe('herald webfinger', () => {
     });
 });
 
+describe('herald NIP-05', () => {
+    const pubkey = '12b92818' + 'a'.repeat(52) + '4dac';
+
+    function mountWithKey(data: any) {
+        const db = createDb({ 'did:cid:alice': { name: 'alice' } });
+        const keymaster = { resolveDID: jest.fn<any>().mockResolvedValue({ didDocument: { id: 'did:cid:alice' }, didDocumentData: data }) };
+        return mount({ db, keymaster });
+    }
+
+    it('returns the Nostr key the name\'s DID publishes', async () => {
+        const { app } = mountWithKey({ nostr: { pubkey, npub: 'npub1x' } });
+
+        const response = await request(app).get('/.well-known/nostr.json?name=Alice').set('Origin', 'https://client.example');
+
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual({ names: { alice: pubkey } });
+        expect(response.headers['access-control-allow-origin']).toBe('*');
+        expect(response.headers['access-control-allow-credentials']).toBeUndefined();
+    });
+
+    it('returns an empty list for a DID without a key, an unknown name and no name', async () => {
+        const { app } = mountWithKey({});
+
+        for (const path of ['/.well-known/nostr.json?name=alice', '/.well-known/nostr.json?name=nobody', '/.well-known/nostr.json']) {
+            const response = await request(app).get(path);
+            expect(response.status).toBe(200);
+            expect(response.body).toEqual({ names: {} });
+            expect(response.headers['access-control-allow-origin']).toBe('*');
+        }
+    });
+
+    it('does not return a key that is not 64 hex characters', async () => {
+        for (const bad of ['abc', pubkey.toUpperCase(), pubkey + '0', 42]) {
+            const { app } = mountWithKey({ nostr: { pubkey: bad } });
+            const response = await request(app).get('/.well-known/nostr.json?name=alice');
+            expect(response.body).toEqual({ names: {} });
+        }
+    });
+});
+
 describe('herald session login', () => {
     function keymasterVerifying(result: any) {
         return { verifyResponse: jest.fn<any>().mockResolvedValue(result) };
