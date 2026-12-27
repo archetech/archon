@@ -1,4 +1,5 @@
 *.json
+wallet.json.*
 *.db
 ipfs/
 mongodb/
