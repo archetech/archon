@@ -470,11 +470,14 @@ describe('a store of another seed', () => {
         // A copy handed out may lack assets, so it says so.
         expect((await keymaster.loadWallet()).ownedIncomplete).toStrictEqual([alice]);
 
+        expect((await keymaster.checkWallet()).ownedUnchecked).toStrictEqual([alice]);
+
         index.mockRestore();
+        expect((await keymaster.checkWallet()).ownedMissing).toBe(1);
         const fixed = await keymaster.fixWallet();
         expect(fixed.ownedAdded).toBe(1);
         expect(await keymaster.listAssets('Alice')).toStrictEqual([asset]);
-        expect((await keymaster.checkWallet()).ownedStoreIncomplete).toBe(false);
+        expect(await keymaster.checkWallet()).toMatchObject({ ownedStoreIncomplete: false, ownedMissing: 0 });
         expect((await keymaster.loadWallet()).ownedIncomplete).toBeUndefined();
     });
 });

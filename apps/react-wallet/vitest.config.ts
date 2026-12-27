@@ -33,6 +33,7 @@ export default mergeConfig(viteConfig, defineConfig({
             { find: '@didcid/wallet-ui/did-repair', replacement: path.resolve(__dirname, '../../packages/wallet-ui/src/components/DIDRepairDialog.tsx') },
             { find: '@didcid/wallet-ui/cashu', replacement: path.resolve(__dirname, '../../packages/wallet-ui/src/components/CashuView.tsx') },
             { find: '@didcid/wallet-ui/grants', replacement: path.resolve(__dirname, '../../packages/wallet-ui/src/components/GrantsView.tsx') },
+            { find: '@didcid/wallet-ui/wallet-check', replacement: path.resolve(__dirname, '../../packages/wallet-ui/src/utils/walletCheck.ts') },
         ],
     },
     test: {

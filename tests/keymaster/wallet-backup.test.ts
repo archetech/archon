@@ -323,6 +323,56 @@ describe('recoverId', () => {
     });
 });
 
+describe('checkWallet with the controller index', () => {
+    it('counts an asset the owned list lacks, and Fix adds it', async () => {
+        await keymaster.createId('Bob');
+        const asset = await keymaster.createAsset({ name: 'thing' });
+        await keymaster.createAsset({ name: 'listed' });
+        await keymaster.removeFromOwned(asset, 'Bob');
+
+        expect(await keymaster.checkWallet()).toMatchObject({ ownedMissing: 1, ownedUnchecked: [] });
+        expect((await keymaster.fixWallet()).ownedAdded).toBe(1);
+        expect((await keymaster.checkWallet()).ownedMissing).toBe(0);
+    });
+
+    it('counts a DID the index lists twice once', async () => {
+        await keymaster.createId('Bob');
+        const asset = await keymaster.createAsset({ name: 'thing' });
+        await keymaster.removeFromOwned(asset, 'Bob');
+        jest.spyOn(gatekeeper, 'listControlledAssets').mockResolvedValue({ assets: [asset, asset] });
+
+        expect((await keymaster.checkWallet()).ownedMissing).toBe(1);
+        expect((await keymaster.fixWallet()).ownedAdded).toBe(1);
+    });
+
+    it('does not count an asset whose deletion waits to be anchored', async () => {
+        await keymaster.createId('Bob');
+        const asset = await keymaster.createAsset({ name: 'thing' });
+        const wallet = structuredClone(await keymaster.loadWallet());
+        wallet.ids.Bob.revoking = [asset];
+        await keymaster.saveWallet(wallet, true);
+        await keymaster.removeFromOwned(asset, 'Bob');
+
+        expect((await keymaster.checkWallet()).ownedMissing).toBe(0);
+    });
+
+    it('reports an identity whose index cannot be read, and checks the others', async () => {
+        const bob = await keymaster.createId('Bob');
+        await keymaster.createId('Carol');
+        const asset = await keymaster.createAsset({ name: 'thing' });
+        await keymaster.removeFromOwned(asset, 'Carol');
+        const list = gatekeeper.listControlledAssets.bind(gatekeeper);
+        jest.spyOn(gatekeeper, 'listControlledAssets').mockImplementation(async (controller, options) => {
+            if (controller === bob) {
+                throw new Error('Request failed with status code 404');
+            }
+            return list(controller, options);
+        });
+
+        expect(await keymaster.checkWallet()).toMatchObject({ ownedMissing: 1, ownedUnchecked: [bob] });
+    });
+});
+
 describe('fixWallet with the controller index', () => {
     it('adds a missing asset, drops one transferred away and keeps one that does not resolve', async () => {
         await keymaster.createId('Bob');
@@ -340,7 +390,7 @@ describe('fixWallet with the controller index', () => {
         await keymaster.removeFromOwned(moved, 'Carol');
 
         const check = await keymaster.checkWallet();
-        expect(check.ownedElsewhere).toBe(1);
+        expect(check).toMatchObject({ ownedElsewhere: 1, ownedMissing: 2 });
 
         const fix = await keymaster.fixWallet();
         expect(fix).toMatchObject({ ownedAdded: 2, ownedElsewhere: 1, ownedRemoved: 1, ownedUnresolved: 1 });

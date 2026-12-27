@@ -990,6 +990,8 @@ export default class Keymaster implements KeymasterInterface {
         let unresolved = 0;
         let deleted = 0;
         let ownedElsewhere = 0;
+        let ownedMissing = 0;
+        const ownedUnchecked: string[] = [];
 
         const count = async (did: string) => {
             const state = await this.walletDidState(did);
@@ -1026,7 +1028,24 @@ export default class Keymaster implements KeymasterInterface {
         }
 
         for (const id of Object.values(wallet.ids)) {
-            for (const did of await this.ownedAssets(wallet, id)) {
+            const owned = await this.ownedAssets(wallet, id);
+
+            // Assets the controller index lists that the identity's list lacks,
+            // which fixWallet adds. One whose deletion waits to be anchored has
+            // left the list but is still in the index.
+            try {
+                const listed = new Set([...owned, ...(id.revoking ?? [])]);
+                for (const did of new Set(await readControllerIndex(this.gatekeeper, id.did))) {
+                    if (!listed.has(did)) {
+                        ownedMissing += 1;
+                    }
+                }
+            }
+            catch {
+                ownedUnchecked.push(id.did);
+            }
+
+            for (const did of owned) {
                 const state = await this.ownedDidState(did, id.did);
 
                 if (state === 'deactivated') {
@@ -1060,6 +1079,8 @@ export default class Keymaster implements KeymasterInterface {
             unresolved,
             deleted,
             ownedElsewhere,
+            ownedMissing,
+            ownedUnchecked,
             ownedIncomplete: [...(wallet.ownedIncomplete ?? [])],
             ownedStoreIncomplete: await this.ownedStoreIncomplete(wallet),
             ...(this._ownedMigrationError !== undefined && { ownedMigrationError: this._ownedMigrationError }),

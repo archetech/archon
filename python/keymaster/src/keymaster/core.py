@@ -3548,7 +3548,8 @@ class Keymaster:
 
     async def check_wallet(self) -> dict[str, Any]:
         wallet = await self._load_stored_wallet()
-        counts: dict[str, Any] = {"checked": 0, "unresolved": 0, "deleted": 0, "ownedElsewhere": 0}
+        counts: dict[str, Any] = {"checked": 0, "unresolved": 0, "deleted": 0, "ownedElsewhere": 0, "ownedMissing": 0}
+        owned_unchecked: list[str] = []
         # Reading the wallet's keys fails for a key problem, which is raised.
         # Resolving the seed bank fails only because the Gatekeeper cannot
         # answer, so the seed bank is then counted as one unresolved DID.
@@ -3577,7 +3578,20 @@ class Keymaster:
             await count(info["did"])
 
         for id_info in wallet["ids"].values():
-            for did in await self._owned_assets(wallet, id_info):
+            owned = await self._owned_assets(wallet, id_info)
+
+            # Assets the controller index lists that the identity's list lacks,
+            # which fix_wallet adds. One whose deletion waits to be anchored has
+            # left the list but is still in the index.
+            try:
+                listed = {*owned, *(id_info.get("revoking") or [])}
+                for did in dict.fromkeys(await read_controller_index(self.gatekeeper, id_info["did"])):
+                    if did not in listed:
+                        counts["ownedMissing"] += 1
+            except Exception:
+                owned_unchecked.append(id_info["did"])
+
+            for did in owned:
                 state = await self._owned_did_state(did, id_info["did"])
                 if state == "deactivated":
                     counts["deleted"] += 1
@@ -3596,6 +3610,7 @@ class Keymaster:
         first = next(iter(wallet["ids"].values()), None)
         controller = seed_bank_did or (first["did"] if first else "did:cid:" + "x" * 59)
         payload = encrypt_message(keypair["publicJwk"], json.dumps(wallet_for_backup(wallet), separators=(",", ":")))
+        counts["ownedUnchecked"] = owned_unchecked
         counts["ownedIncomplete"] = list(wallet.get("ownedIncomplete") or [])
         counts["ownedStoreIncomplete"] = await self._owned_store_incomplete(wallet)
         if self._owned_migration_error is not None:
