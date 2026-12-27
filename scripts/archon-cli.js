@@ -187,7 +187,7 @@ program
             const elsewhere = check.ownedElsewhere ?? 0;
             const missing = check.ownedMissing ?? 0;
 
-            if (unresolved === 0 && deleted === 0 && elsewhere === 0 && missing === 0) {
+            if (unresolved === 0 && deleted === 0 && elsewhere === 0 && missing === 0 && !check.ownedUnchecked?.length) {
                 console.log(`${checked} DIDs checked, no problems found`);
             }
             else {

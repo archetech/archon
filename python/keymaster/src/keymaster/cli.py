@@ -462,7 +462,7 @@ async def cmd_check_wallet(km: Keymaster, args: argparse.Namespace) -> None:
     deleted = result.get("deleted", 0)
     elsewhere = result.get("ownedElsewhere", 0)
     missing = result.get("ownedMissing", 0)
-    if unresolved == 0 and deleted == 0 and elsewhere == 0 and missing == 0:
+    if unresolved == 0 and deleted == 0 and elsewhere == 0 and missing == 0 and not result.get("ownedUnchecked"):
         print(f"{checked} DIDs checked, no problems found")
     else:
         print(
