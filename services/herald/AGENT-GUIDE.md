@@ -234,9 +234,10 @@ Nostr clients can zap `name@domain` when the DID publishes a Nostr key
 wallet is held by the Lightning mediator on the same node as Herald, and the
 node operator has set the mediator's invoice key for Herald. The metadata
 answer then includes `allowsNostr: true` and `nostrPubkey`, the key Herald
-signs zap receipts with. Herald publishes the receipt to the relays the zap
-request names once the invoice is paid. A zap paid after Herald restarts
-still reaches you, but gets no receipt.
+signs zap receipts with. The zap's invoice comes from that mediator, and
+Herald publishes the receipt to the relays the zap request names once the
+invoice is paid. A zap paid more than 10 minutes after its invoice was
+issued, or after Herald restarts, still reaches you, but gets no receipt.
 
 ## Name Rules
 

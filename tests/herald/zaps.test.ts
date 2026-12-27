@@ -16,6 +16,8 @@ import {
     readBolt11,
     readZapRequest,
     zapReceipt,
+    RECEIPT_RETRY_DELAYS_MS,
+    ZAP_WATCH_MS,
     ZapWatcher,
     type PendingZap,
 } from '../../services/herald/server/src/zaps.ts';
@@ -201,11 +203,14 @@ describe('zap watcher', () => {
         return {
             published: jest.fn<any>(async () => true),
             payment: jest.fn<any>(async () => state),
+            invoice: jest.fn<any>(async () => ({})),
         };
     }
 
+    const taken = async (_receipt: any, relays: string[]) => relays.map(relay => ({ relay, ok: true }));
+
     it('publishes one receipt for a paid zap and forgets it', async () => {
-        const publish = jest.fn<any>(async () => []);
+        const publish = jest.fn<any>(taken);
         const watcher = new ZapWatcher({ mediator: mediator({ paid: true, preimage: '44'.repeat(32) }), signer: herald, publish, now: () => 1_700_000_050_000 });
         const zap = pending({ expiresAt: 1_700_000_060_000 });
         watcher.add(zap);
@@ -220,6 +225,7 @@ describe('zap watcher', () => {
         expect(receipt.tags).toContainEqual(['preimage', '44'.repeat(32)]);
         expect(await verified(receipt.sig, receipt.id, herald.pubkey)).toBe(true);
         expect(watcher.size).toBe(0);
+        expect(watcher.retrying).toBe(0);
     });
 
     it('keeps an unpaid zap and one the mediator does not answer for', async () => {
@@ -249,6 +255,80 @@ describe('zap watcher', () => {
 
         expect(watcher.size).toBe(0);
         expect(paid.payment).not.toHaveBeenCalled();
+    });
+
+    it('watches a zap for at most ten minutes after its invoice is issued', async () => {
+        let now = 1_000_000;
+        const unpaid = mediator({ paid: false });
+        const watcher = new ZapWatcher({ mediator: unpaid, signer: herald, publish: taken, now: () => now });
+        // An invoice that expires in an hour.
+        watcher.add(pending({ expiresAt: now + 3_600_000 }));
+
+        now += ZAP_WATCH_MS - 1;
+        await watcher.poll();
+        expect(watcher.size).toBe(1);
+
+        now += 1;
+        await watcher.poll();
+        expect(watcher.size).toBe(0);
+        expect(ZAP_WATCH_MS).toBe(10 * 60 * 1000);
+    });
+
+    it('sends the same receipt again to the relays that did not take it', async () => {
+        let now = 1_700_000_000_000;
+        let down = true;
+        const publish = jest.fn<any>(async (_receipt: any, relays: string[]) =>
+            relays.map(relay => ({ relay, ok: relay === 'wss://up.example.com/' || !down })));
+        const watcher = new ZapWatcher({ mediator: mediator({ paid: true }), signer: herald, publish, now: () => now });
+        watcher.add(pending({ relays: ['wss://up.example.com/', 'wss://down.example.com/'], expiresAt: now + 60_000 }));
+
+        await watcher.poll();
+        expect(watcher.retrying).toBe(1);
+
+        now += RECEIPT_RETRY_DELAYS_MS[0] - 1;
+        await watcher.poll();
+        expect(publish).toHaveBeenCalledTimes(1);
+
+        down = false;
+        now += 1;
+        await watcher.poll();
+
+        expect(publish).toHaveBeenCalledTimes(2);
+        const [first] = publish.mock.calls[0] as any[];
+        const [second, relays] = publish.mock.calls[1] as any[];
+        expect(relays).toEqual(['wss://down.example.com/']);
+        expect(second.id).toBe(first.id);
+        expect(second).toEqual(first);
+        expect(watcher.retrying).toBe(0);
+    });
+
+    it('gives up on a receipt after the last retry', async () => {
+        let now = 1_700_000_000_000;
+        const publish = jest.fn<any>(async () => { throw new Error('offline'); });
+        const watcher = new ZapWatcher({ mediator: mediator({ paid: true }), signer: herald, publish, now: () => now });
+        watcher.add(pending({ expiresAt: now + 60_000 }));
+
+        await watcher.poll();
+        for (const delay of RECEIPT_RETRY_DELAYS_MS) {
+            now += delay;
+            await watcher.poll();
+        }
+        expect(publish).toHaveBeenCalledTimes(1 + RECEIPT_RETRY_DELAYS_MS.length);
+        expect(watcher.retrying).toBe(0);
+
+        now += 24 * 60 * 60 * 1000;
+        await watcher.poll();
+        expect(publish).toHaveBeenCalledTimes(1 + RECEIPT_RETRY_DELAYS_MS.length);
+    });
+
+    it('counts receipts waiting to be sent against the bound', async () => {
+        const watcher = new ZapWatcher({ mediator: mediator({ paid: true }), signer: herald, publish: async () => [], maxPending: 1 });
+        watcher.add(pending({ paymentHash: 'a' }));
+        await watcher.poll();
+
+        expect(watcher.size).toBe(0);
+        expect(watcher.retrying).toBe(1);
+        expect(watcher.add(pending({ paymentHash: 'b' }))).toBe(false);
     });
 
     it('keeps at most maxPending zaps', () => {
@@ -286,6 +366,19 @@ describe('zap watcher', () => {
 });
 
 describe('lightning mediator client', () => {
+    it('asks the mediator\'s public route for an invoice committed to the description', async () => {
+        const doFetch = jest.fn<any>(async () => ({ ok: true, status: 200, json: async () => ({ paymentRequest: 'lnbc1', paymentHash: 'h' }) }));
+        const client = lightningMediator('http://mediator:4235', 'invoice-key', doFetch as any);
+
+        expect(await client.invoice('did:cid:alice', 21, '{"kind": 9734}')).toEqual({ paymentRequest: 'lnbc1', paymentHash: 'h' });
+
+        const url = new URL((doFetch.mock.calls[0] as any[])[0]);
+        expect(url.origin + url.pathname).toBe('http://mediator:4235/invoice/did%3Acid%3Aalice');
+        expect(url.searchParams.get('amount')).toBe('21');
+        expect(url.searchParams.get('description')).toBe('{"kind": 9734}');
+    });
+
+
     it('sends the invoice key, never the admin key, and reads the answers', async () => {
         const doFetch = jest.fn<any>(async (url: string) => ({
             ok: true,

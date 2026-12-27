@@ -137,8 +137,9 @@ a name when all of these hold:
   lowercase hex characters, the same key NIP-05 serves;
 - the mediator answers `published: true` for the DID
   (`POST /api/v1/lightning/recipient`), that is, it holds the DID's
-  Lightning wallet, so it can say when an invoice is paid. Names whose
-  Lightning endpoint is on another node take plain payments only.
+  Lightning wallet, so it can make the zap's invoice and say when it is
+  paid. Names whose Lightning wallet is on another node take plain
+  payments only.
 
 For any other name the metadata answer is unchanged, and a callback with
 `nostr` is refused with `{ status: "ERROR", reason }`.
@@ -151,22 +152,37 @@ Herald's key, an `amount` tag (if any) equal to the `amount` parameter,
 and a `relays` tag naming at least one relay Herald can send to. The
 amount must be a whole number of satoshis, since the invoice is made in
 satoshis, and the request at most 4096 bytes of UTF-8. Herald then asks
-the name's Lightning endpoint for an invoice with `description` set to
-the zap request exactly as received, and refuses to answer with an
-invoice whose description hash is not the SHA-256 of that text.
+this node's mediator, at its public route
+`<ARCHON_HERALD_LIGHTNING_URL>/invoice/<did>?amount=&description=`, for an
+invoice with `description` set to the zap request exactly as received.
+It uses that route whatever endpoint the DID's Lightning service names,
+so the mediator that makes the invoice is the one that reports its
+payment; plain payments still use the DID's endpoint. Herald refuses to
+answer with an invoice whose description hash is not the SHA-256 of that
+text, that has no payment hash, or whose answer gives a payment hash
+other than the invoice's own. It watches the invoice's own payment hash.
 
 Herald keeps each zap it answered in memory, by payment hash, until its
-invoice expires (at most a day), and at most 1,000 at once; past that a
-zap is refused until some are paid or expire. Every 3 seconds it asks
+invoice expires or for 10 minutes after the invoice was issued,
+whichever is sooner, since a zap is paid within seconds of its invoice.
+It keeps at most 5,000 zaps and undelivered receipts at once; past that
+a zap is refused until some are paid, delivered or expire. Every 3
+seconds it asks
 the mediator whether each is paid (`POST /api/v1/lightning/recipient-payment`).
 When one is, it signs a receipt with `p` (the recipient), `P` (the zap
 sender), the `e`, `a` and `k` tags of the zap request where present,
 `bolt11`, `description` (the zap request) and `preimage`, with
 `created_at` the time it saw the payment, and sends it as
-`["EVENT", receipt]` to the relays of the zap request.
+`["EVENT", receipt]` to the relays of the zap request. If some relays
+do not take it, Herald sends the same signed receipt to those relays
+again after 30 seconds, 2 minutes and 10 minutes, and then gives up and
+logs it.
 
-Pending zaps are lost when Herald restarts: a zap paid after a restart
-still reaches the recipient, but no receipt is published for it.
+A zap paid more than 10 minutes after its invoice was issued gets no
+receipt, though the payment reaches the recipient. Pending zaps and
+undelivered receipts are kept in memory and lost when Herald restarts: a
+zap paid after a restart also reaches the recipient, but no receipt is
+published for it.
 
 Receipts are sent only to `wss://` relays, at most 8 per receipt, each
 once. The relays are chosen by the sender, so Herald refuses a relay whose

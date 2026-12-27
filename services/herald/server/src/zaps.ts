@@ -6,7 +6,8 @@
 //
 // Pending zaps are kept in memory only. After a restart Herald no longer knows
 // about the invoices it handed out, so the payments still arrive but no receipt
-// is published for them.
+// is published for them. A zap is watched for at most ZAP_WATCH_MS after its
+// invoice is issued, so a zap paid later than that gets no receipt either.
 import { createHash } from 'crypto';
 import CipherNode from '@didcid/cipher/node';
 import type Keymaster from '@didcid/keymaster';
@@ -18,12 +19,19 @@ const cipher = new CipherNode();
 // The most UTF-8 bytes of a description the Lightning mediator commits an
 // invoice to.
 export const ZAP_DESCRIPTION_LIMIT = 4096;
-// The most zaps waiting for payment at once.
-export const MAX_PENDING_ZAPS = 1000;
+// The most zaps waiting for payment, or for their receipt to be delivered, at
+// once. Anyone can ask the callback for a zap invoice, so the bound is what
+// keeps memory in check; ZAP_WATCH_MS keeps one caller from holding it long.
+export const MAX_PENDING_ZAPS = 5000;
 // How often the mediator is asked whether pending zaps are paid.
 export const ZAP_POLL_MS = 3000;
-// A pending zap is dropped at its invoice's expiry, and never kept longer.
-export const MAX_ZAP_LIFETIME_MS = 24 * 60 * 60 * 1000;
+// A pending zap is dropped at its invoice's expiry or this long after the
+// invoice was issued, whichever is sooner. A zap is paid within seconds of its
+// invoice.
+export const ZAP_WATCH_MS = 10 * 60 * 1000;
+// When a receipt could not be sent to some of its relays, it is sent to them
+// again after each of these delays, and then given up.
+export const RECEIPT_RETRY_DELAYS_MS = [30_000, 2 * 60_000, 10 * 60_000];
 // How long a request to the mediator may take.
 const MEDIATOR_TIMEOUT_MS = 10_000;
 // Requests to the mediator in flight at once during a poll.
@@ -322,6 +330,10 @@ export interface LightningMediator {
     // Whether an invoice made for the DID is paid, or null when the mediator
     // does not know it.
     payment(did: string, paymentHash: string): Promise<PaymentState | null>;
+    // An invoice for the DID from this mediator's public invoice route,
+    // committed to the description, so the mediator that reports its payment
+    // is the one that made it.
+    invoice(did: string, amountSats: number, description: string): Promise<{ paymentRequest?: unknown; paymentHash?: unknown }>;
 }
 
 // The mediator's internal routes, which take the invoice key and never the
@@ -364,6 +376,17 @@ export function lightningMediator(url: string, invoiceKey: string, doFetch: type
                 ? { paid: true, preimage: body.preimage }
                 : { paid: true };
         },
+
+        async invoice(did: string, amountSats: number, description: string) {
+            const query = new URLSearchParams({ amount: String(amountSats), description });
+            const response = await doFetch(`${base}/invoice/${encodeURIComponent(did)}?${query}`, {
+                signal: AbortSignal.timeout(MEDIATOR_TIMEOUT_MS),
+            });
+            if (!response.ok) {
+                throw new Error(`Lightning mediator answered ${response.status}`);
+            }
+            return await response.json() as { paymentRequest?: unknown; paymentHash?: unknown };
+        },
     };
 }
 
@@ -401,7 +424,17 @@ export function zapReceipt(signer: NostrSigner, zap: PendingZap, createdAt: numb
     return signer.sign({ kind: 9735, created_at: createdAt, tags, content: '' });
 }
 
-export type ReceiptPublisher = (receipt: NostrEvent, relays: string[]) => Promise<unknown>;
+// Sends a receipt to relays and reports, for each relay, whether it took it.
+export type ReceiptPublisher = (receipt: NostrEvent, relays: string[]) => Promise<{ relay: string; ok: boolean }[]>;
+
+// A signed receipt that some relays have not taken yet.
+interface ReceiptDelivery {
+    receipt: NostrEvent;
+    relays: string[];
+    // How many retries have been made.
+    retries: number;
+    nextAt: number;
+}
 
 export interface ZapWatcherOptions {
     mediator: LightningMediator;
@@ -413,8 +446,11 @@ export interface ZapWatcherOptions {
 }
 
 // Pending zaps by payment hash, and the poll that publishes their receipts.
+// Pending zaps by payment hash, the poll that publishes their receipts, and
+// the retries of receipts that some relays did not take.
 export class ZapWatcher {
     private readonly pending = new Map<string, PendingZap>();
+    private readonly deliveries = new Map<string, ReceiptDelivery>();
     private readonly now: () => number;
     private readonly pollMs: number;
     private readonly maxPending: number;
@@ -427,12 +463,18 @@ export class ZapWatcher {
         this.maxPending = options.maxPending ?? MAX_PENDING_ZAPS;
     }
 
+    // Zaps waiting for payment.
     get size(): number {
         return this.pending.size;
     }
 
+    // Receipts waiting to be sent again.
+    get retrying(): number {
+        return this.deliveries.size;
+    }
+
     get full(): boolean {
-        return this.pending.size >= this.maxPending;
+        return this.pending.size + this.deliveries.size >= this.maxPending;
     }
 
     has(paymentHash: string): boolean {
@@ -446,7 +488,7 @@ export class ZapWatcher {
         }
         this.pending.set(zap.paymentHash, {
             ...zap,
-            expiresAt: Math.min(zap.expiresAt, this.now() + MAX_ZAP_LIFETIME_MS),
+            expiresAt: Math.min(zap.expiresAt, this.now() + ZAP_WATCH_MS),
         });
         return true;
     }
@@ -465,8 +507,8 @@ export class ZapWatcher {
         }
     }
 
-    // One pass over the pending zaps. A pass that is still running is
-    // returned rather than started again.
+    // One pass over the pending zaps and the receipts due to be sent again. A
+    // pass that is still running is returned rather than started again.
     poll(): Promise<void> {
         if (!this.polling) {
             this.polling = this.pass().finally(() => { this.polling = null; });
@@ -476,9 +518,13 @@ export class ZapWatcher {
 
     private async pass(): Promise<void> {
         const zaps = [...this.pending.values()];
-
         for (let i = 0; i < zaps.length; i += POLL_CONCURRENCY) {
             await Promise.all(zaps.slice(i, i + POLL_CONCURRENCY).map(zap => this.check(zap)));
+        }
+
+        const due = [...this.deliveries.entries()].filter(([, delivery]) => this.now() >= delivery.nextAt);
+        for (let i = 0; i < due.length; i += POLL_CONCURRENCY) {
+            await Promise.all(due.slice(i, i + POLL_CONCURRENCY).map(([paymentHash, delivery]) => this.retry(paymentHash, delivery)));
         }
     }
 
@@ -504,12 +550,56 @@ export class ZapWatcher {
         this.pending.delete(zap.paymentHash);
 
         const receipt = zapReceipt(this.options.signer, zap, Math.floor(this.now() / 1000), state.preimage);
+        const failed = await this.send(receipt, zap.relays);
+
+        if (failed.length === 0) {
+            console.log(`Zap ${zap.paymentHash} paid; receipt ${receipt.id} sent`);
+            return;
+        }
+
+        console.log(`Zap ${zap.paymentHash} paid; receipt ${receipt.id} not taken by ${failed.join(', ')}; retrying`);
+        this.deliveries.set(zap.paymentHash, {
+            receipt,
+            relays: failed,
+            retries: 0,
+            nextAt: this.now() + RECEIPT_RETRY_DELAYS_MS[0],
+        });
+    }
+
+    private async retry(paymentHash: string, delivery: ReceiptDelivery): Promise<void> {
+        const failed = await this.send(delivery.receipt, delivery.relays);
+        const retries = delivery.retries + 1;
+
+        if (failed.length === 0) {
+            this.deliveries.delete(paymentHash);
+            console.log(`Zap ${paymentHash}: receipt ${delivery.receipt.id} sent on retry ${retries}`);
+            return;
+        }
+
+        if (retries >= RECEIPT_RETRY_DELAYS_MS.length) {
+            this.deliveries.delete(paymentHash);
+            console.log(`Zap ${paymentHash}: receipt ${delivery.receipt.id} not taken by ${failed.join(', ')}; giving up`);
+            return;
+        }
+
+        this.deliveries.set(paymentHash, {
+            ...delivery,
+            relays: failed,
+            retries,
+            nextAt: this.now() + RECEIPT_RETRY_DELAYS_MS[retries],
+        });
+    }
+
+    // Sends the receipt and returns the relays that did not take it.
+    private async send(receipt: NostrEvent, relays: string[]): Promise<string[]> {
         try {
-            const results = await this.options.publish(receipt, zap.relays);
-            console.log(`Zap ${zap.paymentHash} paid; receipt ${receipt.id} sent: ${JSON.stringify(results)}`);
+            const results = await this.options.publish(receipt, relays);
+            const taken = new Set(results.filter(result => result.ok).map(result => result.relay));
+            return relays.filter(relay => !taken.has(relay));
         }
         catch (error: any) {
-            console.log(`Zap ${zap.paymentHash} paid; receipt ${receipt.id} not sent: ${error?.message ?? error}`);
+            console.log(`Receipt ${receipt.id}: sending failed: ${error?.message ?? error}`);
+            return relays;
         }
     }
 }

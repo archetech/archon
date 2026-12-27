@@ -441,7 +441,9 @@ export function createHeraldRoutes(ctx: HeraldContext): {
 
     // The recipient's Nostr key when Herald can take zaps for the name: zaps
     // are configured, the name's DID publishes a Nostr key, and its Lightning
-    // wallet is on this node, so the mediator can say when an invoice is paid.
+    // wallet is on this node. A zap's invoice is then made by this node's
+    // mediator, whatever endpoint the DID names, so the mediator that makes it
+    // is the one that reports its payment.
     async function zapRecipient(lightning: { did: string; nostrPubkey?: string }): Promise<string | null> {
         if (!ctx.zaps || !lightning.nostrPubkey) {
             return null;
@@ -1558,6 +1560,39 @@ export function createHeraldRoutes(ctx: HeraldContext): {
 
             // LUD16 amount is in millisatoshis, convert to satoshis for Lightning endpoint
             const amountSats = Math.floor(amount / 1000);
+
+            if (zap && ctx.zaps) {
+                // A zap's invoice comes from this node's mediator, the one
+                // that reports its payment, whatever endpoint the DID names.
+                const data: any = await ctx.zaps.mediator.invoice(result.did, amountSats, description);
+                const pr = data?.paymentRequest;
+                // The receipt is valid only for an invoice that commits to the
+                // zap request, and is published only once the invoice is paid.
+                // The payment hash watched is the invoice's own.
+                const fields = typeof pr === 'string' ? readBolt11(pr) : null;
+                if (!fields || !fields.paymentHash
+                    || (data.paymentHash !== undefined && data.paymentHash !== fields.paymentHash)
+                    || fields.descriptionHash !== sha256Hex(description)) {
+                    res.json({ status: 'ERROR', reason: 'Lightning service did not return an invoice for the zap request' });
+                    return;
+                }
+                const added = ctx.zaps.watcher.add({
+                    did: result.did,
+                    paymentHash: fields.paymentHash,
+                    request: description,
+                    event: zap.event,
+                    relays: zap.relays,
+                    bolt11: pr,
+                    expiresAt: (fields.timestamp + fields.expiry) * 1000,
+                });
+                if (!added) {
+                    res.json({ status: 'ERROR', reason: 'Too many zaps are waiting for payment; try again later' });
+                    return;
+                }
+                res.json({ pr, routes: [] });
+                return;
+            }
+
             const invoiceUrl = `${result.endpoint}?amount=${amountSats}&description=${encodeURIComponent(description)}`;
             const fetchOptions: any = {};
 
@@ -1581,30 +1616,6 @@ export function createHeraldRoutes(ctx: HeraldContext): {
 
             const data: any = await response.json();
             const pr = data.pr || data.paymentRequest;
-
-            if (zap && ctx.zaps) {
-                // The receipt is valid only for an invoice that commits to the
-                // zap request, and is published only once the invoice is paid.
-                const fields = typeof pr === 'string' ? readBolt11(pr) : null;
-                const paymentHash = typeof data.paymentHash === 'string' ? data.paymentHash : fields?.paymentHash;
-                if (!fields || !paymentHash || fields.descriptionHash !== sha256Hex(description)) {
-                    res.json({ status: 'ERROR', reason: 'Lightning service did not return an invoice for the zap request' });
-                    return;
-                }
-                const added = ctx.zaps.watcher.add({
-                    did: result.did,
-                    paymentHash,
-                    request: description,
-                    event: zap.event,
-                    relays: zap.relays,
-                    bolt11: pr,
-                    expiresAt: (fields.timestamp + fields.expiry) * 1000,
-                });
-                if (!added) {
-                    res.json({ status: 'ERROR', reason: 'Too many zaps are waiting for payment; try again later' });
-                    return;
-                }
-            }
 
             // Normalize to LUD06 format (pr + routes)
             res.json({
