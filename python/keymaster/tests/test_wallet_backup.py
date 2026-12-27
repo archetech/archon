@@ -325,6 +325,36 @@ def test_check_wallet_counts_a_did_the_index_lists_twice_once(testbed, monkeypat
     assert run(km.fix_wallet())["ownedAdded"] == 1
 
 
+def test_check_wallet_does_not_count_the_assets_of_an_identity_fix_removes(testbed):
+    km = testbed.keymaster
+    bob = run(km.create_id("Bob"))
+    asset = run(km.create_asset({"name": "thing"}))
+    run(km.remove_from_owned(asset, "Bob"))
+    run(km.create_id("Carol"))
+    run(km.revoke_did(bob))
+
+    checked = run(km.check_wallet())
+    fixed = run(km.fix_wallet())
+    assert fixed["idsRemoved"] == 1
+    assert checked["ownedMissing"] == fixed["ownedAdded"] == 0
+
+
+def test_check_wallet_counts_the_assets_of_a_deactivated_identity_fix_keeps(testbed):
+    km = testbed.keymaster
+    bob = run(km.create_id("Bob"))
+    asset = run(km.create_asset({"name": "thing"}))
+    run(km.remove_from_owned(asset, "Bob"))
+    wallet = deepcopy(run(km.load_wallet()))
+    wallet["ids"]["Bob"]["lightning"] = {"walletId": "w", "adminKey": "a", "invoiceKey": "i"}
+    run(km.save_wallet(wallet, overwrite=True))
+    run(km.revoke_did(bob))
+
+    checked = run(km.check_wallet())
+    fixed = run(km.fix_wallet())
+    assert fixed["idsKept"] == ["Bob"]
+    assert checked["ownedMissing"] == fixed["ownedAdded"] == 1
+
+
 def test_check_wallet_does_not_count_an_asset_whose_deletion_waits(testbed):
     km = testbed.keymaster
     run(km.create_id("Bob"))

@@ -345,6 +345,35 @@ describe('checkWallet with the controller index', () => {
         expect((await keymaster.fixWallet()).ownedAdded).toBe(1);
     });
 
+    it('does not count the assets of an identity that Fix removes', async () => {
+        const bob = await keymaster.createId('Bob');
+        const asset = await keymaster.createAsset({ name: 'thing' });
+        await keymaster.removeFromOwned(asset, 'Bob');
+        await keymaster.createId('Carol');
+        await keymaster.revokeDID(bob);
+
+        const check = await keymaster.checkWallet();
+        const fix = await keymaster.fixWallet();
+        expect(fix.idsRemoved).toBe(1);
+        expect(check.ownedMissing).toBe(fix.ownedAdded);
+        expect(check.ownedMissing).toBe(0);
+    });
+
+    it('counts the assets of a deactivated identity that Fix keeps', async () => {
+        const bob = await keymaster.createId('Bob');
+        const asset = await keymaster.createAsset({ name: 'thing' });
+        await keymaster.removeFromOwned(asset, 'Bob');
+        const wallet = structuredClone(await keymaster.loadWallet());
+        wallet.ids.Bob.lightning = { walletId: 'w', adminKey: 'a', invoiceKey: 'i' } as any;
+        await keymaster.saveWallet(wallet, true);
+        await keymaster.revokeDID(bob);
+
+        const check = await keymaster.checkWallet();
+        const fix = await keymaster.fixWallet();
+        expect(fix).toMatchObject({ idsKept: ['Bob'], ownedAdded: 1 });
+        expect(check.ownedMissing).toBe(1);
+    });
+
     it('does not count an asset whose deletion waits to be anchored', async () => {
         await keymaster.createId('Bob');
         const asset = await keymaster.createAsset({ name: 'thing' });

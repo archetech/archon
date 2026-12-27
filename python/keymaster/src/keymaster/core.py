@@ -224,6 +224,13 @@ def has_lightning_keys(id_info: dict[str, Any]) -> bool:
     return bool(id_info.get("lightning"))
 
 
+def fix_removes_id(id_info: dict[str, Any], state: str) -> bool:
+    """Whether fix_wallet removes an identity whose DID is in this state. One
+    that holds Cashu state or Lightning keys is kept, because its funds do not
+    depend on the DID resolving."""
+    return state == "deactivated" and not has_cashu_state(id_info) and not has_lightning_keys(id_info)
+
+
 class GatekeeperProtocol(Protocol):
     url: str
 
@@ -3566,16 +3573,20 @@ class Keymaster:
             counts["unresolved"] += 1
             counts["checked"] += 1
 
-        async def count(did: str) -> None:
+        async def count(did: str) -> str:
             state = await self._wallet_did_state(did)
             if state == "deactivated":
                 counts["deleted"] += 1
             elif state == "unresolved":
                 counts["unresolved"] += 1
             counts["checked"] += 1
+            return state
 
+        # Identities that fix_wallet removes, which get no assets added.
+        removed_ids: set[str] = set()
         for info in wallet["ids"].values():
-            await count(info["did"])
+            if fix_removes_id(info, await count(info["did"])):
+                removed_ids.add(info["did"])
 
         for id_info in wallet["ids"].values():
             owned = await self._owned_assets(wallet, id_info)
@@ -3583,13 +3594,14 @@ class Keymaster:
             # Assets the controller index lists that the identity's list lacks,
             # which fix_wallet adds. One whose deletion waits to be anchored has
             # left the list but is still in the index.
-            try:
-                listed = {*owned, *(id_info.get("revoking") or [])}
-                for did in dict.fromkeys(await read_controller_index(self.gatekeeper, id_info["did"])):
-                    if did not in listed:
-                        counts["ownedMissing"] += 1
-            except Exception:
-                owned_unchecked.append(id_info["did"])
+            if id_info["did"] not in removed_ids:
+                try:
+                    listed = {*owned, *(id_info.get("revoking") or [])}
+                    for did in dict.fromkeys(await read_controller_index(self.gatekeeper, id_info["did"])):
+                        if did not in listed:
+                            counts["ownedMissing"] += 1
+                except Exception:
+                    owned_unchecked.append(id_info["did"])
 
             for did in owned:
                 state = await self._owned_did_state(did, id_info["did"])
@@ -3639,8 +3651,7 @@ class Keymaster:
                 if state == "unresolved":
                     unresolved["ids"] += 1
                 elif state == "deactivated":
-                    # Ecash and Lightning funds do not depend on the DID resolving.
-                    if has_cashu_state(wallet["ids"][name]) or has_lightning_keys(wallet["ids"][name]):
+                    if not fix_removes_id(wallet["ids"][name], state):
                         ids_kept.append(name)
                         continue
                     removed_ids.append(wallet["ids"][name]["did"])

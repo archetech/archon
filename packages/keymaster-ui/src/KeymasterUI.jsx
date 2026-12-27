@@ -3629,11 +3629,14 @@ function KeymasterUI({ keymaster, title, challengeDID, grantDID, onWalletUpload,
         try {
             const report = describeWalletCheck(await keymaster.checkWallet());
 
-            if (report.kind !== 'fix') {
-                showError(report.message);
+            if (report.kind === 'ok') {
+                showSuccess(report.message);
+            }
+            else if (report.kind === 'unresolved') {
+                showAlert(report.message);
             }
             else if (await showConfirm(report.message)) {
-                showError(describeWalletFix(await keymaster.fixWallet()));
+                showSuccess(describeWalletFix(await keymaster.fixWallet()));
                 refreshAll();
             }
 
