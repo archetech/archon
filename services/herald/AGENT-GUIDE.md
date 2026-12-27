@@ -210,7 +210,7 @@ Example service entry:
 The service endpoint must accept:
 
 ```text
-GET <endpoint>?amount=<millisatoshis>
+GET <endpoint>?amount=<satoshis>&description=<text>
 ```
 
 and return:
@@ -221,6 +221,22 @@ and return:
   "routes": []
 }
 ```
+
+The invoice should commit to the SHA-256 of `description` (BOLT11 `h`). For a
+plain payment the description is the LUD-06 `metadata` that Herald serves for
+the name; the Lightning mediator's `/invoice/:did` route does this, and an
+older one ignores `description`.
+
+### Nostr zaps (NIP-57)
+
+Nostr clients can zap `name@domain` when the DID publishes a Nostr key
+(`didDocumentData.nostr.pubkey`, the key NIP-05 serves) and its Lightning
+wallet is held by the Lightning mediator on the same node as Herald, and the
+node operator has set the mediator's invoice key for Herald. The metadata
+answer then includes `allowsNostr: true` and `nostrPubkey`, the key Herald
+signs zap receipts with. Herald publishes the receipt to the relays the zap
+request names once the invoice is paid. A zap paid after Herald restarts
+still reaches you, but gets no receipt.
 
 ## Name Rules
 

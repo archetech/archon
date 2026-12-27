@@ -32,6 +32,8 @@ const CAROL = 'did:cid:carol';
 let docs: Docs = {};
 jest.unstable_mockModule('@didcid/common/net-node', () => ({
     fetchPublicHttpsOnce: fetcherFor(() => docs),
+    // The relay writer's guard, which these tests do not reach.
+    isPrivateHostname: () => true,
 }));
 
 let createHeraldRoutes: any;

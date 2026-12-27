@@ -18,6 +18,8 @@ import { DbSqlite } from './db/sqlite.js';
 import { EmailBridge } from './email-bridge.js';
 import { SendGridEmailService } from './email/sendgrid.js';
 import { createHeraldRoutes, type HeraldContext } from './routes.js';
+import { publishToRelays } from './relays.js';
+import { heraldNostrKey, lightningMediator, nostrSigner, ZapWatcher } from './zaps.js';
 import {
     ADMIN_API_KEY,
     adminApiKeyProblem,
@@ -29,6 +31,8 @@ import {
     HOST_PORT,
     IPFS_API_URL,
     IPNS_KEY_NAME,
+    LIGHTNING_INVOICE_API_KEY,
+    LIGHTNING_URL,
     SENDGRID_API_KEY,
     WEBHOOK_SECRET,
     SENDGRID_FROM_EMAIL,
@@ -138,6 +142,27 @@ async function initServiceIdentity(): Promise<void> {
     }
 }
 
+// Zaps need the Lightning mediator and Herald's Nostr key. A failure to load
+// the key leaves Herald running without zaps.
+async function initZaps(): Promise<void> {
+    if (!LIGHTNING_URL || !LIGHTNING_INVOICE_API_KEY) {
+        console.log(`${SERVICE_NAME} Nostr zaps disabled (needs ARCHON_HERALD_LIGHTNING_URL or the lightning profile, and ARCHON_LIGHTNING_INVOICE_API_KEY)`);
+        return;
+    }
+
+    try {
+        const signer = nostrSigner(await heraldNostrKey(ctx.keymaster, SERVICE_NAME));
+        const mediator = lightningMediator(LIGHTNING_URL, LIGHTNING_INVOICE_API_KEY);
+        const watcher = new ZapWatcher({ mediator, signer, publish: publishToRelays });
+        watcher.start();
+        ctx.zaps = { signer, mediator, watcher };
+        console.log(`${SERVICE_NAME} Nostr zaps enabled (mediator ${LIGHTNING_URL}, receipts signed by ${signer.pubkey})`);
+    }
+    catch (error: any) {
+        console.error(`${SERVICE_NAME} Nostr zaps disabled: could not load the service's Nostr key: ${error?.message ?? error}`);
+    }
+}
+
 async function ensureIpnsKeyExists(): Promise<void> {
     const listResponse = await fetch(`${IPFS_API_URL}/key/list`, {
         method: 'POST',
@@ -242,6 +267,7 @@ app.listen(HOST_PORT, '0.0.0.0', async () => {
     }
 
     await initServiceIdentity();
+    await initZaps();
     await ensureIpnsKeyExists();
 
     // Initialize email bridge if SendGrid is configured

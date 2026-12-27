@@ -42,6 +42,13 @@ services:
       - ARCHON_HERALD_SENDGRID_PARSE_DOMAIN=${ARCHON_HERALD_SENDGRID_PARSE_DOMAIN:-}
       - ARCHON_HERALD_WEBHOOK_SECRET=${ARCHON_HERALD_WEBHOOK_SECRET:-}
       - ARCHON_HERALD_POPPY_ENABLED=${ARCHON_HERALD_POPPY_ENABLED:-false}
+      # Nostr zaps (NIP-57) to name@domain: the node's Lightning mediator says
+      # whether a name's Lightning wallet is on this node and whether a zap's
+      # invoice is paid. Empty, Herald finds it from COMPOSE_PROFILES. Zaps need
+      # the mediator's invoice key as well.
+      - ARCHON_HERALD_LIGHTNING_URL=${ARCHON_HERALD_LIGHTNING_URL-}
+      - ARCHON_LIGHTNING_INVOICE_API_KEY=${ARCHON_LIGHTNING_INVOICE_API_KEY:-}
+      - ARCHON_COMPOSE_PROFILES=${COMPOSE_PROFILES-}
     volumes:
       - ../../data/herald:/app/server/data
     user: "${ARCHON_UID}:${ARCHON_GID}"

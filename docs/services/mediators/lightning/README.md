@@ -370,7 +370,7 @@ Redis instance is shared with the reference TypeScript service.
 | `ARCHON_BIND_ADDRESS` | `0.0.0.0` | |
 | `ARCHON_LIGHTNING_MEDIATOR_HOST_BIND` | `127.0.0.1` | Compose only: the host interface the port is published on. |
 | `ARCHON_ADMIN_API_KEY` | empty | **Required**; empty → all admin routes 403. |
-| `ARCHON_LIGHTNING_INVOICE_API_KEY` | empty | The key internal clients such as Memepool send to `/api/v1/lightning/recipient-invoice`, `/api/v1/lightning/recipient` and `/api/v1/lightning/recipient-payment`. Empty → those routes refuse every request. |
+| `ARCHON_LIGHTNING_INVOICE_API_KEY` | empty | The key internal clients such as Memepool and Herald send to `/api/v1/lightning/recipient-invoice`, `/api/v1/lightning/recipient` and `/api/v1/lightning/recipient-payment`. Empty → those routes refuse every request. |
 | `ARCHON_LIGHTNING_MEDIATOR_REDIS_URL` | `${ARCHON_REDIS_URL:-redis://localhost:6379}` | |
 | `ARCHON_GATEKEEPER_URL` | `http://localhost:4224` | Used to resolve recipient DIDs in zaps. |
 | `ARCHON_LIGHTNING_MEDIATOR_CLN_REST_URL` | `https://cln:3001` | |

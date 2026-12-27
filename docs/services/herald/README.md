@@ -45,7 +45,8 @@ namespace and serves:
      avatar (asset DID linked from their profile)
    - `GET /.well-known/lnurlp/:name` + `GET /api/lnurlp/:name/callback`
      — full LUD-16 Lightning address (delegates to the user's DID's
-     Lightning service entry)
+     Lightning service entry), with Nostr zaps (NIP-57) where the node's
+     Lightning mediator holds the name's wallet (§2.6a)
    - `GET /.well-known/webfinger?resource=acct:name@domain` — RFC 7033
      WebFinger
    - `GET /.well-known/nostr.json?name=<name>` — NIP-05, from the
@@ -119,8 +120,63 @@ challenge response.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| `GET` | `/.well-known/lnurlp/:name` | Standard LUD-06 metadata: `{ tag: "payRequest", callback, minSendable, maxSendable, metadata }`. minSendable=1000 msats, maxSendable=100000000000 msats (100k sats). Errors as `{ status: "ERROR", reason }`. |
-| `GET` | `/api/lnurlp/:name/callback?amount=<msats>` | Resolves the named member's DID, follows the `Lightning` service entry, requests an invoice, normalizes the response to LUD-06 `{ pr, routes }`. Onion endpoints routed via `ARCHON_HERALD_TOR_PROXY` if set. |
+| `GET` | `/.well-known/lnurlp/:name` | Standard LUD-06 metadata: `{ tag: "payRequest", callback, minSendable, maxSendable, metadata }`. minSendable=1000 msats, maxSendable=100000000000 msats (100k sats). Adds `allowsNostr: true` and `nostrPubkey` (Herald's key) for a name that takes zaps (§2.6a). Errors as `{ status: "ERROR", reason }`. |
+| `GET` | `/api/lnurlp/:name/callback?amount=<msats>[&nostr=<zap request>]` | Resolves the named member's DID, follows the `Lightning` service entry, requests an invoice, normalizes the response to LUD-06 `{ pr, routes }`. The invoice is requested with `description` set to the `metadata` string the metadata answer serves, so it commits to its SHA-256 as LUD-06 asks; an older Lightning mediator ignores the parameter. With `nostr`, the description is the zap request instead (§2.6a). Onion endpoints routed via `ARCHON_HERALD_TOR_PROXY` if set. |
+
+### 2.6a Nostr zaps (NIP-57)
+
+A Nostr client zaps `name@domain` by sending a signed zap request (kind
+9734) to the callback, and expects a zap receipt (kind 9735) on the
+relays the request names once the invoice is paid. Herald takes zaps for
+a name when all of these hold:
+
+- the Lightning mediator and its invoice key are configured
+  (`ARCHON_HERALD_LIGHTNING_URL` or the `lightning` profile, and
+  `ARCHON_LIGHTNING_INVOICE_API_KEY`, §8.2);
+- the name's DID publishes `didDocumentData.nostr.pubkey` as 64
+  lowercase hex characters, the same key NIP-05 serves;
+- the mediator answers `published: true` for the DID
+  (`POST /api/v1/lightning/recipient`), that is, it holds the DID's
+  Lightning wallet, so it can say when an invoice is paid. Names whose
+  Lightning endpoint is on another node take plain payments only.
+
+For any other name the metadata answer is unchanged, and a callback with
+`nostr` is refused with `{ status: "ERROR", reason }`.
+
+The callback checks the zap request as NIP-57 Appendix D asks: a valid
+event ID and Schnorr signature, kind 9734, at least one tag, exactly one
+`p` tag equal to the name's Nostr key, at most one `e` tag, at most one
+`a` tag holding an event coordinate, at most one `P` tag equal to
+Herald's key, an `amount` tag (if any) equal to the `amount` parameter,
+and a `relays` tag naming at least one relay Herald can send to. The
+amount must be a whole number of satoshis, since the invoice is made in
+satoshis, and the request at most 4096 bytes of UTF-8. Herald then asks
+the name's Lightning endpoint for an invoice with `description` set to
+the zap request exactly as received, and refuses to answer with an
+invoice whose description hash is not the SHA-256 of that text.
+
+Herald keeps each zap it answered in memory, by payment hash, until its
+invoice expires (at most a day), and at most 1,000 at once; past that a
+zap is refused until some are paid or expire. Every 3 seconds it asks
+the mediator whether each is paid (`POST /api/v1/lightning/recipient-payment`).
+When one is, it signs a receipt with `p` (the recipient), `P` (the zap
+sender), the `e`, `a` and `k` tags of the zap request where present,
+`bolt11`, `description` (the zap request) and `preimage`, with
+`created_at` the time it saw the payment, and sends it as
+`["EVENT", receipt]` to the relays of the zap request.
+
+Pending zaps are lost when Herald restarts: a zap paid after a restart
+still reaches the recipient, but no receipt is published for it.
+
+Receipts are sent only to `wss://` relays, at most 8 per receipt, each
+once. The relays are chosen by the sender, so Herald refuses a relay whose
+host is a private address, or resolves to one: it resolves the hostname
+once, refuses it if any answer is private, and connects to the checked
+answers with the original Host and TLS server name. A relay has 10
+seconds to accept the event.
+
+Herald signs receipts with the Nostr key of its service identity (§4.3),
+which is the `nostrPubkey` it advertises.
 
 ### 2.7 WebFinger and well-known
 
@@ -365,6 +421,13 @@ have it, Herald creates it (`keymaster.createId(name)`). The
 resulting DID is the Herald's "service identity" — it owns every
 issued credential.
 
+When zaps are configured, Herald also gives the service identity a
+Nostr key (`keymaster.addNostr(<service name>)`) if its DID document
+publishes none, and keeps a key it already has. It reads the secret once
+at startup (`keymaster.exportNsec(<service name>)`) and signs zap
+receipts itself, so it never depends on the wallet's current identity.
+If the key cannot be loaded, Herald runs without zaps.
+
 Herald also calls `keymaster.setCurrentId(<service name>)` at every
 credential issue / revoke to ensure the operation is signed by the
 right identity, and restores the previous current ID on completion
@@ -504,6 +567,8 @@ gateway at `ipns://<key-id>/`.
 4. Construct Keymaster (shared HTTP client or in-process, see §4).
 5. `initServiceIdentity()` — ensure the service ID exists; log the
    service DID.
+5a. When zaps are configured, load the service identity's Nostr key and
+   start watching for zap payments (§2.6a).
 6. `ensureIpnsKeyExists()` — generate the IPNS key if missing.
 7. Mount OAuth router at `/oauth`.
 
@@ -525,6 +590,8 @@ gateway at `ipns://<key-id>/`.
 | `ARCHON_HERALD_IPNS_KEY_NAME` | `herald` (the value of `ARCHON_HERALD_NAME`) | IPNS key name. |
 | `ARCHON_HERALD_MEMBERSHIP_SCHEMA_DID` | `did:cid:bagaaieravnv5o...` | Schema DID for issued membership credentials. |
 | `ARCHON_HERALD_TOR_PROXY` | empty | SOCKS5 proxy `host:port` for `.onion` Lightning lookups. |
+| `ARCHON_HERALD_LIGHTNING_URL` | `http://lightning-mediator:4235` when `ARCHON_COMPOSE_PROFILES` lists `lightning`, otherwise empty | The node's Lightning mediator, for Nostr zaps (§2.6a). Compose passes `COMPOSE_PROFILES` as `ARCHON_COMPOSE_PROFILES`. |
+| `ARCHON_LIGHTNING_INVOICE_API_KEY` | empty | The key the mediator's internal routes take, shared with the mediator. Zaps are offered only when it and the mediator address are set. |
 | `ARCHON_HERALD_JWT_KEY_PATH` | `${DATA_DIR}/oauth-signing-key.json` | Persisted ES256 OAuth signing key. |
 | `ARCHON_GATEKEEPER_URL` | `http://localhost:4224` | Used in standalone mode. |
 | `ARCHON_DRAWBRIDGE_PORT` | `4222` | Used to compute `PUBLIC_URL`. |
