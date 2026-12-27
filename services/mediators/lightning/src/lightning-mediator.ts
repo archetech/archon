@@ -55,9 +55,10 @@ const ARCHON_INVOICE_HEADER = 'x-archon-invoice-key';
 const INVOICE_TIMEOUT_MS = 30_000;
 // The most UTF-8 bytes of a description that an invoice may commit to. A zap
 // request (NIP-57) or LUD-06 metadata is far smaller. The description arrives
-// in the query string, and Node refuses a request whose headers, request line
-// included, pass 16 KB, so a larger limit could not be reached.
-const DESCRIPTION_LIMIT = 8 * 1024;
+// in the query string, where each byte can take three characters, and Node
+// refuses a request whose headers, request line included, pass 16 KB; 4 KB
+// leaves room for that at the worst case.
+const DESCRIPTION_LIMIT = 4 * 1024;
 const PAYMENT_HASH = /^[0-9a-fA-F]{64}$/;
 const INVOICE_RESPONSE_LIMIT = 16 * 1024;
 

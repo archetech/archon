@@ -1481,16 +1481,19 @@ describe('public invoice endpoint', () => {
         expect(repeated.status).toBe(400);
         const empty = await request(app).get(`${path}?amount=100&description=`);
         expect(empty.status).toBe(400);
-        const tooLong = await request(app).get(path).query({ amount: 100, description: 'a'.repeat(8193) });
+        const tooLong = await request(app).get(path).query({ amount: 100, description: 'a'.repeat(4097) });
         expect(tooLong.status).toBe(400);
         // The limit counts UTF-8 bytes, not characters: these are 8,065
         // characters and 8,193 bytes.
-        const tooManyBytes = await request(app).get(path).query({ amount: 100, description: 'a'.repeat(7998) + '€'.repeat(65) });
+        const tooManyBytes = await request(app).get(path).query({ amount: 100, description: 'a'.repeat(3902) + '€'.repeat(65) });
         expect(tooManyBytes.status).toBe(400);
         expect(lnbits.createInvoice).not.toHaveBeenCalled();
 
-        const atLimit = await request(app).get(path).query({ amount: 100, description: 'a'.repeat(7997) + '€'.repeat(65) });
+        const atLimit = await request(app).get(path).query({ amount: 100, description: 'a'.repeat(3901) + '€'.repeat(65) });
         expect(atLimit.status).toBe(200);
+        // Every byte percent-encoded still fits within Node's 16 KB of headers.
+        const encodedAtLimit = await request(app).get(path).query({ amount: 100, description: 'a' + '€'.repeat(1365) });
+        expect(encodedAtLimit.status).toBe(200);
     });
 });
 
