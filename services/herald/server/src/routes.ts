@@ -1548,6 +1548,39 @@ export function createHeraldRoutes(ctx: HeraldContext): {
         }
     });
 
+    // GET /.well-known/nostr.json?name=<name> — NIP-05. Answers the Nostr key
+    // that the name's DID publishes as didDocumentData.nostr.pubkey. A name
+    // that is unknown, or whose DID has no valid key, and a request without a
+    // name get an empty list, which is how NIP-05 says "not found". The list of
+    // names is not served here: /.well-known/names is the directory.
+    router.get('/.well-known/nostr.json', async (req: Request, res: Response) => {
+        // NIP-05 asks for `*`; the router's CORS middleware reflects the origin.
+        res.set('Access-Control-Allow-Origin', '*');
+        res.removeHeader('Access-Control-Allow-Credentials');
+        try {
+            const names: Record<string, string> = {};
+            const requested = req.query.name;
+
+            if (typeof requested === 'string' && requested.trim()) {
+                const name = requested.trim().toLowerCase();
+                const did = await findNameDid(name);
+                if (did) {
+                    const doc: any = await ctx.keymaster.resolveDID(did);
+                    const pubkey = doc?.didDocumentData?.nostr?.pubkey;
+                    if (typeof pubkey === 'string' && /^[0-9a-f]{64}$/.test(pubkey)) {
+                        names[name] = pubkey;
+                    }
+                }
+            }
+
+            res.json({ names });
+        }
+        catch (error) {
+            console.log(error);
+            res.status(500).json({ error: 'Failed to look up the name' });
+        }
+    });
+
     // GET /.well-known/webfinger — RFC 7033 WebFinger discovery
     router.get('/.well-known/webfinger', async (req: Request, res: Response) => {
         try {

@@ -74,6 +74,13 @@ export async function proxyHeraldRequest(req: express.Request, res: express.Resp
 
     res.status(upstream.status);
 
+    // Herald decides CORS for its own routes. Drawbridge's CORS middleware has
+    // already allowed credentials, which a browser refuses together with
+    // `Access-Control-Allow-Origin: *`, so it is kept only where Herald sent it.
+    if (!upstream.headers.has('access-control-allow-credentials')) {
+        res.removeHeader('Access-Control-Allow-Credentials');
+    }
+
     upstream.headers.forEach((value, key) => {
         if (!isForwardedResponseHeader(key)) {
             return;

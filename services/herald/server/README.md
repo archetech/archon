@@ -55,6 +55,9 @@ This folder contains the Express server for the name service, providing DID-base
 - `/.well-known/lnurlp/:name` – LUD16 discovery (resolves name → DID → Lightning endpoint).
 - `/api/lnurlp/:name/callback` – Invoice callback (proxies to user's Lightning service).
 
+**Nostr (NIP-05)**
+- `/.well-known/nostr.json?name=<name>` – The Nostr key the name's DID publishes (`didDocumentData.nostr.pubkey`).
+
 **Admin (owner only)**
 - `/api/admin` – Get full database.
 - `/api/admin/publish` – Publish registry to IPNS.

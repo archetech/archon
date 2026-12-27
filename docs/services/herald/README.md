@@ -48,6 +48,8 @@ namespace and serves:
      Lightning service entry)
    - `GET /.well-known/webfinger?resource=acct:name@domain` — RFC 7033
      WebFinger
+   - `GET /.well-known/nostr.json?name=<name>` — NIP-05, from the
+     Nostr key the name's DID publishes
 5. **OAuth 2.0 / OIDC** — `/oauth/authorize`, `/oauth/token`,
    `/oauth/userinfo`, `/oauth/.well-known/jwks.json`, plus discovery at
    `/.well-known/openid-configuration`. ES256-signed JWTs.
@@ -126,6 +128,7 @@ challenge response.
 | --- | --- | --- |
 | `GET` | `/.well-known/names` | Same as `/api/registry`. |
 | `GET` | `/.well-known/names/:name` | Same as `/api/name/:name`. |
+| `GET` | `/.well-known/nostr.json?name=<name>` | NIP-05. Returns `{ names: { <name>: <hex pubkey> } }` from `didDocumentData.nostr.pubkey` of the name's DID, which must be 64 lowercase hex characters. An unknown name, a DID without such a key, and a request without `name` return `{ names: {} }` with status 200. Sends `Access-Control-Allow-Origin: *` and never redirects. |
 | `GET` | `/.well-known/webfinger?resource=acct:name@domain` | RFC 7033. `domain` MUST equal `ARCHON_HERALD_DOMAIN` (when set). Returns a JRD with `subject`, `aliases: [<DID>]`, and `links`. The `https://w3id.org/did` link `href` is built as `https://${SERVICE_DOMAIN}/api/v1/did/${did}` — a hardcoded externally-resolvable DID URL that is not served by Herald or Drawbridge directly. |
 | `GET` | `/.well-known/openid-configuration` | OIDC discovery; advertises `/oauth/authorize`, `/oauth/token`, `/oauth/userinfo` and `code_challenge_methods_supported: ['S256']`. The root discovery payload does NOT include `jwks_uri`; only the `/oauth/.well-known/openid-configuration` variant advertises the JWKS endpoint. |
 

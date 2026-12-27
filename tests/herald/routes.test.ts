@@ -4,6 +4,9 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import request from 'supertest';
+import cors from 'cors';
+import type { AddressInfo } from 'net';
+import type { Server } from 'http';
 
 // config.ts reads the environment at module-evaluation time, and oauth/index.ts
 // (imported transitively) would otherwise write its signing key to /app/server/data.
@@ -357,6 +360,74 @@ describe('herald webfinger', () => {
         // route for — following it landed on the home page instead of the profile.
         expect(profilePage.href).toContain('/id/alice');
         expect(profilePage.href).not.toContain('/name/alice');
+    });
+});
+
+describe('herald NIP-05', () => {
+    const pubkey = '12b92818' + 'a'.repeat(52) + '4dac';
+
+    function mountWithKey(data: any) {
+        const db = createDb({ 'did:cid:alice': { name: 'alice' } });
+        const keymaster = { resolveDID: jest.fn<any>().mockResolvedValue({ didDocument: { id: 'did:cid:alice' }, didDocumentData: data }) };
+        return mount({ db, keymaster });
+    }
+
+    it('returns the Nostr key the name\'s DID publishes', async () => {
+        const { app } = mountWithKey({ nostr: { pubkey, npub: 'npub1x' } });
+
+        const response = await request(app).get('/.well-known/nostr.json?name=Alice').set('Origin', 'https://client.example');
+
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual({ names: { alice: pubkey } });
+        expect(response.headers['access-control-allow-origin']).toBe('*');
+        expect(response.headers['access-control-allow-credentials']).toBeUndefined();
+    });
+
+    it('returns an empty list for a DID without a key, an unknown name and no name', async () => {
+        const { app } = mountWithKey({});
+
+        for (const path of ['/.well-known/nostr.json?name=alice', '/.well-known/nostr.json?name=nobody', '/.well-known/nostr.json']) {
+            const response = await request(app).get(path);
+            expect(response.status).toBe(200);
+            expect(response.body).toEqual({ names: {} });
+            expect(response.headers['access-control-allow-origin']).toBe('*');
+        }
+    });
+
+    it('answers through Drawbridge without allowing credentials', async () => {
+        const { proxyHeraldRequest } = await import('../../services/drawbridge/server/src/herald-proxy.ts');
+        const { app } = mountWithKey({ nostr: { pubkey } });
+        const herald: Server = app.listen(0, '127.0.0.1');
+        await new Promise(resolve => herald.once('listening', resolve));
+        const heraldURL = `http://127.0.0.1:${(herald.address() as AddressInfo).port}`;
+
+        // Drawbridge's Herald CORS and /.well-known mount, as in drawbridge-api.ts.
+        const drawbridge = express();
+        drawbridge.use(cors({ origin: true, credentials: true }));
+        drawbridge.use('/.well-known', (req, res) => { void proxyHeraldRequest(req, res, heraldURL, '', '/.well-known'); });
+
+        try {
+            const nip05 = await request(drawbridge).get('/.well-known/nostr.json?name=alice').set('Origin', 'https://client.example');
+            expect(nip05.body).toEqual({ names: { alice: pubkey } });
+            expect(nip05.headers['access-control-allow-origin']).toBe('*');
+            expect(nip05.headers['access-control-allow-credentials']).toBeUndefined();
+
+            // Herald's other routes still allow credentials through Drawbridge.
+            const names = await request(drawbridge).get('/.well-known/names/alice').set('Origin', 'https://client.example');
+            expect(names.headers['access-control-allow-origin']).toBe('https://client.example');
+            expect(names.headers['access-control-allow-credentials']).toBe('true');
+        }
+        finally {
+            await new Promise(resolve => herald.close(resolve));
+        }
+    });
+
+    it('does not return a key that is not 64 hex characters', async () => {
+        for (const bad of ['abc', pubkey.toUpperCase(), pubkey + '0', 42]) {
+            const { app } = mountWithKey({ nostr: { pubkey: bad } });
+            const response = await request(app).get('/.well-known/nostr.json?name=alice');
+            expect(response.body).toEqual({ names: {} });
+        }
     });
 });
 
