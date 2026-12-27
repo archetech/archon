@@ -70,8 +70,9 @@ export function webhookSecretProblem(sendgridApiKey: string, webhookSecret: stri
 
 // The logged form of a request URL: the value of a `secret` query parameter,
 // which the inbound email webhook carries, is replaced.
+// Also leaves out a zap request (`nostr`), which can be 4 KB.
 export function redactSecretParam(url: string): string {
-    return url.replace(/([?&]secret=)[^&#]*/gi, '$1[redacted]');
+    return url.replace(/([?&](?:secret|nostr)=)[^&#]*/gi, '$1[redacted]');
 }
 // Personal Agent Protocol (Poppy) Company support; see docs/plans/poppy-1395.md.
 export const POPPY_ENABLED = process.env.ARCHON_HERALD_POPPY_ENABLED === 'true';

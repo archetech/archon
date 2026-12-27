@@ -37,6 +37,7 @@ describe('Herald request log URL', () => {
     it('replaces the webhook secret and keeps the rest', () => {
         expect(redactSecretParam('/api/inbound-email?secret=hook-secret')).toBe('/api/inbound-email?secret=[redacted]');
         expect(redactSecretParam('/api/inbound-email?a=1&SECRET=x&b=2')).toBe('/api/inbound-email?a=1&SECRET=[redacted]&b=2');
+        expect(redactSecretParam('/api/lnurlp/alice/callback?amount=21000&nostr=%7B%22kind%22%3A9734%7D')).toBe('/api/lnurlp/alice/callback?amount=21000&nostr=[redacted]');
         expect(redactSecretParam('/api/name/secret=x')).toBe('/api/name/secret=x');
     });
 });

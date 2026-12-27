@@ -82,6 +82,9 @@ export function publicLookupWith(resolve: Resolver): LookupFunction {
 }
 
 // The part of a WebSocket the writer uses.
+// The largest message read from a relay.
+export const RELAY_MESSAGE_LIMIT = 64 * 1024;
+
 export interface RelaySocket {
     send(data: string): void;
     close(): void;
@@ -90,9 +93,19 @@ export interface RelaySocket {
 
 export type RelayConnector = (relay: string) => RelaySocket;
 
+// The connections to relays: each looked-up address must be public. A relay
+// chooses what it sends back, and only a short OK is read, so its messages are
+// limited far below undici's default of 128 MB.
+export function relayDispatcher(resolve: Resolver = systemResolver): Agent {
+    return new Agent({
+        connect: { lookup: publicLookupWith(resolve) },
+        webSocket: { maxPayloadSize: RELAY_MESSAGE_LIMIT, maxFragments: 16 },
+    });
+}
+
 // Opens a WebSocket to a public wss:// relay.
 export function publicRelayConnector(resolve: Resolver = systemResolver): RelayConnector {
-    const dispatcher = new Agent({ connect: { lookup: publicLookupWith(resolve) } });
+    const dispatcher = relayDispatcher(resolve);
 
     return (relay: string) => {
         const url = new URL(relay);

@@ -517,6 +517,14 @@ export class ZapWatcher {
     }
 
     private async pass(): Promise<void> {
+        // Expired zaps are dropped before any check, so slow checks cannot keep
+        // them waiting.
+        for (const zap of [...this.pending.values()]) {
+            if (this.now() >= zap.expiresAt) {
+                this.pending.delete(zap.paymentHash);
+            }
+        }
+
         const zaps = [...this.pending.values()];
         for (let i = 0; i < zaps.length; i += POLL_CONCURRENCY) {
             await Promise.all(zaps.slice(i, i + POLL_CONCURRENCY).map(zap => this.check(zap)));

@@ -5,6 +5,10 @@ import CipherNode from '@didcid/cipher/node';
 import DbJsonMemory from '@didcid/gatekeeper/db/json-memory';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import MemoryClient from '@didcid/ipfs/memory';
+import { createHash } from 'crypto';
+import http from 'http';
+import type { AddressInfo } from 'net';
+import { createRequire } from 'module';
 // An implementation other than the one that signs, so a receipt is shown to
 // verify with other people's software.
 import { schnorr } from '@noble/secp256k1';
@@ -26,7 +30,9 @@ import {
     publicLookupWith,
     publicRelayConnector,
     publishToRelays,
+    relayDispatcher,
     relayTargets,
+    RELAY_MESSAGE_LIMIT,
 } from '../../services/herald/server/src/relays.ts';
 import { bolt11, fakeRelay, randomSigner, sha256, zapRequest } from './zap-helpers.ts';
 
@@ -244,6 +250,28 @@ describe('zap watcher', () => {
         expect(publish).not.toHaveBeenCalled();
     });
 
+    it('drops an expired zap while checks of other zaps are still running', async () => {
+        let now = 1_000_000;
+        let release: () => void = () => {};
+        const held = new Promise<void>(resolve => { release = resolve; });
+        const slow = mediator({ paid: false });
+        slow.payment.mockImplementation(async () => { await held; return { paid: false }; });
+        const watcher = new ZapWatcher({ mediator: slow, signer: herald, publish: async () => [], now: () => now });
+        for (let i = 0; i < 40; i++) {
+            watcher.add(pending({ paymentHash: i.toString(16).padStart(64, '0'), expiresAt: 9_000_000 }));
+        }
+        const expiring = pending({ paymentHash: 'f'.repeat(64), expiresAt: 1_000_500 });
+        watcher.add(expiring);
+
+        now = 1_000_500;
+        const pass = watcher.poll();
+        await new Promise(resolve => setImmediate(resolve));
+
+        expect(watcher.has(expiring.paymentHash)).toBe(false);
+        release();
+        await pass;
+    });
+
     it('drops a zap at its invoice expiry without asking the mediator', async () => {
         let now = 1_000_000;
         const paid = mediator({ paid: true });
@@ -438,6 +466,44 @@ describe('relay writer', () => {
         expect(() => connect('ws://relay.example.com')).toThrow(/non-public/);
         expect(() => connect('wss://192.168.1.10')).toThrow(/non-public/);
         expect(() => connect('wss://[fd00::1]')).toThrow(/non-public/);
+    });
+
+    it('does not read a relay message larger than the limit', async () => {
+        // Herald's own undici, which the dispatcher belongs to.
+        const { WebSocket: HeraldWebSocket } = createRequire(new URL('../../services/herald/server/src/relays.ts', import.meta.url))('undici');
+        const server = http.createServer();
+        const sockets: any[] = [];
+        server.on('upgrade', (req, socket) => {
+            sockets.push(socket);
+            const accept = createHash('sha1')
+                .update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+                .digest('base64');
+            socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+            const payload = Buffer.alloc(RELAY_MESSAGE_LIMIT + 1, 0x61);
+            const header = Buffer.alloc(10);
+            header[0] = 0x81;
+            header[1] = 127;
+            header.writeBigUInt64BE(BigInt(payload.length), 2);
+            socket.on('error', () => {});
+            socket.write(Buffer.concat([header, payload]));
+        });
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        const { port } = server.address() as AddressInfo;
+        try {
+            const socket = new HeraldWebSocket(`ws://127.0.0.1:${port}/`, { dispatcher: relayDispatcher() });
+            const outcome = await new Promise<string>(resolve => {
+                socket.addEventListener('message', () => resolve('message'));
+                socket.addEventListener('error', () => resolve('error'));
+                socket.addEventListener('close', () => resolve('error'));
+                setTimeout(() => resolve('timeout'), 3000);
+            });
+            expect(outcome).toBe('error');
+            socket.close();
+        }
+        finally {
+            sockets.forEach(socket => socket.destroy());
+            await new Promise(resolve => server.close(resolve));
+        }
     });
 
     it('refuses a hostname that resolves to a private address', async () => {
