@@ -16,7 +16,7 @@ import { fetch as socksFetch } from 'undici';
 import { isPrivateHostname } from '@didcid/common/net';
 import { fetchPublicHttpsOnce } from '@didcid/common/net-node';
 import type { probeOnion } from '@didcid/common/tor-node';
-import { InvoiceRefusedError, LightningPaymentError } from './errors.js';
+import { InvoiceRefusedError, LightningPaymentError, PaymentNotFoundError } from './errors.js';
 import { PublicationProofError, verifyPublicationProof, type PublicationAction } from './publication-proof.js';
 import type * as clnModule from './lightning.js';
 import type * as lnbitsModule from './lnbits.js';
@@ -53,6 +53,12 @@ const ARCHON_INVOICE_HEADER = 'x-archon-invoice-key';
 // is left to it. Tor round trips are slow, hence the generous deadline. An
 // invoice answer is a short JSON object.
 const INVOICE_TIMEOUT_MS = 30_000;
+// The most UTF-8 bytes of a description that an invoice may commit to. A zap
+// request (NIP-57) or LUD-06 metadata is far smaller. The description arrives
+// in the query string, and Node refuses a request whose headers, request line
+// included, pass 16 KB, so a larger limit could not be reached.
+const DESCRIPTION_LIMIT = 8 * 1024;
+const PAYMENT_HASH = /^[0-9a-fA-F]{64}$/;
 const INVOICE_RESPONSE_LIMIT = 16 * 1024;
 
 // How much of a Lightning Address's LNURL-pay answer is read. Its `metadata`
@@ -208,6 +214,18 @@ function parsePositiveInteger(value: unknown): number | null {
 
     const parsed = Number(value.trim());
     return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+// The `description` query parameter of the public invoice route: undefined
+// when absent, null when it is repeated, empty, not a string or too long.
+function parseDescription(value: unknown): string | undefined | null {
+    if (value === undefined) {
+        return undefined;
+    }
+    if (typeof value !== 'string' || value === '' || Buffer.byteLength(value, 'utf8') > DESCRIPTION_LIMIT) {
+        return null;
+    }
+    return value;
 }
 
 // Everything the routes reach outside themselves, taken as parameters so a test
@@ -517,6 +535,83 @@ export function createApp(deps: AppDeps): Express {
             }
             logger.error({ err: error }, 'Recipient invoice error');
             res.status(502).json({ error: error.message || 'Invoice request failed' });
+        }
+    });
+
+    // Whether a DID has published Lightning on this node, so that its invoices
+    // are created here and their payments can be reported. Invoice key only,
+    // for the reason given above.
+    v1router.post('/lightning/recipient', async (req, res) => {
+        if (!keyMatches(headerValue(req, ARCHON_INVOICE_HEADER), config.invoiceApiKey)) {
+            res.status(401).json({ error: 'Invoice API key required' });
+            return;
+        }
+
+        const did = req.body?.did;
+        if (typeof did !== 'string' || !did.startsWith('did:')) {
+            res.status(400).json({ error: 'did must be a DID' });
+            return;
+        }
+        if (!config.lnbitsUrl) {
+            res.status(503).json({ error: 'Lightning (LNBits) not configured' });
+            return;
+        }
+
+        try {
+            res.json({ published: Boolean(await store.getPublishedLightning(did)) });
+        }
+        catch (error: any) {
+            logger.error({ err: error }, 'Recipient lookup error');
+            res.status(500).json({ error: error.message || 'Recipient lookup failed' });
+        }
+    });
+
+    // Whether an invoice that this node created for a DID through
+    // GET /invoice/:did has been paid. Invoice key only, for the reason given
+    // above. The payment is looked up with the DID's own LNbits key, so a hash
+    // from another wallet is not found.
+    v1router.post('/lightning/recipient-payment', async (req, res) => {
+        if (!keyMatches(headerValue(req, ARCHON_INVOICE_HEADER), config.invoiceApiKey)) {
+            res.status(401).json({ error: 'Invoice API key required' });
+            return;
+        }
+
+        const did = req.body?.did;
+        const paymentHash = req.body?.paymentHash;
+        if (typeof did !== 'string' || !did.startsWith('did:')) {
+            res.status(400).json({ error: 'did must be a DID' });
+            return;
+        }
+        if (typeof paymentHash !== 'string' || !PAYMENT_HASH.test(paymentHash)) {
+            res.status(400).json({ error: 'paymentHash must be 64 hexadecimal characters' });
+            return;
+        }
+        if (!config.lnbitsUrl) {
+            res.status(503).json({ error: 'Lightning (LNBits) not configured' });
+            return;
+        }
+
+        try {
+            const invoiceKey = await store.getPublishedLightning(did);
+            if (!invoiceKey) {
+                res.status(404).json({ error: 'DID has not published Lightning' });
+                return;
+            }
+
+            const status = await lnbits.checkPayment(config.lnbitsUrl, invoiceKey, paymentHash.toLowerCase());
+            // LNbits can report the preimage of an invoice it created before
+            // the invoice is paid, so it is passed on only for a paid one.
+            res.json(status.paid && status.preimage
+                ? { paid: true, preimage: status.preimage }
+                : { paid: status.paid });
+        }
+        catch (error: any) {
+            if (error instanceof PaymentNotFoundError) {
+                res.status(404).json({ error: 'Payment not found' });
+                return;
+            }
+            logger.error({ err: error }, 'Recipient payment status error');
+            res.status(502).json({ error: error.message || 'LNBits error' });
         }
     });
 
@@ -984,9 +1079,14 @@ export function createApp(deps: AppDeps): Express {
             const did = req.params.did as string;
             const amount = parsePositiveInteger(req.query.amount);
             const memo = String(req.query.memo || '');
+            const description = parseDescription(req.query.description);
 
             if (!amount) {
                 res.status(400).json({ error: 'amount is required and must be positive (sats)' });
+                return;
+            }
+            if (description === null) {
+                res.status(400).json({ error: `description must be given once, as a non-empty string of at most ${DESCRIPTION_LIMIT} bytes` });
                 return;
             }
 
@@ -996,7 +1096,7 @@ export function createApp(deps: AppDeps): Express {
                 return;
             }
 
-            const result = await lnbits.createInvoice(config.lnbitsUrl, invoiceKey, amount, memo);
+            const result = await lnbits.createInvoice(config.lnbitsUrl, invoiceKey, amount, memo, description);
             res.json(result);
         } catch (error: any) {
             const status = error instanceof LightningPaymentError ? 400 : 502;

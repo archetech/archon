@@ -69,12 +69,14 @@ public endpoint (`/invoice/:did`).
 | `DELETE` | `/api/v1/lightning/publish/:did` | yes, and a proof | Body `{ proof }`, or `{ deactivated: "<full DID>" }` for a deactivated DID. Checks it, then removes the mapping. |
 | `POST` | `/api/v1/lightning/zap` | yes | `{ adminKey, did, amount, memo? }`. Resolves recipient (DID or LUD-16 address), requests an invoice, and pays it via LNbits. See [§4](#4-zap-flow). |
 | `POST` | `/api/v1/lightning/recipient-invoice` | invoice key | `{ did, amount, memo? }` → `{ paymentRequest }`. Fetches an invoice from the DID's Lightning service as a zap does ([§4.2](#42-did-didcid)), and pays nothing. For internal clients such as Memepool; see below. |
+| `POST` | `/api/v1/lightning/recipient` | invoice key | `{ did }` → `{ published }`: whether the DID has published Lightning on this node, so that `/invoice/:did` creates its invoices here and `/lightning/recipient-payment` can report their payments. 503 when LNbits is not configured. |
+| `POST` | `/api/v1/lightning/recipient-payment` | invoice key | `{ did, paymentHash }` → `{ paid: true, preimage }` or `{ paid: false }`. Checks an invoice that `/invoice/:did` created, with the DID's own LNbits key. `paymentHash` is 64 hexadecimal characters. 404 when the DID has not published Lightning on this node, or its wallet holds no payment with that hash; 503 when LNbits is not configured; 502 when LNbits fails. `preimage` is given only when LNbits reports one. |
 | `POST` | `/api/v1/l402/invoice` | yes | `{ amountSat, memo? }` — creates a CLN invoice for L402. Returns the full `LightningInvoice` shape `{ paymentRequest, paymentHash, amountSat, expiry, label }`. |
 | `POST` | `/api/v1/l402/check` | yes | `{ paymentHash }` → CLN `listinvoices` response (paid / pending / expired). |
 | `POST` | `/api/v1/l402/pending` | yes | Body: `PendingInvoiceData`. Persists the record for later redemption. Returns HTTP 201 `{ ok: true, paymentHash }`. |
 | `GET` | `/api/v1/l402/pending/:paymentHash` | yes | Returns the stored `PendingInvoiceData` or HTTP 404. |
 | `DELETE` | `/api/v1/l402/pending/:paymentHash` | yes | Removes the record. Returns `{ ok: true, paymentHash }`. |
-| `GET` | `/invoice/:did` | no (public) | Query: `amount` (required sats), `memo` (optional). Looks up the DID's `invoiceKey` via `/api/v1/lightning/publish` storage, asks LNbits to create an invoice, returns `{ paymentRequest, paymentHash, ... }`. Used by external zappers and the Archon HTTP zap flow. |
+| `GET` | `/invoice/:did` | no (public) | Query: `amount` (required sats), `memo` (optional), `description` (optional, at most 8 KB of UTF-8). With `description`, the invoice commits to it by its SHA-256 hash (the BOLT11 `h` field) and carries no memo; `memo` is then ignored. A repeated, empty or longer `description` is refused with 400. Herald passes LUD-06 metadata or a NIP-57 zap request here. Looks up the DID's `invoiceKey` via `/api/v1/lightning/publish` storage, asks LNbits to create an invoice, returns `{ paymentRequest, paymentHash, ... }`. Used by external zappers and the Archon HTTP zap flow. |
 
 The mediator checks the fallback onion only while publishing a new Lightning
 endpoint. When paying an invoice, it may read the hostname file to recognize
@@ -82,8 +84,9 @@ its own onion and route internally; that routing check does not probe Tor.
 Drawbridge separately monitors the shared public ingress and checks it before
 returning a DIDComm endpoint. Neither service waits on the other to check Tor.
 
-All routes under `/api/v1/*` (except `/lightning/supported` and
-`/lightning/recipient-invoice`) require the admin API key:
+All routes under `/api/v1/*` (except `/lightning/supported`,
+`/lightning/recipient-invoice`, `/lightning/recipient` and
+`/lightning/recipient-payment`) require the admin API key:
 
 - Header: `X-Archon-Admin-Key`
 - Wrong key: HTTP 401 `{ "error": "Invalid admin API key" }`
@@ -99,11 +102,12 @@ Body limit: `1mb` global (enforced via Express `json({ limit: '1mb' })`).
 
 Constant-time admin-key comparison is used (`crypto.timingSafeEqual`).
 
-`/lightning/recipient-invoice` takes the invoice key, `ARCHON_LIGHTNING_INVOICE_API_KEY`,
+`/lightning/recipient-invoice`, `/lightning/recipient` and
+`/lightning/recipient-payment` take the invoice key, `ARCHON_LIGHTNING_INVOICE_API_KEY`,
 in the header `X-Archon-Invoice-Key`, and never the admin key. Drawbridge passes
 every public request under `/api/v1/lightning` on to the mediator with the admin
 key added, and forwards no other key, so a route that took the admin key would be
-public. With the invoice key empty, the route refuses every request with 401.
+public. With the invoice key empty, these routes refuse every request with 401.
 
 #### 2.1.1 Proof of control of the DID
 
@@ -366,7 +370,7 @@ Redis instance is shared with the reference TypeScript service.
 | `ARCHON_BIND_ADDRESS` | `0.0.0.0` | |
 | `ARCHON_LIGHTNING_MEDIATOR_HOST_BIND` | `127.0.0.1` | Compose only: the host interface the port is published on. |
 | `ARCHON_ADMIN_API_KEY` | empty | **Required**; empty → all admin routes 403. |
-| `ARCHON_LIGHTNING_INVOICE_API_KEY` | empty | The key internal clients such as Memepool send to `/api/v1/lightning/recipient-invoice`. Empty → that route refuses every request. |
+| `ARCHON_LIGHTNING_INVOICE_API_KEY` | empty | The key internal clients such as Memepool send to `/api/v1/lightning/recipient-invoice`, `/api/v1/lightning/recipient` and `/api/v1/lightning/recipient-payment`. Empty → those routes refuse every request. |
 | `ARCHON_LIGHTNING_MEDIATOR_REDIS_URL` | `${ARCHON_REDIS_URL:-redis://localhost:6379}` | |
 | `ARCHON_GATEKEEPER_URL` | `http://localhost:4224` | Used to resolve recipient DIDs in zaps. |
 | `ARCHON_LIGHTNING_MEDIATOR_CLN_REST_URL` | `https://cln:3001` | |

@@ -8,7 +8,7 @@ import {
     getPayments,
     payInvoice,
 } from '../../services/mediators/lightning/src/lnbits.ts';
-import { LightningPaymentError, LightningUnavailableError } from '../../services/mediators/lightning/src/errors.ts';
+import { LightningPaymentError, LightningUnavailableError, PaymentNotFoundError } from '../../services/mediators/lightning/src/errors.ts';
 
 // nock patches the http module and the global Headers class, which every test
 // file shares. Restoring them lets this file's module graph be collected.
@@ -92,6 +92,23 @@ describe('LNbits createInvoice', () => {
         await expect(createInvoice(LNBITS, 'inkey', 21, 'coffee')).resolves.toEqual({ paymentRequest: 'lnbc1', paymentHash: 'hash-1' });
         expect(sent).toEqual({ out: false, amount: 21, memo: 'coffee' });
         expect(key).toBe('inkey');
+    });
+
+    it('sends a description as the hex of its UTF-8 bytes, for LNbits to hash, and no memo', async () => {
+        let sent: any;
+        nock(LNBITS).post('/api/v1/payments').reply((_uri, body) => {
+            sent = body;
+            return [201, { payment_request: 'lnbc1', payment_hash: 'hash-1' }];
+        });
+
+        await createInvoice(LNBITS, 'inkey', 21, 'coffee', '{"kind":9734,"content":"⚡"}');
+
+        expect(sent).toEqual({
+            out: false,
+            amount: 21,
+            unhashed_description: Buffer.from('{"kind":9734,"content":"⚡"}', 'utf8').toString('hex'),
+        });
+        expect(sent.unhashed_description.endsWith('e29aa1227d')).toBe(true);
     });
 
     it('reports a refusal', async () => {
@@ -180,6 +197,15 @@ describe('LNbits checkPayment', () => {
         await expect(checkPayment(LNBITS, 'inkey', 'hash-1')).resolves.toEqual(expected);
     });
 
+    it('reports a hash the wallet does not hold as not found', async () => {
+        nock(LNBITS).get('/api/v1/payments/hash-1').reply(404, { detail: 'Payment does not exist.' });
+
+        const error = await checkPayment(LNBITS, 'inkey', 'hash-1').catch(e => e);
+        expect(error).toBeInstanceOf(PaymentNotFoundError);
+        expect(error).toBeInstanceOf(LightningUnavailableError);
+        expect(error.message).toBe('Lightning service unavailable: Payment does not exist.');
+    });
+
     it('asks once more after a second when a paid payment has no preimage yet', async () => {
         nock(LNBITS).get('/api/v1/payments/hash-1').reply(200, { paid: true, status: 'success' });
         nock(LNBITS).get('/api/v1/payments/hash-1').reply(200, { paid: true, status: 'success', preimage: 'p1' });
@@ -205,9 +231,9 @@ describe('LNbits checkPayment', () => {
     });
 
     it('reports a failure of the first request', async () => {
-        nock(LNBITS).get('/api/v1/payments/hash-1').reply(404, { detail: 'Payment does not exist.' });
+        nock(LNBITS).get('/api/v1/payments/hash-1').reply(500, { detail: 'down' });
 
         await expect(checkPayment(LNBITS, 'inkey', 'hash-1'))
-            .rejects.toStrictEqual(new LightningUnavailableError('Payment does not exist.'));
+            .rejects.toStrictEqual(new LightningUnavailableError('down'));
     });
 });

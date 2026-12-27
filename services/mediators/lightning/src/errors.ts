@@ -12,6 +12,16 @@ export class LightningUnavailableError extends LightningMediatorError {
     }
 }
 
+// LNbits holds no payment with that hash for the wallet asked. It extends
+// LightningUnavailableError so that a route which does not tell it apart
+// answers 502, as for any other LNbits failure.
+export class PaymentNotFoundError extends LightningUnavailableError {
+    constructor(detail?: string) {
+        super(detail);
+        this.name = 'PaymentNotFoundError';
+    }
+}
+
 export class LightningPaymentError extends LightningMediatorError {
     constructor(detail?: string) {
         super(detail || 'Lightning payment failed');
