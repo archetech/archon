@@ -1,7 +1,7 @@
 import { jest } from '@jest/globals';
 import request from 'supertest';
 import { createApp, socksEgress, type AppDeps } from '../../services/mediators/lightning/src/lightning-mediator.ts';
-import { LightningPaymentError } from '../../services/mediators/lightning/src/errors.ts';
+import { LightningPaymentError, LightningUnavailableError, PaymentNotFoundError } from '../../services/mediators/lightning/src/errors.ts';
 import { GatekeeperTimeoutError, GatekeeperUnavailableError } from '@didcid/clients/gatekeeper';
 import CipherNode from '@didcid/cipher/node';
 import type { EcdsaJwkPair, EcdsaJwkPublic } from '@didcid/cipher/types';
@@ -1446,6 +1446,151 @@ describe('public invoice endpoint', () => {
         const response = await request(app).get(`/invoice/${encodeURIComponent('did:cid:alice')}?amount=100`);
 
         expect(response.status).toBe(503);
+    });
+
+    it('commits the invoice to a description when one is given', async () => {
+        const { app, store, lnbits } = build();
+        await store.savePublishedLightning('did:cid:alice', 'inkey');
+        const zapRequest = JSON.stringify({ kind: 9734, content: 'Zap ⚡', tags: [['p', 'ab'], ['amount', '100000']] });
+
+        const response = await request(app)
+            .get(`/invoice/${encodeURIComponent('did:cid:alice')}`)
+            .query({ amount: 100, description: zapRequest });
+
+        expect(response.status).toBe(200);
+        expect(response.body).toStrictEqual(LNBITS_INVOICE);
+        expect(lnbits.createInvoice).toHaveBeenCalledWith('http://lnbits:5000', 'inkey', 100, '', zapRequest);
+    });
+
+    it('creates a plain memo invoice without a description', async () => {
+        const { app, store, lnbits } = build();
+        await store.savePublishedLightning('did:cid:alice', 'inkey');
+
+        const response = await request(app).get(`/invoice/${encodeURIComponent('did:cid:alice')}?amount=100&memo=tip`);
+
+        expect(response.status).toBe(200);
+        expect(lnbits.createInvoice).toHaveBeenCalledWith('http://lnbits:5000', 'inkey', 100, 'tip', undefined);
+    });
+
+    it('refuses a description that is repeated, empty or too long', async () => {
+        const { app, store, lnbits } = build();
+        await store.savePublishedLightning('did:cid:alice', 'inkey');
+        const path = `/invoice/${encodeURIComponent('did:cid:alice')}`;
+
+        const repeated = await request(app).get(`${path}?amount=100&description=a&description=b`);
+        expect(repeated.status).toBe(400);
+        const empty = await request(app).get(`${path}?amount=100&description=`);
+        expect(empty.status).toBe(400);
+        const tooLong = await request(app).get(path).query({ amount: 100, description: 'a'.repeat(4097) });
+        expect(tooLong.status).toBe(400);
+        // The limit counts UTF-8 bytes, not characters: these are 8,065
+        // characters and 8,193 bytes.
+        const tooManyBytes = await request(app).get(path).query({ amount: 100, description: 'a'.repeat(3902) + '€'.repeat(65) });
+        expect(tooManyBytes.status).toBe(400);
+        expect(lnbits.createInvoice).not.toHaveBeenCalled();
+
+        const atLimit = await request(app).get(path).query({ amount: 100, description: 'a'.repeat(3901) + '€'.repeat(65) });
+        expect(atLimit.status).toBe(200);
+        // Every byte percent-encoded still fits within Node's 16 KB of headers.
+        const encodedAtLimit = await request(app).get(path).query({ amount: 100, description: 'a' + '€'.repeat(1365) });
+        expect(encodedAtLimit.status).toBe(200);
+    });
+});
+
+describe('recipients on this node, for internal clients', () => {
+    const HASH = 'a'.repeat(64);
+
+    function ask(app: any, path: string, payload: any, key = INVOICE_KEY) {
+        return request(app).post(path).set('x-archon-invoice-key', key).send(payload);
+    }
+
+    it.each(['/api/v1/lightning/recipient', '/api/v1/lightning/recipient-payment'])('%s takes the invoice key, and not the admin key', async (path) => {
+        // Drawbridge adds the admin key to every public request it passes on
+        // under /api/v1/lightning, so the admin key would make this public.
+        const { app, store } = build();
+        await store.savePublishedLightning('did:cid:alice', 'inkey');
+        const body = { did: 'did:cid:alice', paymentHash: HASH };
+
+        expect((await request(app).post(path).send(body)).status).toBe(401);
+        expect((await ask(app, path, body, 'wrong-key')).status).toBe(401);
+        expect((await ask(app, path, body, ADMIN_KEY)).status).toBe(401);
+        expect((await post(app, path, body)).status).toBe(401);
+        expect((await ask(app, path, body)).status).toBe(200);
+    });
+
+    it('reports whether a DID has published Lightning here', async () => {
+        const { app, store } = build();
+        await store.savePublishedLightning('did:cid:alice', 'inkey');
+        const path = '/api/v1/lightning/recipient';
+
+        expect((await ask(app, path, { did: 'did:cid:alice' })).body).toStrictEqual({ published: true });
+        expect((await ask(app, path, { did: 'did:cid:bob' })).body).toStrictEqual({ published: false });
+        expect((await ask(app, path, { did: 'bob@example.com' })).status).toBe(400);
+        expect((await ask(app, path, {})).status).toBe(400);
+    });
+
+    it('reports a paid invoice with its preimage, using the DID\'s own key', async () => {
+        const lnbits = fakeLnbits();
+        lnbits.checkPayment.mockResolvedValue({ paid: true, status: 'success', preimage: 'p1' });
+        const { app, store } = build({ lnbits });
+        await store.savePublishedLightning('did:cid:alice', 'alice-inkey');
+
+        const response = await ask(app, '/api/v1/lightning/recipient-payment', { did: 'did:cid:alice', paymentHash: 'A'.repeat(64) });
+
+        expect(response.status).toBe(200);
+        expect(response.body).toStrictEqual({ paid: true, preimage: 'p1' });
+        expect(lnbits.checkPayment).toHaveBeenCalledWith('http://lnbits:5000', 'alice-inkey', 'a'.repeat(64));
+    });
+
+    it('reports an unpaid invoice without the preimage LNbits gives for it', async () => {
+        const lnbits = fakeLnbits();
+        lnbits.checkPayment.mockResolvedValue({ paid: false, status: 'pending', preimage: 'p1' });
+        const { app, store } = build({ lnbits });
+        await store.savePublishedLightning('did:cid:alice', 'inkey');
+
+        const response = await ask(app, '/api/v1/lightning/recipient-payment', { did: 'did:cid:alice', paymentHash: HASH });
+
+        expect(response.status).toBe(200);
+        expect(response.body).toStrictEqual({ paid: false });
+    });
+
+    it('answers 404 for a DID not published here, and for a payment its wallet does not hold', async () => {
+        const lnbits = fakeLnbits();
+        const { app, store } = build({ lnbits });
+        const path = '/api/v1/lightning/recipient-payment';
+
+        const unknown = await ask(app, path, { did: 'did:cid:bob', paymentHash: HASH });
+        expect(unknown.status).toBe(404);
+        expect(unknown.body.error).toBe('DID has not published Lightning');
+        expect(lnbits.checkPayment).not.toHaveBeenCalled();
+
+        await store.savePublishedLightning('did:cid:alice', 'inkey');
+        lnbits.checkPayment.mockRejectedValueOnce(new PaymentNotFoundError('Payment does not exist.'));
+        const missing = await ask(app, path, { did: 'did:cid:alice', paymentHash: HASH });
+        expect(missing.status).toBe(404);
+        expect(missing.body.error).toBe('Payment not found');
+
+        lnbits.checkPayment.mockRejectedValueOnce(new LightningUnavailableError('down'));
+        expect((await ask(app, path, { did: 'did:cid:alice', paymentHash: HASH })).status).toBe(502);
+    });
+
+    it('refuses a payment hash that is not 64 hexadecimal characters', async () => {
+        const { app, store, lnbits } = build();
+        await store.savePublishedLightning('did:cid:alice', 'inkey');
+        const path = '/api/v1/lightning/recipient-payment';
+
+        for (const paymentHash of [undefined, '', 'a'.repeat(63), 'g'.repeat(64), `${'a'.repeat(64)}/x`, 64]) {
+            expect((await ask(app, path, { did: 'did:cid:alice', paymentHash })).status).toBe(400);
+        }
+        expect((await ask(app, path, { did: 'alice', paymentHash: HASH })).status).toBe(400);
+        expect(lnbits.checkPayment).not.toHaveBeenCalled();
+    });
+
+    it('answers 503 when LNBits is not configured', async () => {
+        const { app } = build({ config: baseConfig({ lnbitsUrl: '' }) });
+
+        expect((await ask(app, '/api/v1/lightning/recipient', { did: 'did:cid:alice' })).status).toBe(503);
+        expect((await ask(app, '/api/v1/lightning/recipient-payment', { did: 'did:cid:alice', paymentHash: HASH })).status).toBe(503);
     });
 });
 

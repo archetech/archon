@@ -69,6 +69,16 @@ describe('resolveUpstreamUrl', () => {
             expect(resolveUpstreamUrl('/invoice/..', '', LN, '/invoice/')).toBeNull();
             expect(resolveUpstreamUrl('/invoice/did:x', '', LN, '/invoice/')?.pathname).toBe('/invoice/did:x');
         });
+
+        it('passes the public invoice route\'s query on, so the mediator reads the same description', () => {
+            const description = JSON.stringify({ kind: 9734, content: 'Zap ⚡ & more', tags: [['relays', 'wss://r.example']] });
+            const query = new URLSearchParams({ amount: '21', description }).toString();
+
+            const url = resolveUpstreamUrl(`/invoice/did:x?${query}`, '', LN, '/invoice');
+
+            expect(url?.searchParams.get('amount')).toBe('21');
+            expect(url?.searchParams.get('description')).toBe(description);
+        });
     });
 });
 

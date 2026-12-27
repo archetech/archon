@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-import { LightningPaymentError, LightningUnavailableError } from './errors.js';
+import { LightningPaymentError, LightningUnavailableError, PaymentNotFoundError } from './errors.js';
 import type { LnbitsPayment, LnbitsWallet } from './types.js';
 
 function throwLnbitsError(error: any): never {
@@ -48,16 +48,24 @@ export async function getBalance(
     }
 }
 
+// With a `description`, the invoice commits to it by its SHA-256 hash (the
+// BOLT11 `h` field) instead of carrying a memo. LNbits takes the description's
+// bytes as hex in `unhashed_description`, hashes them itself, and ignores the
+// memo.
 export async function createInvoice(
     url: string,
     invoiceKey: string,
     amount: number,
-    memo: string
+    memo: string,
+    description?: string
 ): Promise<{ paymentRequest: string; paymentHash: string }> {
+    const body = description === undefined
+        ? { out: false, amount, memo }
+        : { out: false, amount, unhashed_description: Buffer.from(description, 'utf8').toString('hex') };
     try {
         const response = await axios.post(
             `${url}/api/v1/payments`,
-            { out: false, amount, memo },
+            body,
             { headers: { 'X-Api-Key': invoiceKey } }
         );
         return {
@@ -161,6 +169,10 @@ export async function checkPayment(
         }
         return result;
     } catch (error: any) {
+        // LNbits answers 404 for a hash that the key's wallet does not hold.
+        if (error.response?.status === 404) {
+            throw new PaymentNotFoundError(String(error.response?.data?.detail || 'Payment does not exist.'));
+        }
         throwLnbitsError(error);
     }
 }
