@@ -12,7 +12,16 @@ A Memepool site runs only as part of an Archon node. #2305 lists what ties it to
 
 ## Goal
 
-#2305's "done when": a Memepool site runs on a host with no Archon node and uses a remote node's public Drawbridge for its Gatekeeper and IPFS. The constraints in the issue are either met or documented as limits for operators.
+A third party can set up their own Memepool site easily, by running as few containers as possible, the Memepool service and its indexer, and using a public Archon node such as 4tress.org or archon.technology.
+
+That is #2305's "done when": a Memepool site runs on a host with no Archon node and uses a remote node's public Drawbridge for its Gatekeeper and IPFS. The constraints in the issue are either met or documented as limits for operators.
+
+Neither container needs Redis: the service keeps its wallet, sessions and registry choice in files under its data directory, and the indexer keeps its index in memory.
+
+The public nodes, on 2026-12-28:
+
+- **4tress.org** runs 0.17.0 with L402 off, and serves every route this plan needs.
+- **archon.technology** runs 0.15.0 with L402 off. It answers 404 for `/changes` and `/dids/versions`, which the indexer needs, so it can back a Memepool site only once it runs a release that has them.
 
 ## Design
 
