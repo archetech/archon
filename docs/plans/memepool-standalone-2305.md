@@ -26,7 +26,7 @@ Nothing runs a Gatekeeper, IPFS node, Keymaster or chain mediator. `GatekeeperCl
 
 How this meets each item:
 
-- **Internal endpoints.** The service's Gatekeeper calls go to the remote Drawbridge: resolution, `POST /did`, `/dids/versions`, `/query`, `/ipfs/*` and `/controllers/:did/assets`.
+- **Internal endpoints.** The service's Gatekeeper calls go to the remote Drawbridge: resolution, `POST /did`, `POST /dids`, `/dids/versions`, `/query`, `/ipfs/*` and `/controllers/:did/assets`.
 - **The indexer's `POST` reads.** These stay internal, on the Memepool host. `ARCHON_MEMEPLEX_BLOCKLISTS` is one setting that both the service and the indexer read, so they cannot drift apart. The remote node does not need to run an indexer.
 - **The pages' origin.** The pages are served by the local Drawbridge, so `/api/v1`, `/memeplex` and `/memepool` are still on the pages' own origin. The pages, their policy, `cookiePath` and `MEMEPOOL_ROUTES` do not change.
 - **Read limits.** The pages' reads count against the local Drawbridge's limits, which the Memepool operator sets. With L402 off, the remote Drawbridge puts no per-source limit on `/api/v1`, so the Memepool host making all requests as one source is not a problem. The remote's `/memeplex` budget, which #2302 exhausted, is never used.
@@ -65,7 +65,7 @@ Fix whatever does not pass through. Every one of these goes through `GatekeeperC
 - The root `docker-compose.yml` always runs a Gatekeeper, so a Memepool host gets a top-level Compose file of its own, `docker/memepool-host/docker-compose.yml`. It holds `redis`, `drawbridge`, `memeplex-indexer` and `memepool`.
 - The services use the published images (`image:` with no `build:`), so a host needs only this file and an `.env`.
 - One setting names the remote node: `ARCHON_REMOTE_DRAWBRIDGE_URL`, an `https` address. It becomes `ARCHON_GATEKEEPER_URL` for all three services.
-- The file sets `ARCHON_MEMEPLEX_INDEXER_URL=http://memeplex-indexer:4233` for both Drawbridge and the service, and `ARCHON_MEMEPOOL_URL=http://memepool:4237` for Drawbridge. Both find these containers only from `COMPOSE_PROFILES`, which a file without profiles does not set.
+- The file sets `ARCHON_MEMEPLEX_INDEXER_URL=http://memeplex-indexer:4233` for both Drawbridge and the service, and `ARCHON_MEMEPOOL_URL=http://memepool:4237` for Drawbridge. These explicit addresses are what connect the mounts: without them, both services look for the containers through `COMPOSE_PROFILES`, which this file does not set.
 - Drawbridge keeps its required secrets (`ARCHON_ADMIN_API_KEY`, `ARCHON_DRAWBRIDGE_MACAROON_SECRET`) and runs with L402 off.
 - The Memepool settings (`ARCHON_MEMEPOOL_*`, `ARCHON_MEMEPLEX_BLOCKLISTS`) are the same as on a node. `ARCHON_MEMEPOOL_PUBLIC_URL` is the Memepool host's address.
 - A `sample.env` beside the file lists what must be set.
@@ -83,7 +83,7 @@ A section in `docs/services/memepool/README.md`, "Running Memepool without a nod
 
 ### Limits for operators
 
-- **L402.** The remote Drawbridge must run with `ARCHON_DRAWBRIDGE_L402_ENABLED` off. With L402 on, the routes the service and the indexer need are paid: `POST /did`, `/dids/versions`, `/query`, `/changes`, `/versions/:versionId` and `/registries`. Neither service pays. The only way past the paywall is the remote node's admin key, and an operator should not hand that out.
+- **L402.** The remote Drawbridge must run with `ARCHON_DRAWBRIDGE_L402_ENABLED` off. With L402 on, the routes the service and the indexer need are paid: `POST /did`, `POST /dids`, `/dids/versions`, `/query`, `/changes`, `/versions/:versionId` and `/registries`. Neither service pays. The only way past the paywall is the remote node's admin key, and an operator should not hand that out.
 - **Content.** What the service stores is added and pinned on the remote node: article bodies, images, files, feed documents and vaults. It is subject to the remote node's 10 MB upload limit and its download limit, and it stays on that node.
 - **Writes.** Every write is an operation on the remote node's Gatekeeper and queues. A full queue answers 503, which the service passes on as it does on a node.
 - **Indexer start.** The indexer rebuilds its index at each start, reading every Memeplex DID, their versions and their article bodies from the remote node over the network. The step 6 check measures this time.
