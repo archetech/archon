@@ -196,6 +196,88 @@ export function createNostrRouter(options: CreateKeymasterRouterOptions): expres
     });
 
     /**
+     * @openapi
+     * /nostr/nip44/encrypt:
+     *   post:
+     *     summary: NIP-44 v2 encrypt with an explicit local DID and pinned Nostr public key.
+     *     requestBody:
+     *       required: true
+     *       content:
+     *         application/json:
+     *           schema:
+     *             type: object
+     *             required: [did, pubkey, peer, data]
+     *             properties:
+     *               did: {type: string}
+     *               pubkey: {type: string}
+     *               peer: {type: string}
+     *               data: {type: string}
+     *     responses:
+     *       200:
+     *         description: Operation result
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               properties:
+     *                 result: {type: string}
+     *       400:
+     *         description: Invalid input or identity
+     *       401:
+     *         description: Unauthorized
+     */
+    router.post('/nostr/nip44/encrypt', async (req, res) => {
+        res.set('Cache-Control', 'no-store');
+        try {
+            const { did, pubkey, peer, data } = req.body;
+            res.json({ result: await getKeymaster().nip44Encrypt(did, pubkey, peer, data) });
+        } catch {
+            res.status(400).json({ error: 'Invalid NIP-44 request' });
+        }
+    });
+
+    /**
+     * @openapi
+     * /nostr/nip44/decrypt:
+     *   post:
+     *     summary: NIP-44 v2 decrypt with an explicit local DID and pinned Nostr public key.
+     *     requestBody:
+     *       required: true
+     *       content:
+     *         application/json:
+     *           schema:
+     *             type: object
+     *             required: [did, pubkey, peer, data]
+     *             properties:
+     *               did: {type: string}
+     *               pubkey: {type: string}
+     *               peer: {type: string}
+     *               data: {type: string}
+     *     responses:
+     *       200:
+     *         description: Operation result
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               properties:
+     *                 result: {type: string}
+     *       400:
+     *         description: Invalid input or identity
+     *       401:
+     *         description: Unauthorized
+     */
+    router.post('/nostr/nip44/decrypt', async (req, res) => {
+        res.set('Cache-Control', 'no-store');
+        try {
+            const { did, pubkey, peer, data } = req.body;
+            res.json({ result: await getKeymaster().nip44Decrypt(did, pubkey, peer, data) });
+        } catch {
+            res.status(400).json({ error: 'Invalid NIP-44 request' });
+        }
+    });
+
+    /**
      * @swagger
      * /nostr/sign:
      *   post:

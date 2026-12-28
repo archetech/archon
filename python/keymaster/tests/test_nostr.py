@@ -117,3 +117,28 @@ def test_import_nostr_rejects_invalid_nsec(testbed):
 
     with pytest.raises(KeymasterError, match="Invalid parameter: nsec"):
         run(testbed.keymaster.import_nostr("not-an-nsec"))
+
+
+def test_nip44_scope_and_vectors(testbed):
+    from pathlib import Path
+    import json
+    from keymaster.crypto import private_key_to_jwk_pair
+
+    km = testbed.keymaster
+    a = run(km.create_id("a"))
+    alice = run(km.add_nostr())["pubkey"]
+    b = run(km.create_id("b"))
+    bob = run(km.add_nostr())["pubkey"]
+    payload = run(km.nip44_encrypt(a, alice, bob, "fixture"))
+    assert run(km.nip44_decrypt(b, bob, alice, payload)) == "fixture"
+    with pytest.raises(KeymasterError):
+        run(km.nip44_encrypt(a, bob, alice, "fixture"))
+    with pytest.raises(KeymasterError):
+        run(km.nip44_decrypt(b, bob, alice, payload[:-5]))
+    vectors = Path(__file__).resolve().parents[3] / "tests/fixtures/nip44.json"
+    for vector in json.loads(vectors.read_text()):
+        secret = private_key_to_jwk_pair(bytes.fromhex(vector["sec1"]))
+        peer = private_key_to_jwk_pair(bytes.fromhex(vector["sec2"]))
+        pub = run(km.import_nostr(jwk_to_nsec(secret["privateJwk"]), a))["pubkey"]
+        remote = jwk_to_nostr(peer["publicJwk"])["pubkey"]
+        assert run(km.nip44_decrypt(a, pub, remote, vector["payload"])) == vector["plaintext"]

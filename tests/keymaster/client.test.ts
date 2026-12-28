@@ -5571,3 +5571,12 @@ describe('Cashu', () => {
         await expect(call(keymaster)).rejects.toMatchObject({ message: ServerError.message });
     });
 });
+
+it('sends explicit NIP-44 scope and suppresses error bodies', async () => {
+    const keymaster = await KeymasterClient.create({ url: KeymasterURL });
+    const body = { did: 'did:example:a', pubkey: 'a', peer: 'b', data: 'fixture' };
+    nock(KeymasterURL).post('/api/v1/nostr/nip44/encrypt', body).reply(200, { result: 'encrypted' });
+    expect(await keymaster.nip44Encrypt(body.did, 'a', 'b', body.data)).toBe('encrypted');
+    nock(KeymasterURL).post('/api/v1/nostr/nip44/decrypt', body).reply(400, body);
+    await expect(keymaster.nip44Decrypt(body.did, 'a', 'b', body.data)).rejects.toThrow(/^NIP-44 operation failed$/);
+});

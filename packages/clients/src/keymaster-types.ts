@@ -982,6 +982,8 @@ export interface KeymasterInterface {
     importNostr(nsec: string, id?: string): Promise<NostrKeys>;
     removeNostr(id?: string): Promise<boolean>;
     exportNsec(id?: string): Promise<string>;
+    nip44Encrypt(did: string, pubkey: string, peer: string, data: string): Promise<string>;
+    nip44Decrypt(did: string, pubkey: string, peer: string, data: string): Promise<string>;
     signNostrEvent(event: NostrEvent): Promise<NostrEvent>;
 
     // Lightning

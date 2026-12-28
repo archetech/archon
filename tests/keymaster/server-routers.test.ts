@@ -280,6 +280,8 @@ const ROUTES: Array<[Method, string, number]> = [
     ['DELETE', '/nostr', 400],
     ['POST', '/nostr/import', 400],
     ['POST', '/nostr/nsec', 400],
+    ['POST', '/nostr/nip44/encrypt', 400],
+    ['POST', '/nostr/nip44/decrypt', 400],
     ['POST', '/nostr/sign', 400],
     // notice
     ['POST', '/notices', 400],

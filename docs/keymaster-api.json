@@ -3484,6 +3484,122 @@
         }
       }
     },
+    "/nostr/nip44/encrypt": {
+      "post": {
+        "summary": "NIP-44 v2 encrypt with an explicit local DID and pinned Nostr public key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "did",
+                  "pubkey",
+                  "peer",
+                  "data"
+                ],
+                "properties": {
+                  "did": {
+                    "type": "string"
+                  },
+                  "pubkey": {
+                    "type": "string"
+                  },
+                  "peer": {
+                    "type": "string"
+                  },
+                  "data": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "result": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or identity"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        }
+      }
+    },
+    "/nostr/nip44/decrypt": {
+      "post": {
+        "summary": "NIP-44 v2 decrypt with an explicit local DID and pinned Nostr public key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "did",
+                  "pubkey",
+                  "peer",
+                  "data"
+                ],
+                "properties": {
+                  "did": {
+                    "type": "string"
+                  },
+                  "pubkey": {
+                    "type": "string"
+                  },
+                  "peer": {
+                    "type": "string"
+                  },
+                  "data": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "result": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or identity"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        }
+      }
+    },
     "/nostr/sign": {
       "post": {
         "summary": "Sign a Nostr event with the current identity's key.",

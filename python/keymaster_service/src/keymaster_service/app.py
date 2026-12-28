@@ -442,6 +442,30 @@ async def export_nsec(body: dict[str, Any]) -> dict[str, str]:
     return {"nsec": await service.export_nsec(body.get("id"))}
 
 
+@protected_api.post("/nostr/nip44/encrypt")
+async def nip44_encrypt(request: Request):
+    from fastapi.responses import JSONResponse
+    headers = {"Cache-Control": "no-store"}
+    try:
+        body = await request.json()
+        result = await service.nip44_encrypt(body["did"], body["pubkey"], body["peer"], body["data"])
+        return JSONResponse({"result": result}, headers=headers)
+    except Exception:
+        return JSONResponse({"error": "Invalid NIP-44 request"}, status_code=400, headers=headers)
+
+
+@protected_api.post("/nostr/nip44/decrypt")
+async def nip44_decrypt(request: Request):
+    from fastapi.responses import JSONResponse
+    headers = {"Cache-Control": "no-store"}
+    try:
+        body = await request.json()
+        result = await service.nip44_decrypt(body["did"], body["pubkey"], body["peer"], body["data"])
+        return JSONResponse({"result": result}, headers=headers)
+    except Exception:
+        return JSONResponse({"error": "Invalid NIP-44 request"}, status_code=400, headers=headers)
+
+
 @protected_api.post("/nostr/sign")
 async def sign_nostr_event(body: dict[str, Any]) -> dict[str, Any]:
     return await service.sign_nostr_event(body["event"])

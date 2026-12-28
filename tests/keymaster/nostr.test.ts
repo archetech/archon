@@ -603,3 +603,37 @@ describe('signNostrEvent', () => {
         expect(signed1.id).not.toBe(signed2.id);
     });
 });
+
+import { readFileSync } from 'node:fs';
+import { getPublicKey } from 'nostr-tools/pure';
+import { nip19 } from 'nostr-tools';
+import { v2 } from 'nostr-tools/nip44';
+
+it('decrypts official v2 vectors with imported keys and a different active identity', async () => {
+    const did = await keymaster.createId('owner');
+    const other = await keymaster.createId('other');
+    const vectors = JSON.parse(readFileSync('tests/fixtures/nip44.json', 'utf8'));
+    for (const vector of vectors) {
+        const secret = Uint8Array.from(Buffer.from(vector.sec1, 'hex'));
+        const peer = getPublicKey(Uint8Array.from(Buffer.from(vector.sec2, 'hex')));
+        const { pubkey } = await keymaster.importNostr(nip19.nsecEncode(secret), did);
+        const key = v2.utils.getConversationKey(secret, peer);
+        expect(v2.encrypt(vector.plaintext, key, Uint8Array.from(Buffer.from(vector.nonce, 'hex')))).toBe(vector.payload);
+        expect(await keymaster.nip44Decrypt(did, pubkey, peer, vector.payload)).toBe(vector.plaintext);
+        await expect(keymaster.nip44Decrypt(other, pubkey, peer, vector.payload)).rejects.toThrow();
+    }
+});
+
+it('pins derived identities and rejects tampering and missing scope', async () => {
+    const a = await keymaster.createId('a');
+    const alice = (await keymaster.signNostrEvent({ kind: 1, tags: [], content: '', created_at: 1 })).pubkey!;
+    const b = await keymaster.createId('b');
+    const bob = (await keymaster.addNostr()).pubkey;
+    const msg = crypto.randomUUID();
+    const payload = await keymaster.nip44Encrypt(a, alice, bob, msg);
+    expect(await keymaster.nip44Decrypt(b, bob, alice, payload) === msg).toBe(true);
+    await expect(keymaster.nip44Encrypt('', bob, alice, msg)).rejects.toThrow();
+    await expect(keymaster.nip44Encrypt(a, bob, alice, msg)).rejects.toThrow();
+    await expect(keymaster.nip44Encrypt(a, alice, '0'.repeat(64), msg)).rejects.toThrow();
+    await expect(keymaster.nip44Decrypt(b, bob, alice, payload.slice(0, 70) + '!!!!')).rejects.toThrow();
+});
