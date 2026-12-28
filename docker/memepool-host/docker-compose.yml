@@ -4,7 +4,12 @@
 # Memepool without a node" in docs/services/memepool/README.md.
 #
 #   cp sample.env .env    # and set what it says to set
+#   mkdir -p data/memepool
 #   docker compose up -d
+#
+# Create data/memepool before the first start, as the user in ARCHON_UID:
+# Docker would otherwise create it owned by root, and the service could not
+# write its wallet there.
 #
 # The service listens on 127.0.0.1:4237. Put it behind a reverse proxy of your
 # own that ends TLS.

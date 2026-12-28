@@ -1182,8 +1182,13 @@ runs the two containers from the published images. On the host:
 mkdir memepool && cd memepool
 # copy docker-compose.yml and sample.env from docker/memepool-host
 cp sample.env .env    # set the first three settings
+mkdir -p data/memepool
 docker compose up -d
 ```
+
+Create `data/memepool` before the first start, as the user `ARCHON_UID` and
+`ARCHON_GID` name (1000 by default). Otherwise Docker creates it owned by root,
+and the service cannot write its wallet there.
 
 - **`ARCHON_REMOTE_DRAWBRIDGE_URL`**: the remote node's Drawbridge, as an
   `https` address. Both containers use it as their Gatekeeper.
