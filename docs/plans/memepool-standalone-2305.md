@@ -6,7 +6,7 @@ A Memepool site runs only as part of an Archon node. #2305 lists what ties it to
 
 - The service reads and writes through the node's Gatekeeper (`ARCHON_GATEKEEPER_URL=http://gatekeeper:4224` in `docker/compose/memepool.yml`).
 - The service reads the indexer over its internal connection, with `POST` reads that carry a feed's lists in the body. Drawbridge's `/memeplex` mount accepts only `GET` and `HEAD`.
-- The pages read `/api/v1/ipfs/...`, `/api/v1/versions/...`, `/memeplex/...` and `/memepool/...` on their own origin, and their Content-Security-Policy allows only `'self'`.
+- The pages read `/api/v1/...`, `/memeplex/...` and `/memepool/...` on their own origin, and their Content-Security-Policy allows only `'self'`.
 - The session cookie and the metrics labels depend on Drawbridge's `/memepool` mount (`cookiePath`, `MEMEPOOL_ROUTES`).
 - Zaps go to the node's Lightning mediator on its internal route.
 
@@ -16,22 +16,21 @@ A Memepool site runs only as part of an Archon node. #2305 lists what ties it to
 
 ## Design
 
-Each item on that list depends on Drawbridge, not on the Gatekeeper, IPFS or Keymaster behind it. A Memepool host can run its own Drawbridge with a remote Drawbridge as its upstream:
+The pages talk only to the Memepool service. The service talks to an indexer and to a Drawbridge or Gatekeeper, and passes on what they answer. It does the node's work in neither case: it delegates.
 
-- **Drawbridge** (with Redis) has the remote node's Drawbridge as `ARCHON_GATEKEEPER_URL`. It serves the pages, `/memepool` and `/memeplex` as it does on a node, and forwards `/api/v1` to the remote node.
-- **The indexer** runs on the Memepool host. Its `ARCHON_GATEKEEPER_URL` is the remote Drawbridge.
-- **The Memepool service** also uses the remote Drawbridge as its `ARCHON_GATEKEEPER_URL`. Its indexer is the local one.
+- **On a node** nothing about the deployment changes. The service's Gatekeeper is the node's, its indexer is the node's, and Drawbridge's `/memepool` mount stays in front of it.
+- **On a Memepool host** the service's `ARCHON_GATEKEEPER_URL` is the remote node's Drawbridge, and an indexer runs beside it with the same Drawbridge as its Gatekeeper. Nothing runs a Gatekeeper, IPFS node, Keymaster or Drawbridge.
 
-Nothing runs a Gatekeeper, IPFS node, Keymaster or chain mediator. `GatekeeperClient` already talks to a Drawbridge, because Drawbridge serves the Gatekeeper's `/api/v1` routes through the same client.
+The pages make the same requests in both cases, to the service's own origin.
 
 How this meets each item:
 
-- **Internal endpoints.** The service's Gatekeeper calls go to the remote Drawbridge: resolution, `POST /did`, `POST /dids`, `/dids/versions`, `/query`, `/ipfs/*` and `/controllers/:did/assets`.
-- **The indexer's `POST` reads.** These stay internal, on the Memepool host. `ARCHON_MEMEPLEX_BLOCKLISTS` is one setting that both the service and the indexer read, so they cannot drift apart. The remote node does not need to run an indexer.
-- **The pages' origin.** The pages are served by the local Drawbridge, so `/api/v1`, `/memeplex` and `/memepool` are still on the pages' own origin. The pages, their policy, `cookiePath` and `MEMEPOOL_ROUTES` do not change.
-- **Read limits.** The pages' reads count against the local Drawbridge's limits, which the Memepool operator sets. With L402 off, the remote Drawbridge puts no per-source limit on `/api/v1`, so the Memepool host making all requests as one source is not a problem. The remote's `/memeplex` budget, which #2302 exhausted, is never used.
+- **Internal endpoints.** `GatekeeperClient` already talks to a Drawbridge, which serves the Gatekeeper's `/api/v1` routes through the same client. The service's calls go to the remote Drawbridge: resolution, `POST /did`, `POST /dids`, `/dids/versions`, `/query`, `/ipfs/*` and `/controllers/:did/assets`.
+- **The indexer's `POST` reads.** These stay between the service and its own indexer, which is never exposed. `ARCHON_MEMEPLEX_BLOCKLISTS` is one setting that both the service and the indexer read, so what the pages are shown always follows the site's block lists. The remote node does not need to run an indexer.
+- **The pages' origin.** The pages read only from the service, so their policy stays `'self'`. The service sets the session cookie for its own paths, which works at a site's root as well as under Drawbridge's mount.
+- **Read limits.** No read the pages make reaches the remote node's `/memeplex`, the budget that #2302 exhausted. With L402 off, the remote Drawbridge puts no per-source limit on `/api/v1`, so the Memepool host making all requests as one source is not a problem.
 
-**Decision for review:** #2305's "done when" names the remote Drawbridge for "indexer reads". This plan runs the indexer on the Memepool host instead, reading the remote Gatekeeper through the remote Drawbridge. Reading the remote node's indexer would mean three changes:
+**Decision for review:** #2305's "done when" names the remote Drawbridge for "indexer reads". This plan runs the indexer beside the service, reading the remote Gatekeeper through the remote Drawbridge. Reading the remote node's indexer would mean three changes:
 
 - allowing `POST` through `/memeplex`;
 - charging every user's feed read to one source's read budget;
@@ -39,37 +38,46 @@ How this meets each item:
 
 The issue lists each of these as a constraint.
 
-## Step 1: the services against a Drawbridge
+## Step 1: every Memeplex read through the service
 
-Tests that put Drawbridge's v1 router in front of a test Gatekeeper (`createGatekeeperApp`), then:
+The pages already read through the service whenever they have a feed (`Api.through`, the service's reads with `feed=`). They read the indexer directly in the other cases (`apps/memepool/src/api.ts`):
 
-- **Memepool.** Run the service's start-up against it: wallet, identity, `publishSite`, block lists. Then publish, edit, withdraw and hand over through `MemeplexClient`. Create a feed vault, an image, a file asset and a paper file.
-- **The indexer.** Run a rebuild, a changes poll and a body read with `?limit=` against it.
-- **Answers.** Check that what each service sees is what the Gatekeeper answered:
-  - 413 with `limit`;
-  - the 503 for a full queue (`GatekeeperQueueFullError`);
-  - `invalidOptions`;
-  - `notFound` for a version;
-  - a byte range on `/ipfs/stream`.
+- a visitor where the site names no feed (`reader = feed ? bases.memepool : bases.memeplex`, with the site's labellers);
+- `/coauthors/:did`, `/feeds?author=` and `/collections?author=`, for everyone.
 
-Fix whatever does not pass through. Every one of these goes through `GatekeeperClient`, so a failure is a Drawbridge route that drops or changes something. Fix that in Drawbridge, not in the services.
+The service gains the same reads without `feed=`, which it sends to its indexer with the site's labellers and `DEFAULT_HIDE_LABELS`, and passes on the indexer's status and body unchanged, as it does for a read through a feed. It also passes on the three listing reads. The pages then send every Memeplex read to the service and drop `bases.memeplex`.
 
-## Step 2: Drawbridge with a Drawbridge upstream
+- The batched routes (`/revisions`, `/responses`) and the find views keep the sizes they have now.
+- Drawbridge's `/memeplex` mount stays for other clients.
+- New service routes go in `MEMEPOOL_ROUTES`, with their reads rate limited like the service's other reads.
 
-- Drawbridge starts and reports ready when its upstream is another Drawbridge and no Keymaster, IPFS, Tor, Herald, explorer, Lightning mediator or Cashu mint is configured. Any of these that is unset answers as it does on a node without it (501 or 404), and does not stop Drawbridge from starting.
-- Drawbridge sends its upstream no credential of its own (AGENTS.md: no admin key forwarded to a configurable remote address).
-- A test runs one Drawbridge behind another and checks the routes in step 1 through both.
+## Step 2: the node's reads through the service
+
+The pages read five things from the node (`bases.node`):
+
+- `GET /api/v1/ipfs/stream/:cid`: downloads, recordings and PDFs, with byte ranges;
+- `GET /api/v1/ipfs/text/:cid` and `/ipfs/data/:cid`: bodies, with `?limit=`;
+- `GET /api/v1/versions/:versionId`: `v:` embeds and View DID;
+- `GET /api/v1/did/:did`: an author's pending edit.
+
+The service gains the same five routes under its own `/api/v1/node/`. Each one calls the matching `GatekeeperClient` method (`streamData`, `getText`, `getData`, `resolveVersionId`, `resolveDID`) and passes on the status, headers and body, as Drawbridge does through the same client:
+
+- the `Range`, `If-Range`, `206`, `416`, `Content-Range` and `413` answers are the node's;
+- the stored-bytes headers (`nosniff`, `sandbox`) are the node's, and `STORED_BYTES_HEADERS` is set on every answer, as Drawbridge sets it, so a node that omits them is covered;
+- a stream is piped, not buffered;
+- the service adds no limit, type list or size check of its own.
+
+The pages' `bases.node` becomes the service's `/api/v1/node`.
 
 ## Step 3: a Compose file for a Memepool host
 
-- The root `docker-compose.yml` always runs a Gatekeeper, so a Memepool host gets a top-level Compose file of its own, `docker/memepool-host/docker-compose.yml`. It holds `redis`, `drawbridge`, `memeplex-indexer` and `memepool`.
+- The root `docker-compose.yml` always runs a Gatekeeper, so a Memepool host gets a top-level Compose file of its own, `docker/memepool-host/docker-compose.yml`. It holds `memeplex-indexer` and `memepool`.
 - The services use the published images (`image:` with no `build:`), so a host needs only this file and an `.env`.
-- One setting names the remote node: `ARCHON_REMOTE_DRAWBRIDGE_URL`, an `https` address. It becomes `ARCHON_GATEKEEPER_URL` for all three services.
-- The file sets `ARCHON_MEMEPLEX_INDEXER_URL=http://memeplex-indexer:4233` for both Drawbridge and the service, and `ARCHON_MEMEPOOL_URL=http://memepool:4237` for Drawbridge. These explicit addresses are what connect the mounts: without them, both services look for the containers through `COMPOSE_PROFILES`, which this file does not set.
-- Drawbridge keeps its required secrets (`ARCHON_ADMIN_API_KEY`, `ARCHON_DRAWBRIDGE_MACAROON_SECRET`) and runs with L402 off.
+- One setting names the remote node: `ARCHON_REMOTE_DRAWBRIDGE_URL`, an `https` address. It becomes `ARCHON_GATEKEEPER_URL` for both services.
+- The file sets `ARCHON_MEMEPLEX_INDEXER_URL=http://memeplex-indexer:4233` for the service. On a node the service finds the indexer through `COMPOSE_PROFILES`, which this file does not set.
 - The Memepool settings (`ARCHON_MEMEPOOL_*`, `ARCHON_MEMEPLEX_BLOCKLISTS`) are the same as on a node. `ARCHON_MEMEPOOL_PUBLIC_URL` is the Memepool host's address.
 - A `sample.env` beside the file lists what must be set.
-- Data: `data/memepool` (the service's wallet, sessions and registry choice) and Redis. The indexer keeps nothing.
+- Data: `data/memepool` (the service's wallet, sessions and registry choice). The indexer keeps nothing.
 - The Compose tests in `tests/ci` (host ports, unset variables, URL defaults) cover this file as well as the root one.
 
 ## Step 4: zaps
@@ -79,15 +87,16 @@ Fix whatever does not pass through. Every one of these goes through `GatekeeperC
 
 ## Step 5: documentation
 
-A section in `docs/services/memepool/README.md`, "Running Memepool without a node", covers the setup and the limits below, and the Compose file links to it.
+A section in `docs/services/memepool/README.md`, "Running Memepool without a node", covers the setup and the limits below, and the Compose file links to it. AGENTS.md's Memepool section changes where it says the pages call the indexer and the node on their own origin.
 
 ### Limits for operators
 
 - **L402.** The remote Drawbridge must run with `ARCHON_DRAWBRIDGE_L402_ENABLED` off. With L402 on, the routes the service and the indexer need are paid: `POST /did`, `POST /dids`, `/dids/versions`, `/query`, `/changes`, `/versions/:versionId` and `/registries`. Neither service pays. The only way past the paywall is the remote node's admin key, and an operator should not hand that out.
+- **Rate limits and TLS.** On a node, Drawbridge limits reads per address and terminates TLS. A Memepool host has no Drawbridge, so the operator puts the service behind a reverse proxy of their own for TLS and any limits, and sets `ARCHON_MEMEPOOL_TRUSTED_PROXIES` for it.
 - **Content.** What the service stores is added and pinned on the remote node: article bodies, images, files, feed documents and vaults. It is subject to the remote node's 10 MB upload limit and its download limit, and it stays on that node.
 - **Writes.** Every write is an operation on the remote node's Gatekeeper and queues. A full queue answers 503, which the service passes on as it does on a node.
 - **Indexer start.** The indexer rebuilds its index at each start, reading every Memeplex DID, their versions and their article bodies from the remote node over the network. The step 6 check measures this time.
-- **Bandwidth.** The pages' IPFS reads (bodies, images, recordings, PDFs) pass through the Memepool host's Drawbridge on their way from the remote node.
+- **Bandwidth.** The pages' reads of bodies, images, recordings and PDFs pass through the service on their way from the remote node.
 - **Versions.** The remote node must serve every route the services use: `/changes`, `/dids/versions` and `/versions/:versionId`. A release of the same version or later does.
 - **Block lists.** The site's block lists apply to what the site shows and publishes. The remote node's block lists, if any, do not.
 
@@ -96,14 +105,14 @@ A section in `docs/services/memepool/README.md`, "Running Memepool without a nod
 Run the step 3 Compose file on this machine against the local node's Drawbridge (a test node, with L402 off), then:
 
 - sign in with a wallet and grant the service;
-- publish a post, an article with an image, and a reply;
-- read them as a visitor and through a feed;
+- publish a post, an article with an image, a paper with a PDF, and a reply with a recording;
+- read them as a visitor and through a feed, and play the recording and open the PDF, which use byte ranges;
 - move an object to the user's own key;
-- check the session cookie, the page policy and the rate limits in a browser.
+- check the session cookie and the page policy in a browser.
 
-Record how long the indexer took to become ready.
+Run the same checks on the node's own Memepool after steps 1 and 2, which change how its pages read. Record how long the Memepool host's indexer took to become ready.
 
 ## Pull requests
 
-1. Steps 1 and 2: Drawbridge fixes, if any, with the tests.
+1. Steps 1 and 2: the service's read routes and the pages reading only from the service, on a node as well.
 2. Steps 3 to 5: the Compose file, the start-up log for zaps, and the documentation, with step 6 recorded in the PR.
