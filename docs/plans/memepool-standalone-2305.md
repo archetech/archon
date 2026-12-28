@@ -34,7 +34,7 @@ The pages make the same requests in both cases, to the service's own origin.
 
 How this meets each item:
 
-- **Internal endpoints.** `GatekeeperClient` already talks to a Drawbridge, which serves the Gatekeeper's `/api/v1` routes through the same client. The service's calls go to the remote Drawbridge: resolution, `POST /did`, `POST /dids`, `/dids/versions`, `/query`, `/ipfs/*` and `/controllers/:did/assets`.
+- **Internal endpoints.** `GatekeeperClient` already talks to a Drawbridge, which serves the Gatekeeper's `/api/v1` routes through the same client. The service's calls go to the remote Drawbridge: resolution, `POST /did`, `POST /dids`, `/dids/versions`, `/query`, `/ipfs/*`, `/controllers/:did/assets`, and `GET /block/:registry/latest` and `/block/:registry/:blockId`, which Keymaster reads before it signs a create or an update.
 - **The indexer's `POST` reads.** These stay between the service and its own indexer, which the pages reach only through the service's read-only mount (step 1). `ARCHON_MEMEPLEX_BLOCKLISTS` is one setting that both the service and the indexer read, so what the pages are shown always follows the site's block lists. The remote node does not need to run an indexer.
 - **The pages' origin.** The pages read only from the service, so their policy stays `'self'`. The service sets the session cookie for its own paths, which works at a site's root as well as under Drawbridge's mount.
 - **Read limits.** No read the pages make reaches the remote node's `/memeplex`, the budget that #2302 exhausted. With L402 off, the remote Drawbridge puts no per-source limit on `/api/v1`, so the Memepool host making all requests as one source is not a problem.
@@ -62,7 +62,7 @@ The service gains two read-only mounts that pass these on, next to its own `/api
 
 Serving stored bytes on the service's origin brings the origin rule with it (AGENTS.md, "a route that serves stored bytes"), whatever the upstream sends. Every answer of `/node`, errors included, has `STORED_BYTES_HEADERS`, and a stream's `Content-Type` is taken from the request only when it is in `SERVED_TYPES` (`servedType`), as Drawbridge's own stream route does in front of a Gatekeeper that might not. This keeps the service's origin safe. It is not a limit of the service's own.
 
-Both mounts go in Drawbridge's `MEMEPOOL_ROUTES` and are counted as the service's reads by Drawbridge's limits on a node. Drawbridge's own `/memeplex` mount stays for other clients.
+Both mounts are open to visitors, as the indexer and the node's reads are now: they sit outside the service's `/api/v1` router and its sign-in check (the `open` list in `services/memepool/src/api.ts`), and a test checks that a visitor's read through each reaches the upstream. Both mounts go in Drawbridge's `MEMEPOOL_ROUTES` and are counted as the service's reads by Drawbridge's limits on a node. Drawbridge's own `/memeplex` mount stays for other clients.
 
 ## Step 2: the pages find their bases from where they are served
 
