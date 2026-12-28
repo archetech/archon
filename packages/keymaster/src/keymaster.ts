@@ -3796,7 +3796,7 @@ export default class Keymaster implements KeymasterInterface {
     exportNsec(name?: string): Promise<string> { return this.nostr.exportNsec(name); }
     nip44Encrypt(did: string, pubkey: string, peer: string, data: string): Promise<string> { return this.nostr.nip44Encrypt(did, pubkey, peer, data); }
     nip44Decrypt(did: string, pubkey: string, peer: string, data: string): Promise<string> { return this.nostr.nip44Decrypt(did, pubkey, peer, data); }
-    signNostrEvent(event: NostrEvent): Promise<NostrEvent> { return this.nostr.signNostrEvent(event); }
+    signNostrEvent(event: NostrEvent, scope?: { did: string; pubkey: string }): Promise<NostrEvent> { return this.nostr.signNostrEvent(event, scope); }
 
     // Cashu methods (see cashu.ts)
     private compressedKeyHex(publicJwk: EcdsaJwkPublic): string {

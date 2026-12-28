@@ -161,8 +161,10 @@ export class Nostr {
         return this.nip44(true, did, pubkey, peer, data);
     }
 
-    async signNostrEvent(event: NostrEvent): Promise<NostrEvent> {
-        const keypair = await this.fetchNostrKeyPair();
+    async signNostrEvent(event: NostrEvent, scope?: { did: string; pubkey: string }): Promise<NostrEvent> {
+        const keypair = scope === undefined
+            ? await this.fetchNostrKeyPair()
+            : await this.scopedPair(scope.did, scope.pubkey);
         const nostr = this.internals.cipher.jwkToNostr(keypair.publicJwk);
         const serialized = JSON.stringify([
             0,
