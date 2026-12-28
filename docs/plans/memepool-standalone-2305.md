@@ -28,7 +28,7 @@ The public nodes, on 2026-12-28:
 The pages talk only to the Memepool service. The service talks to an indexer and to a Drawbridge or Gatekeeper, and passes on what they answer. It does the node's work in neither case: it delegates.
 
 - **On a node** nothing about the deployment changes. The service's Gatekeeper is the node's, its indexer is the node's, and Drawbridge's `/memepool` mount stays in front of it.
-- **On a Memepool host** the service's `ARCHON_GATEKEEPER_URL` is the remote node's Drawbridge, and an indexer runs beside it with the same Drawbridge as its Gatekeeper. Nothing runs a Gatekeeper, IPFS node, Keymaster or Drawbridge.
+- **On a Memepool host** the service's `ARCHON_GATEKEEPER_URL` is the remote node's Drawbridge, and an indexer runs beside it with the same Drawbridge as its Gatekeeper. No Gatekeeper, IPFS node, Drawbridge or Keymaster service runs there: the service uses the Keymaster library in its own process, with its own wallet.
 
 The pages make the same requests in both cases, to the service's own origin.
 
