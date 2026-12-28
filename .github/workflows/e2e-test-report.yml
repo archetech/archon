@@ -51,7 +51,7 @@ jobs:
           fi
 
       - if: steps.results.outputs.report == 'true'
-        uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525
+        uses: dorny/test-reporter@14de1c42f731ff496d1e7aab59552145f4d84f13
         with:
           artifact: E2E Artifacts (${{ matrix.gatekeeper }}, ${{ matrix.keymaster }})
           name: CLI E2E Tests (${{ matrix.gatekeeper }} gatekeeper, ${{ matrix.keymaster }} keymaster)
