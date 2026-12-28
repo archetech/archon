@@ -68,8 +68,9 @@ const ABSENT_FROM_CLIENTS: Record<string, string> = {
 // as either surface starts to call it, so that its line is moved to the list
 // above or removed.
 const ABSENT_FROM_BOTH: Record<string, string> = {
-    nip44Encrypt: 'Agent-only primitive. Demo pages should never handle raw private messages.',
-    nip44Decrypt: 'Agent-only primitive. Demo pages should never handle raw private messages.',
+    bindNostrIdentity: 'Only the trusted in-process adapter binds a signer to a fixed DID and public key.',
+    nip44Encrypt: 'Neither UI has an encrypted Nostr messaging flow.',
+    nip44Decrypt: 'Neither UI has an encrypted Nostr messaging flow.',
     memeplexRequestGrant: 'Memeplex publishing is for agents and the command line (the CLIs and the MCP server). The wallets create grants for a client from its request; they do not publish.',
     memeplexPublish: 'Memeplex publishing is for agents and the command line. A user publishes through a Memeplex client such as Memepool, which holds its own key; the wallets do not publish.',
     memeplexEdit: 'Editing a Memeplex object belongs with publishing it, which the wallets and the client demos do not offer.',

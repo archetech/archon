@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import * as nip44 from '../../packages/keymaster/src/nip44.js';
 import Gatekeeper from '@didcid/gatekeeper';
 import Keymaster from '@didcid/keymaster';
 import CipherNode from '@didcid/cipher/node';
 import DbJsonMemory from '@didcid/gatekeeper/db/json-memory';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
-import { UnknownIDError } from '@didcid/common/errors';
+import { InvalidParameterError, UnknownIDError } from '@didcid/common/errors';
 import MemoryClient from '@didcid/ipfs/memory';
 import { bech32 } from 'bech32';
 // Deliberately a DIFFERENT implementation from the one that signed: cipher
@@ -604,36 +607,103 @@ describe('signNostrEvent', () => {
     });
 });
 
-import { readFileSync } from 'node:fs';
-import { getPublicKey } from 'nostr-tools/pure';
-import { nip19 } from 'nostr-tools';
-import { v2 } from 'nostr-tools/nip44';
+describe('NIP-44 v2', () => {
+    // Selected arrays from https://github.com/paulmillr/nip44/blob/main/nip44.vectors.json
+    // Original SHA-256 269ed0f69e4c192512cc779e78c555090cebc7c785b609e338a62afc3ce25040.
+    const { valid, invalid } = JSON.parse(readFileSync('tests/fixtures/nip44.json', 'utf8')).v2;
+    const bytes = (hex: string) => Uint8Array.from(Buffer.from(hex, 'hex'));
 
-it('decrypts official v2 vectors with imported keys and a different active identity', async () => {
-    const did = await keymaster.createId('owner');
-    const other = await keymaster.createId('other');
-    const vectors = JSON.parse(readFileSync('tests/fixtures/nip44.json', 'utf8'));
-    for (const vector of vectors) {
-        const secret = Uint8Array.from(Buffer.from(vector.sec1, 'hex'));
-        const peer = getPublicKey(Uint8Array.from(Buffer.from(vector.sec2, 'hex')));
-        const { pubkey } = await keymaster.importNostr(nip19.nsecEncode(secret), did);
-        const key = v2.utils.getConversationKey(secret, peer);
-        expect(v2.encrypt(vector.plaintext, key, Uint8Array.from(Buffer.from(vector.nonce, 'hex')))).toBe(vector.payload);
-        expect(await keymaster.nip44Decrypt(did, pubkey, peer, vector.payload)).toBe(vector.plaintext);
-        await expect(keymaster.nip44Decrypt(other, pubkey, peer, vector.payload)).rejects.toThrow();
-    }
+    it('checks the official conversation keys and rejects invalid keys', () => {
+        for (const v of valid.get_conversation_key) {
+            expect(nip44.conversationKey(bytes(v.sec1), v.pub2)).toEqual(bytes(v.conversation_key));
+        }
+        for (const v of invalid.get_conversation_key) {
+            expect(() => nip44.conversationKey(bytes(v.sec1), v.pub2)).toThrow(InvalidParameterError);
+        }
+    });
+
+    it('rejects the official invalid ciphertexts and message sizes', () => {
+        for (const v of invalid.decrypt) {
+            expect(() => nip44.decrypt(bytes(v.conversation_key), v.payload)).toThrow(InvalidParameterError);
+        }
+        for (const length of invalid.encrypt_msg_lengths) {
+            expect(() => nip44.encrypt(new Uint8Array(32), 'x'.repeat(length))).toThrow(InvalidParameterError);
+        }
+    });
+
+    it('matches the official long messages at the padding boundary', () => {
+        for (const v of valid.encrypt_decrypt_long_msg) {
+            const text = v.pattern.repeat(v.repeat);
+            const key = bytes(v.conversation_key);
+            const payload = nip44.encrypt(key, text, bytes(v.nonce));
+            expect(createHash('sha256').update(payload).digest('hex')).toBe(v.payload_sha256);
+            expect(nip44.decrypt(key, payload)).toBe(text);
+        }
+    });
+
+    it('matches the official vectors with imported keys while another ID is current', async () => {
+        const did = await keymaster.createId('owner');
+        await keymaster.createId('other');
+        for (const v of valid.encrypt_decrypt) {
+            const secret = bytes(v.sec1);
+            const peer = cipher.jwkToNostr(cipher.generateJwk(bytes(v.sec2)).publicJwk).pubkey;
+            await keymaster.importNostr(cipher.jwkToNsec(cipher.generateJwk(secret).privateJwk), did);
+            const key = nip44.conversationKey(secret, peer);
+            expect(nip44.encrypt(key, v.plaintext, bytes(v.nonce))).toBe(v.payload);
+            expect(await keymaster.nip44Decrypt(peer, v.payload, did)).toBe(v.plaintext);
+            await expect(keymaster.nip44Decrypt(peer, v.payload)).rejects.toThrow(InvalidParameterError);
+        }
+    });
+
+    it('selects the current, named or DID key and never falls back for an unknown name', async () => {
+        const a = await keymaster.createId('alice');
+        const alice = (await keymaster.signNostrEvent({ kind: 1, tags: [], content: '', created_at: 1 })).pubkey!;
+        await keymaster.createId('bob');
+        const bob = (await keymaster.addNostr()).pubkey;
+        const text = crypto.randomUUID();
+        const payload = await keymaster.nip44Encrypt(bob, text, 'alice');
+        expect(await keymaster.nip44Decrypt(alice, payload)).toBe(text);
+        expect(await keymaster.nip44Decrypt(bob, payload, a)).toBe(text);
+        expect(await keymaster.nip44Encrypt(bob, text, a)).not.toBe(payload);
+        await expect(keymaster.nip44Encrypt(bob, text, 'missing')).rejects.toThrow(UnknownIDError);
+        await expect(keymaster.nip44Encrypt(bob, text, '')).rejects.toThrow(InvalidParameterError);
+        await expect(keymaster.nip44Encrypt('0'.repeat(64), text)).rejects.toThrow(InvalidParameterError);
+    });
 });
 
-it('pins derived identities and rejects tampering and missing scope', async () => {
-    const a = await keymaster.createId('a');
-    const alice = (await keymaster.signNostrEvent({ kind: 1, tags: [], content: '', created_at: 1 })).pubkey!;
-    const b = await keymaster.createId('b');
-    const bob = (await keymaster.addNostr()).pubkey;
-    const msg = crypto.randomUUID();
-    const payload = await keymaster.nip44Encrypt(a, alice, bob, msg);
-    expect(await keymaster.nip44Decrypt(b, bob, alice, payload) === msg).toBe(true);
-    await expect(keymaster.nip44Encrypt('', bob, alice, msg)).rejects.toThrow();
-    await expect(keymaster.nip44Encrypt(a, bob, alice, msg)).rejects.toThrow();
-    await expect(keymaster.nip44Encrypt(a, alice, '0'.repeat(64), msg)).rejects.toThrow();
-    await expect(keymaster.nip44Decrypt(b, bob, alice, payload.slice(0, 70) + '!!!!')).rejects.toThrow();
+describe('bindNostrIdentity', () => {
+    const note = { kind: 1, tags: [], content: '', created_at: 1 };
+
+    it('uses the pinned DID for every operation while another identity is current', async () => {
+        const did = await keymaster.createId('owner');
+        const pubkey = (await keymaster.signNostrEvent(note)).pubkey!;
+        const signer = keymaster.bindNostrIdentity(did, pubkey);
+        await keymaster.createId('peer');
+        const peer = (await keymaster.addNostr()).pubkey;
+        expect((await signer.sign(note)).pubkey).toBe(pubkey);
+        const payload = await signer.encrypt(peer, 'fixture');
+        expect(await keymaster.nip44Decrypt(pubkey, payload)).toBe('fixture');
+        const reply = await keymaster.nip44Encrypt(pubkey, 'reply');
+        expect(await signer.decrypt(peer, reply)).toBe('reply');
+        expect((await keymaster.signNostrEvent(note)).pubkey).toBe(peer);
+        expect(() => keymaster.bindNostrIdentity('owner', pubkey)).toThrow(InvalidParameterError);
+        const alias = 'did:other:' + did.split(':').pop();
+        await expect(keymaster.bindNostrIdentity(alias, pubkey).sign(note)).rejects.toThrow(InvalidParameterError);
+    });
+
+    it('refuses to use a replacement key under an existing binding', async () => {
+        const did = await keymaster.createId('owner');
+        const { pubkey } = await keymaster.addNostr();
+        const signer = keymaster.bindNostrIdentity(did, pubkey);
+        await keymaster.createId('peer');
+        const peer = (await keymaster.addNostr()).pubkey;
+        const replacement = cipher.generateRandomJwk();
+        const updated = await keymaster.importNostr(cipher.jwkToNsec(replacement.privateJwk), did);
+        const payload = await keymaster.nip44Encrypt(updated.pubkey, 'fixture');
+        await expect(signer.sign(note)).rejects.toThrow(InvalidParameterError);
+        await expect(signer.encrypt(peer, 'fixture')).rejects.toThrow(InvalidParameterError);
+        await expect(signer.decrypt(peer, payload)).rejects.toThrow(InvalidParameterError);
+        const fresh = keymaster.bindNostrIdentity(did, updated.pubkey);
+        expect(await fresh.decrypt(peer, payload)).toBe('fixture');
+    });
 });

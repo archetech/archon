@@ -789,23 +789,23 @@ export default class KeymasterClient implements KeymasterInterface {
         }
     }
 
-    async nip44Encrypt(did: string, pubkey: string, peer: string, data: string): Promise<string> {
+    async nip44Encrypt(peer: string, plaintext: string, name?: string): Promise<string> {
         try {
-            const response = await this.axios.post(`${this.API}/nostr/nip44/encrypt`, { did, pubkey, peer, data });
+            const response = await this.axios.post(`${this.API}/nostr/nip44/encrypt`, { peer, plaintext, id: name });
             return response.data.result;
-        } catch {
-            // Axios errors retain the request body and admin headers.
-            throw new Error('NIP-44 operation failed');
+        }
+        catch (error) {
+            throwError(error);
         }
     }
 
-    async nip44Decrypt(did: string, pubkey: string, peer: string, data: string): Promise<string> {
+    async nip44Decrypt(peer: string, ciphertext: string, name?: string): Promise<string> {
         try {
-            const response = await this.axios.post(`${this.API}/nostr/nip44/decrypt`, { did, pubkey, peer, data });
+            const response = await this.axios.post(`${this.API}/nostr/nip44/decrypt`, { peer, ciphertext, id: name });
             return response.data.result;
-        } catch {
-            // Axios errors retain the request body and admin headers.
-            throw new Error('NIP-44 operation failed');
+        }
+        catch (error) {
+            throwError(error);
         }
     }
 

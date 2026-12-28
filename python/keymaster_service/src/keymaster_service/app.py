@@ -443,27 +443,17 @@ async def export_nsec(body: dict[str, Any]) -> dict[str, str]:
 
 
 @protected_api.post("/nostr/nip44/encrypt")
-async def nip44_encrypt(request: Request):
-    from fastapi.responses import JSONResponse
-    headers = {"Cache-Control": "no-store"}
-    try:
-        body = await request.json()
-        result = await service.nip44_encrypt(body["did"], body["pubkey"], body["peer"], body["data"])
-        return JSONResponse({"result": result}, headers=headers)
-    except Exception:
-        return JSONResponse({"error": "Invalid NIP-44 request"}, status_code=400, headers=headers)
+async def nip44_encrypt(body: dict[str, Any], response: Response) -> dict[str, str]:
+    response.headers["Cache-Control"] = "no-store"
+    result = await service.nip44_encrypt(body.get("peer"), body.get("plaintext"), body.get("id"))
+    return {"result": result}
 
 
 @protected_api.post("/nostr/nip44/decrypt")
-async def nip44_decrypt(request: Request):
-    from fastapi.responses import JSONResponse
-    headers = {"Cache-Control": "no-store"}
-    try:
-        body = await request.json()
-        result = await service.nip44_decrypt(body["did"], body["pubkey"], body["peer"], body["data"])
-        return JSONResponse({"result": result}, headers=headers)
-    except Exception:
-        return JSONResponse({"error": "Invalid NIP-44 request"}, status_code=400, headers=headers)
+async def nip44_decrypt(body: dict[str, Any], response: Response) -> dict[str, str]:
+    response.headers["Cache-Control"] = "no-store"
+    result = await service.nip44_decrypt(body.get("peer"), body.get("ciphertext"), body.get("id"))
+    return {"result": result}
 
 
 @protected_api.post("/nostr/sign")

@@ -22,13 +22,11 @@ function verified(input, kind) {
 }
 
 export function identity(keymaster, did, pubkey) {
-    check(typeof did === 'string' && did.startsWith('did:') && hex(pubkey));
+    const signer = keymaster.bindNostrIdentity(did, pubkey);
     return Object.freeze({
-        pubkey,
-        encrypt: (peer, data) => keymaster.nip44Encrypt(did, pubkey, peer, data),
-        decrypt: (peer, data) => keymaster.nip44Decrypt(did, pubkey, peer, data),
+        ...signer,
         async sign(template) {
-            const event = await keymaster.signNostrEvent(template, { did, pubkey });
+            const event = await signer.sign(template);
             check(event.pubkey === pubkey && verifyEvent(event));
             return event;
         },

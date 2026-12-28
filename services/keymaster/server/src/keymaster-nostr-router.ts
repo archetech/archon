@@ -196,22 +196,21 @@ export function createNostrRouter(options: CreateKeymasterRouterOptions): expres
     });
 
     /**
-     * @openapi
+     * @swagger
      * /nostr/nip44/encrypt:
      *   post:
-     *     summary: NIP-44 v2 encrypt with an explicit local DID and pinned Nostr public key.
+     *     summary: Encrypt with NIP-44 v2 using the current or specified identity.
      *     requestBody:
      *       required: true
      *       content:
      *         application/json:
      *           schema:
      *             type: object
-     *             required: [did, pubkey, peer, data]
+     *             required: [peer, plaintext]
      *             properties:
-     *               did: {type: string}
-     *               pubkey: {type: string}
-     *               peer: {type: string}
-     *               data: {type: string}
+     *               peer: {type: string, description: Hex Nostr public key of the peer}
+     *               plaintext: {type: string}
+     *               id: {type: string, description: Local name or DID}
      *     responses:
      *       200:
      *         description: Operation result
@@ -222,37 +221,38 @@ export function createNostrRouter(options: CreateKeymasterRouterOptions): expres
      *               properties:
      *                 result: {type: string}
      *       400:
-     *         description: Invalid input or identity
+     *         description: Invalid input
      *       401:
      *         description: Unauthorized
+     *       404:
+     *         description: Wallet or identity not found
      */
     router.post('/nostr/nip44/encrypt', async (req, res) => {
         res.set('Cache-Control', 'no-store');
         try {
-            const { did, pubkey, peer, data } = req.body;
-            res.json({ result: await getKeymaster().nip44Encrypt(did, pubkey, peer, data) });
-        } catch {
-            res.status(400).json({ error: 'Invalid NIP-44 request' });
+            const { peer, plaintext, id } = req.body ?? {};
+            res.json({ result: await getKeymaster().nip44Encrypt(peer, plaintext, id ?? undefined) });
+        } catch (error) {
+            sendError(res, error);
         }
     });
 
     /**
-     * @openapi
+     * @swagger
      * /nostr/nip44/decrypt:
      *   post:
-     *     summary: NIP-44 v2 decrypt with an explicit local DID and pinned Nostr public key.
+     *     summary: Decrypt with NIP-44 v2 using the current or specified identity.
      *     requestBody:
      *       required: true
      *       content:
      *         application/json:
      *           schema:
      *             type: object
-     *             required: [did, pubkey, peer, data]
+     *             required: [peer, ciphertext]
      *             properties:
-     *               did: {type: string}
-     *               pubkey: {type: string}
-     *               peer: {type: string}
-     *               data: {type: string}
+     *               peer: {type: string, description: Hex Nostr public key of the peer}
+     *               ciphertext: {type: string}
+     *               id: {type: string, description: Local name or DID}
      *     responses:
      *       200:
      *         description: Operation result
@@ -263,17 +263,19 @@ export function createNostrRouter(options: CreateKeymasterRouterOptions): expres
      *               properties:
      *                 result: {type: string}
      *       400:
-     *         description: Invalid input or identity
+     *         description: Invalid input
      *       401:
      *         description: Unauthorized
+     *       404:
+     *         description: Wallet or identity not found
      */
     router.post('/nostr/nip44/decrypt', async (req, res) => {
         res.set('Cache-Control', 'no-store');
         try {
-            const { did, pubkey, peer, data } = req.body;
-            res.json({ result: await getKeymaster().nip44Decrypt(did, pubkey, peer, data) });
-        } catch {
-            res.status(400).json({ error: 'Invalid NIP-44 request' });
+            const { peer, ciphertext, id } = req.body ?? {};
+            res.json({ result: await getKeymaster().nip44Decrypt(peer, ciphertext, id ?? undefined) });
+        } catch (error) {
+            sendError(res, error);
         }
     });
 

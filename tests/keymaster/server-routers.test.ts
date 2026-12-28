@@ -1018,18 +1018,24 @@ describe('keymaster JSON body limit', () => {
 });
 
 describe('NIP-44 admin boundary', () => {
-    it('requires admin auth, suppresses private errors and disables caching', async () => {
+    it('requires admin auth, disables caching and preserves the error classification', async () => {
         const { createRequireAdminKey } = await import('../../services/keymaster/server/src/keymaster-admin.ts');
         const app = express();
-        const nip44Decrypt = jest.fn(async () => { throw new Error('sensitive fixture'); });
+        const nip44Decrypt = jest.fn(async () => 'result');
         app.use(express.json(), createRequireAdminKey({ adminApiKey: 'test' } as any),
             createNostrRouter({ getKeymaster: () => ({ nip44Decrypt }) } as any));
         const path = '/nostr/nip44/decrypt';
         await request(app).post(path).send({}).expect(401);
         expect(nip44Decrypt).not.toHaveBeenCalled();
-        const reply = await request(app).post(path).set('X-Archon-Admin-Key', 'test')
-            .send({}).expect('Cache-Control', 'no-store').expect(400);
-        expect(nip44Decrypt).toHaveBeenCalledTimes(1);
-        expect(reply.text).not.toContain('sensitive fixture');
+        const call = () => request(app).post(path).set('X-Archon-Admin-Key', 'test')
+            .send({ peer: 'a', ciphertext: 'payload', id: 'bob' });
+        await call().expect('Cache-Control', 'no-store').expect(200, { result: 'result' });
+        expect(nip44Decrypt).toHaveBeenCalledWith('a', 'payload', 'bob');
+        nip44Decrypt.mockRejectedValueOnce(new InvalidParameterError('ciphertext'));
+        await call().expect(400);
+        nip44Decrypt.mockRejectedValueOnce(new UnknownIDError('bob'));
+        await call().expect(404);
+        nip44Decrypt.mockRejectedValueOnce(new Error('storage unavailable'));
+        await call().expect(500);
     });
 });

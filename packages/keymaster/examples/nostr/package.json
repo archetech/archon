@@ -1,0 +1,8 @@
+{
+  "name": "archon-nostr-interop-example",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "nostr-tools": "2.27.0"
+  }
+}

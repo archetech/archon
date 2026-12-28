@@ -1,4 +1,4 @@
-import { v2 } from 'nostr-tools/nip44';
+import * as nip44 from './nip44.js';
 import { base64url } from 'multiformats/bases/base64';
 import { InvalidParameterError } from '@didcid/common/errors';
 import type {
@@ -21,7 +21,27 @@ export interface NostrInternals {
 }
 
 export class Nostr {
-    constructor(private readonly keymaster: Keymaster, private readonly internals: NostrInternals) { }
+    constructor(
+        private readonly keymaster: Keymaster,
+        private readonly internals: NostrInternals,
+        private readonly scope?: { did: string; pubkey: string },
+    ) { }
+
+    // Retain only the public binding across calls. A changed wallet key must
+    // invalidate the signer before it signs, encrypts or releases plaintext.
+    bindIdentity(did: string, pubkey: string) {
+        if (typeof did !== 'string' || !did.startsWith('did:') ||
+            typeof pubkey !== 'string' || !/^[0-9a-f]{64}$/.test(pubkey)) {
+            throw new InvalidParameterError('Nostr identity');
+        }
+        const bound = new Nostr(this.keymaster, this.internals, { did, pubkey });
+        return Object.freeze({
+            pubkey,
+            sign: (event: NostrEvent) => bound.signNostrEvent(event),
+            encrypt: (peer: string, plaintext: string) => bound.nip44Encrypt(peer, plaintext, did),
+            decrypt: (peer: string, ciphertext: string) => bound.nip44Decrypt(peer, ciphertext, did),
+        });
+    }
 
     private async storeNostrNsec(nsec: string, name?: string): Promise<void> {
         await this.internals.mutateWallet(async (wallet) => {
@@ -42,17 +62,20 @@ export class Nostr {
 
     private async fetchNostrKeyPair(name?: string): Promise<EcdsaJwkPair> {
         const wallet = await this.internals.loadStoredWallet();
-        const id = await this.keymaster.fetchIdInfo(name, wallet);
-
-        if (typeof id.nostr?.nsec === 'string' && id.nostr.nsec) {
-            return this.internals.cipher.nsecToJwk(id.nostr.nsec);
+        const identity = this.scope?.did ?? name;
+        const id = await this.keymaster.fetchIdInfo(identity, wallet);
+        if (this.scope && id.did !== this.scope.did) {
+            throw new InvalidParameterError('did');
         }
-
-        const keypair = await this.keymaster.fetchKeyPair(name);
+        const keypair = typeof id.nostr?.nsec === 'string' && id.nostr.nsec
+            ? this.internals.cipher.nsecToJwk(id.nostr.nsec)
+            : await this.keymaster.fetchKeyPair(identity);
         if (!keypair) {
             throw new InvalidParameterError('id');
         }
-
+        if (this.scope && this.internals.cipher.jwkToNostr(keypair.publicJwk).pubkey !== this.scope.pubkey) {
+            throw new InvalidParameterError('pubkey');
+        }
         return keypair;
     }
 
@@ -112,59 +135,39 @@ export class Nostr {
         return this.internals.cipher.jwkToNsec(keypair.privateJwk);
     }
 
-    private async scopedPair(did: string, pubkey: string): Promise<EcdsaJwkPair> {
-        if (typeof did !== 'string' || !did.startsWith('did:') ||
-            (await this.keymaster.fetchIdInfo(did)).did !== did) {
-            throw new InvalidParameterError('did');
+    private async conversationKey(peer: string, name?: string): Promise<Uint8Array> {
+        if (name !== undefined && (typeof name !== 'string' || !name)) {
+            throw new InvalidParameterError('id');
         }
-        const pair = await this.fetchNostrKeyPair(did);
-        if (this.internals.cipher.jwkToNostr(pair.publicJwk).pubkey !== pubkey) {
-            throw new InvalidParameterError('pubkey');
-        }
-        return pair;
-    }
-
-    private async nip44(decrypt: boolean, did: string, pubkey: string, peer: string, data: string): Promise<string> {
+        const pair = await this.fetchNostrKeyPair(name);
+        const secret = base64url.baseDecode(pair.privateJwk.d);
         try {
-            if (typeof peer !== 'string' || !/^[a-f0-9]{64}$/.test(peer) ||
-                typeof data !== 'string' || !data || data.length > 90000 ||
-                (!decrypt && new TextEncoder().encode(data).length > 65535) ||
-                (decrypt && (!data.startsWith('A') || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)))) {
-                throw new InvalidParameterError('nip44');
-            }
-            const pair = await this.scopedPair(did, pubkey);
-            const secret = base64url.baseDecode(pair.privateJwk.d);
-            try {
-                const key = v2.utils.getConversationKey(secret, peer);
-                try {
-                    const result = decrypt ? v2.decrypt(data, key) : v2.encrypt(data, key);
-                    if (decrypt && new TextEncoder().encode(result).length > 65535) {
-                        throw new InvalidParameterError('nip44');
-                    }
-                    return result;
-                } finally {
-                    key.fill(0);
-                }
-            } finally {
-                secret.fill(0);
-            }
-        } catch {
-            throw new InvalidParameterError('nip44');
+            return nip44.conversationKey(secret, peer);
+        } finally {
+            secret.fill(0);
         }
     }
 
-    nip44Encrypt(did: string, pubkey: string, peer: string, data: string): Promise<string> {
-        return this.nip44(false, did, pubkey, peer, data);
+    async nip44Encrypt(peer: string, plaintext: string, name?: string): Promise<string> {
+        const key = await this.conversationKey(peer, name);
+        try {
+            return nip44.encrypt(key, plaintext);
+        } finally {
+            key.fill(0);
+        }
     }
 
-    nip44Decrypt(did: string, pubkey: string, peer: string, data: string): Promise<string> {
-        return this.nip44(true, did, pubkey, peer, data);
+    async nip44Decrypt(peer: string, ciphertext: string, name?: string): Promise<string> {
+        const key = await this.conversationKey(peer, name);
+        try {
+            return nip44.decrypt(key, ciphertext);
+        } finally {
+            key.fill(0);
+        }
     }
 
-    async signNostrEvent(event: NostrEvent, scope?: { did: string; pubkey: string }): Promise<NostrEvent> {
-        const keypair = scope === undefined
-            ? await this.fetchNostrKeyPair()
-            : await this.scopedPair(scope.did, scope.pubkey);
+    async signNostrEvent(event: NostrEvent): Promise<NostrEvent> {
+        const keypair = await this.fetchNostrKeyPair();
         const nostr = this.internals.cipher.jwkToNostr(keypair.publicJwk);
         const serialized = JSON.stringify([
             0,
