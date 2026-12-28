@@ -1167,3 +1167,70 @@ Drawbridge and sends `X-Forwarded-Proto`, set `ARCHON_MEMEPOOL_TRUSTED_PROXIES=1
 The service then marks its cookies `Secure`, so that a browser never sends them
 over plain HTTP.
 
+
+## Running Memepool without a node
+
+A Memepool site does not need an Archon node of its own. It can run just the
+Memepool service and its Memeplex indexer, and use a remote node's Drawbridge,
+such as `https://4tress.org`, for everything else. The service keeps its key in
+its own wallet, so no Keymaster runs on the host either.
+
+[`docker/memepool-host/docker-compose.yml`](../../../docker/memepool-host/docker-compose.yml)
+runs the two containers from the published images. On the host:
+
+```sh
+mkdir memepool && cd memepool
+# copy docker-compose.yml and sample.env from docker/memepool-host
+cp sample.env .env    # set the first three settings
+docker compose up -d
+```
+
+- **`ARCHON_REMOTE_DRAWBRIDGE_URL`**: the remote node's Drawbridge, as an
+  `https` address. Both containers use it as their Gatekeeper.
+- **`ARCHON_MEMEPOOL_WALLET_PASSPHRASE`**: encrypts the service's wallet.
+- **`ARCHON_MEMEPOOL_PUBLIC_URL`**: where users reach the site.
+
+Compose refuses to start without the first two. The other Memepool settings are
+the same as on a node. `ARCHON_MEMEPOOL_IMAGE_TAG` picks the release (`latest`
+by default). The images must be from a release that includes the service's
+reads of the indexer and the node (see
+[The indexer's and the node's reads](#the-indexers-and-the-nodes-reads)).
+
+The service listens on `127.0.0.1:4237`. The indexer publishes no port: only
+the service reads it, on the Compose network.
+
+### Limits for operators
+
+- **L402.** The remote node's Drawbridge must run with L402 disabled
+  (`ARCHON_DRAWBRIDGE_L402_ENABLED` unset or `false`, the default). With it
+  enabled, most of the routes the two services call are paid, and neither
+  service pays.
+- **TLS and rate limits.** On a node, Drawbridge ends TLS in front of the
+  service and limits how often each address reads and writes. A Memepool host
+  has no Drawbridge, so put the service behind a reverse proxy of your own, for
+  TLS and any limits. `ARCHON_MEMEPOOL_TRUSTED_PROXIES` is the number of proxies
+  in front of the service (`1` by default on a host), so that its cookies are
+  marked for HTTPS only.
+- **The service's wallet.** The service creates its wallet and identity in
+  `data/memepool` beside the Compose file at its first start. Every user's grant
+  names that identity's DID, so back up `data/memepool/wallet.json` and the
+  passphrase together: if either is lost, the site gets a new DID and every user
+  has to grant it again. The key never leaves the host.
+- **Content.** What the service stores (article bodies, images, files, feed
+  documents and vaults) is added and pinned on the remote node, and stays there.
+  The remote node's upload and download limits apply (10 MB by default).
+- **Writes.** Every write is an operation on the remote node. When the node's
+  queue for a registry is full, it answers `503`, which the service passes on.
+- **Indexer start.** The indexer builds its index at each start, by reading
+  every Memeplex DID, its versions and its article bodies from the remote node
+  over the network. The site's views answer only once it has read them.
+- **Bandwidth.** The pages' reads of bodies, images, recordings and PDFs pass
+  through the service on their way from the remote node.
+- **Versions.** The remote node must serve every route the two services use,
+  including `/changes`, `/dids/versions` and `/versions/:versionId`. A node
+  running the same release as the images, or a later one, does.
+- **Zaps.** Zaps need a Lightning mediator's invoice route, which only a node's
+  own mediator offers, so a site on a host without a node offers no zaps. The
+  service logs this at start.
+- **Block lists.** The site's block lists (`ARCHON_MEMEPLEX_BLOCKLISTS`) apply
+  to what the site shows and publishes. The remote node's do not.

@@ -1,0 +1,3 @@
+# What a Memepool host keeps when it is run from here: the service's wallet
+# and sessions.
+data/
