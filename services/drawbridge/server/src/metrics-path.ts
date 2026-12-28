@@ -108,6 +108,12 @@ export function normalizePath(path: string): string {
         .replace(/\/memepool\/api\/v1\/(objects|avatars|identities|sites|images|file-assets|feeds|published|collections|publications|threads|boosts|tags|relations)\/[^/]+/, '/memepool/api/v1/$1/:did')
         // A publication the user saves or removes from what they saved.
         .replace(/\/memepool\/api\/v1\/settings\/saved\/[^/]+/, '/memepool/api/v1/settings/saved/:did')
+        // The indexer's views and the node's reads that the service passes on
+        // for its pages, named as the indexer's and the node's routes are.
+        .replace(/^\/memepool\/memeplex\/api\/v1\/(publications|threads|boosts|ratings|tags|relations|coauthors)\/[^/]+/, '/memepool/memeplex/api/v1/$1/:did')
+        .replace(/^\/memepool\/node\/api\/v1\/(ipfs\/stream|ipfs\/text|ipfs\/data)\/[^/]+/, '/memepool/node/api/v1/$1/:cid')
+        .replace(/^\/memepool\/node\/api\/v1\/versions\/[^/]+/, '/memepool/node/api/v1/versions/:versionId')
+        .replace(/^\/memepool\/node\/api\/v1\/did\/[^/]+/, '/memepool/node/api/v1/did/:did')
         // An address (name@domain) that Memepool looks up the DID of.
         .replace(/\/memepool\/api\/v1\/addresses\/[^/]+/, '/memepool/api/v1/addresses/:address')
         // The page at the address of a publication, an author, a user's feed
@@ -131,7 +137,7 @@ export function normalizePath(path: string): string {
     }
 
     if ((label === '/memepool' || label.startsWith('/memepool/')) && !MEMEPOOL_ROUTES.test(label) && !MEMEPOOL_ADMIN_ROUTES.test(label)
-        && !MEMEPOOL_FIND_ROUTES.test(label)) {
+        && !MEMEPOOL_FIND_ROUTES.test(label) && !MEMEPOOL_READS.test(label)) {
         return '/memepool/:other';
     }
 
@@ -145,4 +151,7 @@ const MEMEPLEX_ROUTES = /^\/memeplex\/api\/v1\/(?:ready|version|status|timeline|
 // Finding publications and authors: the indexer's views, the Memepool
 // service's reads of them through a feed, and the pages that show them.
 const MEMEPLEX_FIND_ROUTES = /^\/memeplex\/api\/v1\/(?:search|tagged|recent|authors)$/;
+// The indexer's routes and the node's reads, as the Memepool service passes
+// them on to its pages under `/memepool/memeplex` and `/memepool/node`.
+const MEMEPOOL_READS = new RegExp(`^/memepool(?:${MEMEPLEX_ROUTES.source.slice(1, -1)}|${MEMEPLEX_FIND_ROUTES.source.slice(1, -1)}|\\/node\\/api\\/v1\\/(?:(?:ipfs\\/(?:stream|text|data))\\/:cid|versions\\/:versionId|did\\/:did))$`);
 const MEMEPOOL_FIND_ROUTES = /^\/memepool\/(?:search|t\/:tag|api\/v1\/(?:search|tagged|recent|authors))$/;

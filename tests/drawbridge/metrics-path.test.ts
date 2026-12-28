@@ -322,3 +322,23 @@ describe('route labels of the views that find publications and authors', () => {
         expect(normalizePath(path)).toBe(label);
     });
 });
+
+describe('route labels of the reads the Memepool service passes on', () => {
+    it.each([
+        ['/memepool/memeplex/api/v1/timeline', '/memepool/memeplex/api/v1/timeline'],
+        ['/memepool/memeplex/api/v1/search', '/memepool/memeplex/api/v1/search'],
+        ['/memepool/memeplex/api/v1/coauthors/did:cid:bagaaiera', '/memepool/memeplex/api/v1/coauthors/:did'],
+        ['/memepool/memeplex/api/v1/publications/did:cid:bagaaiera', '/memepool/memeplex/api/v1/publications/:did'],
+        ['/memepool/memeplex/api/v1/anything', '/memepool/:other'],
+        ['/memepool/memeplex/metrics', '/memepool/:other'],
+        ['/memepool/node/api/v1/ipfs/stream/bafkreiabc', '/memepool/node/api/v1/ipfs/stream/:cid'],
+        ['/memepool/node/api/v1/ipfs/text/bafkreiabc', '/memepool/node/api/v1/ipfs/text/:cid'],
+        ['/memepool/node/api/v1/ipfs/data/bafkreiabc', '/memepool/node/api/v1/ipfs/data/:cid'],
+        ['/memepool/node/api/v1/versions/bagaaiera', '/memepool/node/api/v1/versions/:versionId'],
+        ['/memepool/node/api/v1/did/did:cid:bagaaiera', '/memepool/node/api/v1/did/:did'],
+        ['/memepool/node/api/v1/registries', '/memepool/:other'],
+        ['/memepool/node/api/v1/did/did:cid:bagaaiera/more', '/memepool/:other'],
+    ])('labels %s as %s', (path, label) => {
+        expect(normalizePath(path)).toBe(label);
+    });
+});

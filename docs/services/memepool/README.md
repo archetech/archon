@@ -1079,6 +1079,41 @@ object. The pages:
   bar just under the last line of the selection. A selection that starts or
   ends in math, code or an embed takes in all of it.
 
+## The indexer's and the node's reads
+
+The pages read only from the service. Besides its own API, the service passes
+two kinds of read on for them, under its own path, and passes each answer back
+as it arrives:
+
+- **`/memeplex/api/v1/...`** goes to the service's indexer
+  (`ARCHON_MEMEPLEX_INDEXER_URL`): any `GET` or `HEAD` under its `/api/v1`, with
+  the query. Nothing else of the indexer can be reached, and without an indexer
+  the mount answers `501`.
+- **`/node/api/v1/...`** goes to the service's Gatekeeper (`ARCHON_GATEKEEPER_URL`,
+  a node's Gatekeeper or a remote Drawbridge), and only for the five reads the
+  pages make: `ipfs/stream/:cid`, `ipfs/text/:cid`, `ipfs/data/:cid`,
+  `versions/:versionId` and `did/:did`, with the query parameters `limit`,
+  `type` and `filename`. Every other path answers `404`. These serve stored bytes
+  on the site's origin, so every answer, errors included, has the stored-bytes
+  headers (`X-Content-Type-Options: nosniff` and
+  `Content-Security-Policy: sandbox; default-src 'none'`), and its type is one a
+  stored byte may be served as, whatever the node sends.
+
+Both are open to visitors, as the indexer's and the node's reads are. Only
+`Range`, `If-Range` and `Accept` are sent on, so the session cookie and any
+`Authorization` header stay with the service, and the upstream is asked for
+`Accept-Encoding: identity`. Only `Content-Type`, `Content-Length`,
+`Content-Range`, `Accept-Ranges`, `Content-Disposition`, `Cache-Control`, `ETag`
+and `Last-Modified` come back; a `Content-Length` is dropped where the upstream
+encoded the body anyway. A byte range is answered as the upstream answers it. A
+write to either mount answers `405`, and an upstream that cannot be reached
+`502`.
+
+The pages find all three under the path they are served from: `<path>/api/v1`,
+`<path>/memeplex/api/v1` and `<path>/node/api/v1`, where `<path>` is `/memepool`
+behind a node's Drawbridge. So one build of the pages works wherever the service
+serves them.
+
 ## Running it
 
 Add `memepool` to `COMPOSE_PROFILES`, and `memeplex` for the indexer its readers
@@ -1095,7 +1130,7 @@ on the host's loopback address unless `ARCHON_MEMEPOOL_HOST_BIND` says otherwise
 | `ARCHON_MEMEPOOL_FEED` | none | The site's default feed, the DID of a published feed. The service names it in the head of every page it serves. The landing page shows the timeline through it, a visitor reads through it, and a new user's first feed includes it. When it is set, the pages ignore `ARCHON_MEMEPOOL_FEATURED` and `ARCHON_MEMEPOOL_LABELLERS`. See [A site's default feed](#a-sites-default-feed). The service does not start with a value that is not one DID |
 | `ARCHON_MEMEPLEX_BLOCKLISTS` | none | Block lists the site applies, as group DIDs separated by commas. See [Block lists](#block-lists). The indexer reads the same setting |
 | `ARCHON_MEMEPOOL_ADMINS` | none | The site's admins, as DIDs separated by commas. See [The admin page](#the-admin-page). The service does not start with an entry that is not a DID, or with one DID twice |
-| `ARCHON_MEMEPLEX_INDEXER_URL` | *(from the profile)* | The node's Memeplex indexer. With it, the page at the address of a publication, a published feed (`f/<DID>`: its title and author) or an author says what is there, for whatever shows a link to it. The page names its own address and an image only where `ARCHON_MEMEPOOL_PUBLIC_URL` is set. The image is the first image asset the text embeds, in either form: for `v:<versionId>` the service asks the node for the DID with `resolveVersionId` |
+| `ARCHON_MEMEPLEX_INDEXER_URL` | *(from the profile)* | The node's Memeplex indexer, which the pages read through the service (see [The indexer's and the node's reads](#the-indexers-and-the-nodes-reads)). With it, the page at the address of a publication, a published feed (`f/<DID>`: its title and author) or an author says what is there, for whatever shows a link to it. The page names its own address and an image only where `ARCHON_MEMEPOOL_PUBLIC_URL` is set. The image is the first image asset the text embeds, in either form: for `v:<versionId>` the service asks the node for the DID with `resolveVersionId` |
 | `ARCHON_MEMEPOOL_LIGHTNING_URL` | *(from the profile)* | The node's Lightning mediator, `http://lightning-mediator:4235` when the `lightning` profile is on. With it and `ARCHON_LIGHTNING_INVOICE_API_KEY`, readers can zap authors. See [Zaps](#zaps) |
 | `ARCHON_LIGHTNING_INVOICE_API_KEY` | none | The key the mediator takes on its invoice route, shared with the mediator. Without it the site offers no zaps |
 | `ARCHON_MEMEPOOL_ZAPS_PER_MINUTE` | `60` | Zap invoices given in a minute |
