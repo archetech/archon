@@ -5572,11 +5572,12 @@ describe('Cashu', () => {
     });
 });
 
-it('sends explicit NIP-44 scope and suppresses error bodies', async () => {
+it('passes the NIP-44 identity when supplied and preserves server errors', async () => {
     const keymaster = await KeymasterClient.create({ url: KeymasterURL });
-    const body = { did: 'did:example:a', pubkey: 'a', peer: 'b', data: 'fixture' };
-    nock(KeymasterURL).post('/api/v1/nostr/nip44/encrypt', body).reply(200, { result: 'encrypted' });
-    expect(await keymaster.nip44Encrypt(body.did, 'a', 'b', body.data)).toBe('encrypted');
-    nock(KeymasterURL).post('/api/v1/nostr/nip44/decrypt', body).reply(400, body);
-    await expect(keymaster.nip44Decrypt(body.did, 'a', 'b', body.data)).rejects.toThrow(/^NIP-44 operation failed$/);
+    nock(KeymasterURL).post('/api/v1/nostr/nip44/encrypt', { peer: 'b', plaintext: 'fixture', id: 'alice' })
+        .reply(200, { result: 'encrypted' });
+    expect(await keymaster.nip44Encrypt('b', 'fixture', 'alice')).toBe('encrypted');
+    nock(KeymasterURL).post('/api/v1/nostr/nip44/decrypt', { peer: 'b', ciphertext: 'encrypted' })
+        .reply(404, { error: 'Wallet not found' });
+    await expect(keymaster.nip44Decrypt('b', 'encrypted')).rejects.toMatchObject({ error: 'Wallet not found', status: 404 });
 });

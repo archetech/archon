@@ -37,6 +37,7 @@ from .owned import (
     seal_owned,
 )
 from .cashu import CashuStateError, CashuWallet, has_cashu_state
+from . import nip44
 from .errors import KeymasterError
 from .grant import (
     anchored_on,
@@ -1105,43 +1106,17 @@ class Keymaster:
             raise KeymasterError("Invalid parameter: id")
         return jwk_to_nsec(keypair["privateJwk"])
 
-    async def _scoped_pair(self, did: str, pubkey: str):
-        if not isinstance(did, str) or not did.startswith("did:") or (await self.fetch_id_info(did))["did"] != did:
-            raise KeymasterError("Invalid DID")
-        pair = await self.fetch_nostr_key_pair(did)
-        if jwk_to_nostr(pair["publicJwk"])["pubkey"] != pubkey:
-            raise KeymasterError("Invalid public key")
-        return pair
+    async def _conversation_key(self, peer: str, name: str | None) -> bytes:
+        if name is not None and (not isinstance(name, str) or not name):
+            raise KeymasterError("Invalid parameter: id")
+        pair = await self.fetch_nostr_key_pair(name)
+        return nip44.conversation_key(ub64url(pair["privateJwk"]["d"]), peer)
 
-    async def _nip44(self, decrypt: bool, did: str, pubkey: str, peer: str, data: str) -> str:
-        import re
-        import nostr_sdk as sdk
-        from .crypto import ub64url
+    async def nip44_encrypt(self, peer: str, plaintext: str, name: str | None = None) -> str:
+        return nip44.encrypt(await self._conversation_key(peer, name), plaintext)
 
-        try:
-            if not re.fullmatch("[a-f0-9]{64}", peer) or not data or len(data) > 90000:
-                raise ValueError
-            pair = await self._scoped_pair(did, pubkey)
-            secret = sdk.SecretKey.from_bytes(ub64url(pair["privateJwk"]["d"]))
-            remote = sdk.PublicKey.parse(peer)
-            if decrypt:
-                if not re.fullmatch("A[A-Za-z0-9+/]+={0,2}", data):
-                    raise ValueError
-                result = sdk.nip44_decrypt(secret, remote, data)
-                if len(result.encode()) > 65535:
-                    raise ValueError
-                return result
-            if len(data.encode()) > 65535:
-                raise ValueError
-            return sdk.nip44_encrypt(secret, remote, data, sdk.Nip44Version.V2)
-        except Exception:
-            raise KeymasterError("Invalid NIP-44 request") from None
-
-    async def nip44_encrypt(self, did: str, pubkey: str, peer: str, data: str) -> str:
-        return await self._nip44(False, did, pubkey, peer, data)
-
-    async def nip44_decrypt(self, did: str, pubkey: str, peer: str, data: str) -> str:
-        return await self._nip44(True, did, pubkey, peer, data)
+    async def nip44_decrypt(self, peer: str, ciphertext: str, name: str | None = None) -> str:
+        return nip44.decrypt(await self._conversation_key(peer, name), ciphertext)
 
     async def sign_nostr_event(self, event: dict[str, Any]) -> dict[str, Any]:
         keypair = await self.fetch_nostr_key_pair()

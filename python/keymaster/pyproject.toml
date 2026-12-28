@@ -23,7 +23,6 @@ classifiers = [
 ]
 dependencies = [
   "httpx==0.28.1",
-  "nostr-sdk==0.45.2",
   "mnemonic==0.21",
   "bip-utils==2.9.3",
   "bitstring==4.4.0",

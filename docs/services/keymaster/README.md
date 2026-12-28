@@ -1300,8 +1300,9 @@ NoticeMessage = { "to": ["<DID>", ...], "dids": ["<DID>", ...] }
 
 ### 12.1 Nostr
 
-The wallet can host a Nostr identity for each ID (one nsec per ID,
-derived from the same secp256k1 key as the DID).
+Each identity can have its own Nostr key. Keymaster uses the stored Nostr key
+when one is present, including a key you imported. Otherwise it uses the
+identity’s secp256k1 key for signing and NIP-44 encryption.
 
 | Route | Behavior |
 | --- | --- |
@@ -1310,9 +1311,27 @@ derived from the same secp256k1 key as the DID).
 | `POST /api/v1/nostr/import` | Body: `{ "nsec": string, "id"?: string }`. Imports an externally-generated nsec. |
 | `POST /api/v1/nostr/nsec` | Body: `{ "id"?: string }`. Returns `{ "nsec": string }` (export). |
 | `POST /api/v1/nostr/sign` | Body: `{ "event": NostrEvent, "id"?: string }`. Signs the event (Schnorr / BIP340) and returns the signed `NostrEvent` (flat object) with `id`/`pubkey`/`sig` populated. |
+| `POST /api/v1/nostr/nip44/encrypt` | Send `peer`, `plaintext` and optionally `id`. Returns the base64 ciphertext in `result`. |
+| `POST /api/v1/nostr/nip44/decrypt` | Send `peer`, `ciphertext` and optionally `id`. Returns the plaintext in `result`. |
 
 `NostrKeys = { npub: <bech32>, pubkey: <hex> }`.
 `nsec` is a `bech32`-encoded 32-byte private key with prefix `nsec`.
+
+For [NIP-44 v2](https://github.com/nostr-protocol/nips/blob/master/44.md),
+call `nip44Encrypt(peer, plaintext, name?)` or `nip44Decrypt(peer, ciphertext, name?)`
+on Keymaster or its TypeScript client. Python uses `nip44_encrypt` and
+`nip44_decrypt` with the same argument order. Use the recipient’s public key
+to encrypt and the sender’s public key to decrypt. Supply it as 64 lowercase
+hex characters. This implementation accepts 1 to 65,535 bytes of UTF-8 text.
+
+Omit the last argument to use the current identity. To select another identity
+without switching the current one, pass its local name or DID. The HTTP routes
+take that value in the JSON field `id` and require the usual Keymaster admin
+credential. Keep the service private. An admin can select any wallet identity.
+
+Verify the event signature and sender before decrypting. These methods only
+process the message content. They do not verify or publish events. Keep
+plaintext out of request logs and traces.
 
 ### 12.2 Lightning
 

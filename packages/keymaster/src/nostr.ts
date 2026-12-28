@@ -1,4 +1,4 @@
-import { v2 } from 'nostr-tools/nip44';
+import * as nip44 from './nip44.js';
 import { base64url } from 'multiformats/bases/base64';
 import { InvalidParameterError } from '@didcid/common/errors';
 import type {
@@ -112,53 +112,35 @@ export class Nostr {
         return this.internals.cipher.jwkToNsec(keypair.privateJwk);
     }
 
-    private async scopedPair(did: string, pubkey: string): Promise<EcdsaJwkPair> {
-        if (typeof did !== 'string' || !did.startsWith('did:') ||
-            (await this.keymaster.fetchIdInfo(did)).did !== did) {
-            throw new InvalidParameterError('did');
+    private async conversationKey(peer: string, name?: string): Promise<Uint8Array> {
+        if (name !== undefined && (typeof name !== 'string' || !name)) {
+            throw new InvalidParameterError('id');
         }
-        const pair = await this.fetchNostrKeyPair(did);
-        if (this.internals.cipher.jwkToNostr(pair.publicJwk).pubkey !== pubkey) {
-            throw new InvalidParameterError('pubkey');
-        }
-        return pair;
-    }
-
-    private async nip44(decrypt: boolean, did: string, pubkey: string, peer: string, data: string): Promise<string> {
+        const pair = await this.fetchNostrKeyPair(name);
+        const secret = base64url.baseDecode(pair.privateJwk.d);
         try {
-            if (typeof peer !== 'string' || !/^[a-f0-9]{64}$/.test(peer) ||
-                typeof data !== 'string' || !data || data.length > 90000 ||
-                (!decrypt && new TextEncoder().encode(data).length > 65535) ||
-                (decrypt && (!data.startsWith('A') || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)))) {
-                throw new InvalidParameterError('nip44');
-            }
-            const pair = await this.scopedPair(did, pubkey);
-            const secret = base64url.baseDecode(pair.privateJwk.d);
-            try {
-                const key = v2.utils.getConversationKey(secret, peer);
-                try {
-                    const result = decrypt ? v2.decrypt(data, key) : v2.encrypt(data, key);
-                    if (decrypt && new TextEncoder().encode(result).length > 65535) {
-                        throw new InvalidParameterError('nip44');
-                    }
-                    return result;
-                } finally {
-                    key.fill(0);
-                }
-            } finally {
-                secret.fill(0);
-            }
-        } catch {
-            throw new InvalidParameterError('nip44');
+            return nip44.conversationKey(secret, peer);
+        } finally {
+            secret.fill(0);
         }
     }
 
-    nip44Encrypt(did: string, pubkey: string, peer: string, data: string): Promise<string> {
-        return this.nip44(false, did, pubkey, peer, data);
+    async nip44Encrypt(peer: string, plaintext: string, name?: string): Promise<string> {
+        const key = await this.conversationKey(peer, name);
+        try {
+            return nip44.encrypt(key, plaintext);
+        } finally {
+            key.fill(0);
+        }
     }
 
-    nip44Decrypt(did: string, pubkey: string, peer: string, data: string): Promise<string> {
-        return this.nip44(true, did, pubkey, peer, data);
+    async nip44Decrypt(peer: string, ciphertext: string, name?: string): Promise<string> {
+        const key = await this.conversationKey(peer, name);
+        try {
+            return nip44.decrypt(key, ciphertext);
+        } finally {
+            key.fill(0);
+        }
     }
 
     async signNostrEvent(event: NostrEvent): Promise<NostrEvent> {

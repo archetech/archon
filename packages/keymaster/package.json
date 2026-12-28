@@ -182,6 +182,7 @@
     "@didcid/common": "^0.7.0",
     "@didcid/memeplex": "^0.2.0",
     "@noble/ciphers": "^0.4.1",
+    "@noble/curves": "^2.5.0",
     "@noble/hashes": "^2.4.0",
     "commander": "^11.1.0",
     "dotenv": "^16.4.5",
@@ -190,8 +191,7 @@
     "ioredis": "^5.4.1",
     "light-bolt11-decoder": "^3.2.0",
     "mongodb": "^7.10.1",
-    "multiformats": "^13.0.0",
-    "nostr-tools": "^2.27.0"
+    "multiformats": "^13.0.0"
   },
   "repository": {
     "type": "git",

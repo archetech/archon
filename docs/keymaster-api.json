@@ -3486,7 +3486,7 @@
     },
     "/nostr/nip44/encrypt": {
       "post": {
-        "summary": "NIP-44 v2 encrypt with an explicit local DID and pinned Nostr public key.",
+        "summary": "Encrypt with NIP-44 v2 using the current or specified identity.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3494,23 +3494,20 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "did",
-                  "pubkey",
                   "peer",
-                  "data"
+                  "plaintext"
                 ],
                 "properties": {
-                  "did": {
-                    "type": "string"
-                  },
-                  "pubkey": {
-                    "type": "string"
-                  },
                   "peer": {
+                    "type": "string",
+                    "description": "Hex Nostr public key of the peer"
+                  },
+                  "plaintext": {
                     "type": "string"
                   },
-                  "data": {
-                    "type": "string"
+                  "id": {
+                    "type": "string",
+                    "description": "Local name or DID"
                   }
                 }
               }
@@ -3534,17 +3531,20 @@
             }
           },
           "400": {
-            "description": "Invalid input or identity"
+            "description": "Invalid input"
           },
           "401": {
             "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Wallet or identity not found"
           }
         }
       }
     },
     "/nostr/nip44/decrypt": {
       "post": {
-        "summary": "NIP-44 v2 decrypt with an explicit local DID and pinned Nostr public key.",
+        "summary": "Decrypt with NIP-44 v2 using the current or specified identity.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3552,23 +3552,20 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "did",
-                  "pubkey",
                   "peer",
-                  "data"
+                  "ciphertext"
                 ],
                 "properties": {
-                  "did": {
-                    "type": "string"
-                  },
-                  "pubkey": {
-                    "type": "string"
-                  },
                   "peer": {
+                    "type": "string",
+                    "description": "Hex Nostr public key of the peer"
+                  },
+                  "ciphertext": {
                     "type": "string"
                   },
-                  "data": {
-                    "type": "string"
+                  "id": {
+                    "type": "string",
+                    "description": "Local name or DID"
                   }
                 }
               }
@@ -3592,10 +3589,13 @@
             }
           },
           "400": {
-            "description": "Invalid input or identity"
+            "description": "Invalid input"
           },
           "401": {
             "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Wallet or identity not found"
           }
         }
       }

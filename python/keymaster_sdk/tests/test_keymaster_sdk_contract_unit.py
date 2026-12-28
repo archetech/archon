@@ -648,3 +648,20 @@ def test_send_cashu_to_omits_what_was_not_given(monkeypatch):
     sdk.send_cashu_to("Bob", 21, locktime=60)
 
     assert calls == [{"recipient": "Bob", "amount": 21}, {"recipient": "Bob", "amount": 21, "locktime": 60}]
+
+
+def test_nip44_passes_peer_message_and_optional_identity(monkeypatch):
+    calls = []
+
+    def request(method, url, json):
+        calls.append((method, url, json))
+        return {"result": "value"}
+
+    monkeypatch.setattr(sdk, "proxy_request", request)
+    monkeypatch.setattr(sdk, "_keymaster_api", "http://unit.test/api/v1")
+    assert sdk.nip44_encrypt("b", "text", "alice") == "value"
+    assert sdk.nip44_decrypt("a", "payload") == "value"
+    assert calls == [
+        ("POST", "http://unit.test/api/v1/nostr/nip44/encrypt", {"peer": "b", "plaintext": "text", "id": "alice"}),
+        ("POST", "http://unit.test/api/v1/nostr/nip44/decrypt", {"peer": "a", "ciphertext": "payload", "id": None}),
+    ]

@@ -1381,24 +1381,20 @@ def export_nsec(id=None):
     return response["nsec"]
 
 
-def nip44_encrypt(did, pubkey, peer, data):
-    try:
-        return proxy_request(
-            "POST", f"{_keymaster_api}/nostr/nip44/encrypt",
-            json={"did": did, "pubkey": pubkey, "peer": peer, "data": data},
-        )["result"]
-    except Exception:
-        raise KeymasterError("NIP-44 operation failed") from None
+def nip44_encrypt(peer, plaintext, name=None):
+    return proxy_request(
+        "POST",
+        f"{_keymaster_api}/nostr/nip44/encrypt",
+        json={"peer": peer, "plaintext": plaintext, "id": name},
+    )["result"]
 
 
-def nip44_decrypt(did, pubkey, peer, data):
-    try:
-        return proxy_request(
-            "POST", f"{_keymaster_api}/nostr/nip44/decrypt",
-            json={"did": did, "pubkey": pubkey, "peer": peer, "data": data},
-        )["result"]
-    except Exception:
-        raise KeymasterError("NIP-44 operation failed") from None
+def nip44_decrypt(peer, ciphertext, name=None):
+    return proxy_request(
+        "POST",
+        f"{_keymaster_api}/nostr/nip44/decrypt",
+        json={"peer": peer, "ciphertext": ciphertext, "id": name},
+    )["result"]
 
 
 def sign_nostr_event(event):
