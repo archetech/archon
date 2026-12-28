@@ -65,6 +65,7 @@ Fix whatever does not pass through. Every one of these goes through `GatekeeperC
 - The root `docker-compose.yml` always runs a Gatekeeper, so a Memepool host gets a top-level Compose file of its own, `docker/memepool-host/docker-compose.yml`. It holds `redis`, `drawbridge`, `memeplex-indexer` and `memepool`.
 - The services use the published images (`image:` with no `build:`), so a host needs only this file and an `.env`.
 - One setting names the remote node: `ARCHON_REMOTE_DRAWBRIDGE_URL`, an `https` address. It becomes `ARCHON_GATEKEEPER_URL` for all three services.
+- The file sets `ARCHON_MEMEPLEX_INDEXER_URL=http://memeplex-indexer:4233` for both Drawbridge and the service, and `ARCHON_MEMEPOOL_URL=http://memepool:4237` for Drawbridge. Both find these containers only from `COMPOSE_PROFILES`, which a file without profiles does not set.
 - Drawbridge keeps its required secrets (`ARCHON_ADMIN_API_KEY`, `ARCHON_DRAWBRIDGE_MACAROON_SECRET`) and runs with L402 off.
 - The Memepool settings (`ARCHON_MEMEPOOL_*`, `ARCHON_MEMEPLEX_BLOCKLISTS`) are the same as on a node. `ARCHON_MEMEPOOL_PUBLIC_URL` is the Memepool host's address.
 - A `sample.env` beside the file lists what must be set.
