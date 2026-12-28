@@ -1016,3 +1016,20 @@ describe('keymaster JSON body limit', () => {
         expect((await request(app).post('/wallet/new').send({ mnemonic: 'x'.repeat(2048) })).status).toBe(413);
     });
 });
+
+describe('NIP-44 admin boundary', () => {
+    it('requires admin auth, suppresses private errors and disables caching', async () => {
+        const { createRequireAdminKey } = await import('../../services/keymaster/server/src/keymaster-admin.ts');
+        const app = express();
+        const nip44Decrypt = jest.fn(async () => { throw new Error('sensitive fixture'); });
+        app.use(express.json(), createRequireAdminKey({ adminApiKey: 'test' } as any),
+            createNostrRouter({ getKeymaster: () => ({ nip44Decrypt }) } as any));
+        const path = '/nostr/nip44/decrypt';
+        await request(app).post(path).send({}).expect(401);
+        expect(nip44Decrypt).not.toHaveBeenCalled();
+        const reply = await request(app).post(path).set('X-Archon-Admin-Key', 'test')
+            .send({}).expect('Cache-Control', 'no-store').expect(400);
+        expect(nip44Decrypt).toHaveBeenCalledTimes(1);
+        expect(reply.text).not.toContain('sensitive fixture');
+    });
+});

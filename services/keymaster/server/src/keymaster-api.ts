@@ -99,6 +99,7 @@ readFile(new URL('../package.json', import.meta.url), 'utf-8').then(data => {
 // Initialize structured logger
 const logger = pino({
     level: process.env.LOG_LEVEL || 'info',
+    redact: ['req.headers', 'req.body', 'res.body'],
 });
 
 // Normalize paths to prevent high cardinality metrics
@@ -147,6 +148,12 @@ if (process.env.NODE_ENV === 'production') {
 }
 app.use(cors());
 app.use(jsonBodyParser(config));
+// JSON parser errors can contain fragments of the plaintext. Never send
+// those errors to Express's default logger or development error page.
+app.use('/api/v1/nostr/nip44', (error: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    res.set('Cache-Control', 'no-store').status(error.status === 413 ? 413 : 400)
+        .json({ error: 'Invalid NIP-44 request' });
+});
 
 // Metrics middleware - track HTTP requests
 app.use((req, res, next) => {
