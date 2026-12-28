@@ -366,6 +366,7 @@ export async function startMemepool(
             indexer,
         },
         preferences,
+        reads: { indexerURL: settings.indexerURL || undefined, gatekeeperURL: settings.gatekeeperURL },
         version,
         challengesPerMinute: settings.challengesPerMinute,
         sessionLifetime: settings.sessionHours * 60 * 60_000,

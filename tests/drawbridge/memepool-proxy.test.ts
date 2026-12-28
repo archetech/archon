@@ -4,6 +4,7 @@ import { join } from 'path';
 import cors from 'cors';
 import express from 'express';
 import type { AddressInfo } from 'net';
+import { get } from 'http';
 import type { Server } from 'http';
 import request from 'supertest';
 import Gatekeeper from '@didcid/gatekeeper';
@@ -316,6 +317,91 @@ it('passes on the bytes of an image as they were sent', async () => {
     }
 });
 
+describe('the node\'s reads, through the mount and the service', () => {
+    let node: Server;
+    let service: Server;
+    let finish: () => void = () => undefined;
+
+    beforeAll(async () => {
+        // A node that answers a range, and holds the rest of a body until the
+        // test has seen its start.
+        node = await listen(express().get('/api/v1/ipfs/stream/:cid', (req, res) => {
+            if (req.headers.range === 'bytes=2-4') {
+                res.status(206).set({ 'Content-Type': 'audio/mpeg', 'Content-Range': 'bytes 2-4/10', 'Accept-Ranges': 'bytes' }).end('cde');
+                return;
+            }
+            res.set('Content-Type', 'audio/mpeg');
+            res.write('start,');
+            finish = () => res.end('end');
+        }));
+        service = await listen(createMemepoolApp({
+            client: new MemeplexClient({ keymaster: wallet, gatekeeper: {} as never, identity: 'alice' }),
+            keymaster: wallet,
+            name: 'Memepool',
+            version: { version: 'test', commit: 'test' },
+            registries: ['BTC:mainnet'],
+            reads: { gatekeeperURL: `http://127.0.0.1:${(node.address() as AddressInfo).port}` },
+        }));
+    });
+
+    afterAll(async () => {
+        finish();
+        await new Promise(resolve => service.close(resolve));
+        await new Promise(resolve => node.close(resolve));
+    });
+
+    const front = () => {
+        const server = drawbridge(`http://127.0.0.1:${(service.address() as AddressInfo).port}`);
+
+        return listen(server);
+    };
+
+    it('passes a byte range on and the partial answer back', async () => {
+        const server = await front();
+
+        try {
+            const response = await request(server).get('/memepool/node/api/v1/ipfs/stream/bafkcid?type=audio%2Fmpeg').set('Range', 'bytes=2-4');
+
+            expect(response.status).toBe(206);
+            expect(response.headers['content-range']).toBe('bytes 2-4/10');
+            expect(response.headers['x-content-type-options']).toBe('nosniff');
+            expect(Buffer.from(response.body).toString()).toBe('cde');
+        }
+        finally {
+            await new Promise(resolve => server.close(resolve));
+        }
+    });
+
+    it('passes a body on as it arrives, not once it has all arrived', async () => {
+        const server = await front();
+
+        try {
+            const port = (server.address() as AddressInfo).port;
+            const body = await new Promise<string>((resolve, reject) => {
+                get(`http://127.0.0.1:${port}/memepool/node/api/v1/ipfs/stream/bafkcid?type=audio%2Fmpeg`, response => {
+                    let text = '';
+
+                    response.setEncoding('utf8');
+                    response.on('data', (chunk: string) => {
+                        text += chunk;
+                        // The node sends the rest only once its start has
+                        // reached the browser through both hops.
+                        if (text === 'start,') {
+                            finish();
+                        }
+                    });
+                    response.on('end', () => resolve(text));
+                }).on('error', reject);
+            });
+
+            expect(body).toBe('start,end');
+        }
+        finally {
+            await new Promise(resolve => server.close(resolve));
+        }
+    });
+});
+
 describe('memepoolRequestKind', () => {
     const kind = (method: string, originalUrl: string) => memepoolRequestKind({ method, originalUrl } as never);
 
@@ -341,5 +427,11 @@ describe('memepoolRequestKind', () => {
     it('counts writes and paths that are not paths in the API bucket', () => {
         expect(kind('POST', '/memepool/p/did:cid:abc')).toBe('api');
         expect(kind('GET', '/memepool//')).toBe('api');
+    });
+
+    it('counts the indexer\'s and the node\'s reads that the service passes on in the API bucket', () => {
+        for (const url of ['/memepool/memeplex/api/v1/timeline', '/memepool/node/api/v1/ipfs/stream/bafkcid', '/memepool/Node/API/v1/did/did:cid:a', '/memepool/p/../memeplex/api/v1/search?q=x']) {
+            expect(kind('GET', url)).toBe('api');
+        }
     });
 });

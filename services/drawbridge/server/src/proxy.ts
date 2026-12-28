@@ -1,3 +1,6 @@
+import { Readable } from 'stream';
+import { pipeline } from 'stream/promises';
+import type { ReadableStream as WebReadableStream } from 'stream/web';
 import type express from 'express';
 import { buildProxyBody } from './herald-proxy.js';
 import { resolveUpstreamUrl } from './upstream-url.js';
@@ -55,6 +58,19 @@ export async function proxyRequest(req: express.Request, res: express.Response, 
             res.setHeader('Set-Cookie', cookies);
         }
     }
-    const buffer = Buffer.from(await upstream.arrayBuffer());
-    res.send(buffer);
+    // The body is passed on as it arrives, so that a large file is never held
+    // here whole and a byte range reaches the browser as the upstream sends it.
+    if (req.method === 'HEAD' || !upstream.body) {
+        await upstream.body?.cancel();
+        res.end();
+        return;
+    }
+    try {
+        await pipeline(Readable.fromWeb(upstream.body as WebReadableStream), res);
+    }
+    catch {
+        // The browser went away or the upstream failed part way. The answer
+        // has started, so the callers' error responses cannot be sent.
+        res.destroy();
+    }
 }
