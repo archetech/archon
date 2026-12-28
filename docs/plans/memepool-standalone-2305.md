@@ -34,7 +34,13 @@ The pages make the same requests in both cases, to the service's own origin.
 
 How this meets each item:
 
-- **Internal endpoints.** `GatekeeperClient` already talks to a Drawbridge, which serves the Gatekeeper's `/api/v1` routes through the same client. The service's calls go to the remote Drawbridge: resolution, `POST /did`, `POST /dids`, `/dids/versions`, `/query`, `/ipfs/*`, `/controllers/:did/assets`, and `GET /block/:registry/latest` and `/block/:registry/:blockId`, which Keymaster reads before it signs a create or an update.
+- **Internal endpoints.** `GatekeeperClient` already talks to a Drawbridge, which serves the Gatekeeper's `/api/v1` routes through the same client. The service, its embedded Keymaster and the indexer call these routes, all of which a Drawbridge serves:
+
+- `GET /ready` (`connect`) and `GET /registries` (`listRegistries`, at start-up and for the registry choice);
+- `POST /did` (`createDID`, `updateDID`, `deleteDID`), and `GET /block/:registry/latest` and `/block/:registry/:blockId` (`getBlock`), which Keymaster reads before it signs a create or an update;
+- `GET /did/:did` (`resolveDID`), `GET /versions/:versionId` (`resolveVersionId`), `POST /dids/versions` (`resolveVersions`) and `GET /controllers/:did/assets` (`listControlledAssets`);
+- `POST /dids` (`getDIDs`), `POST /query` (`queryDocs`), `GET /search` (`search`) and `GET /changes` (`listChanges`);
+- `GET` and `POST /ipfs/text` and `/ipfs/data` (`getText`, `addText`, `getData`, `addData`), and `POST /ipfs/stream` (`addDataStream`).
 - **The indexer's `POST` reads.** These stay between the service and its own indexer, which the pages reach only through the service's read-only mount (step 1). `ARCHON_MEMEPLEX_BLOCKLISTS` is one setting that both the service and the indexer read, so what the pages are shown always follows the site's block lists. The remote node does not need to run an indexer.
 - **The pages' origin.** The pages read only from the service, so their policy stays `'self'`. The service sets the session cookie for its own paths, which works at a site's root as well as under Drawbridge's mount.
 - **Read limits.** No read the pages make reaches the remote node's `/memeplex`, the budget that #2302 exhausted. With L402 off, the remote Drawbridge puts no per-source limit on `/api/v1`, so the Memepool host making all requests as one source is not a problem.
@@ -104,7 +110,7 @@ A section in `docs/services/memepool/README.md`, "Running Memepool without a nod
 
 ### Limits for operators
 
-- **L402.** The remote Drawbridge must run with `ARCHON_DRAWBRIDGE_L402_ENABLED` off. With L402 on, every `/api/v1` route is paid except a few status routes and `GET` reads under `/did/`, `/ipfs/` and `/block/` (`isProtectedRoute` in Drawbridge's `l402-auth.ts`). The service and the indexer need many of the paid ones, including every write, `POST /dids`, `/dids/versions`, `/query`, `/changes`, `/versions/:versionId`, `/controllers/:did/assets` and `/registries`. Neither service pays. The only way past the paywall is the remote node's admin key, and an operator should not hand that out.
+- **L402.** The remote Drawbridge must run with `ARCHON_DRAWBRIDGE_L402_ENABLED` off. With L402 on, every `/api/v1` route is paid except a few status routes and `GET` reads under `/did/`, `/ipfs/` and `/block/` (`isProtectedRoute` in Drawbridge's `l402-auth.ts`). Of the routes listed under "Internal endpoints", only `GET /ready`, the `GET` reads under `/did/`, `/ipfs/` and `/block/` are free; the service and the indexer need all the others. Neither service pays. The only way past the paywall is the remote node's admin key, and an operator should not hand that out.
 - **Rate limits and TLS.** On a node, Drawbridge limits reads per address and terminates TLS. A Memepool host has no Drawbridge, so the operator puts the service behind a reverse proxy of their own for TLS and any limits, and sets `ARCHON_MEMEPOOL_TRUSTED_PROXIES` for it.
 - **The service's wallet.** The service keeps its key in its own wallet, `data/memepool/wallet.json`, encrypted with `ARCHON_MEMEPOOL_WALLET_PASSPHRASE`, and creates it with its identity on first start. No Keymaster container is needed, and the key never leaves the Memepool host. Every user's grant names the service's DID, so the operator backs up the wallet and the passphrase: if either is lost, the site gets a new DID and every user has to grant it again.
 - **Content.** What the service stores is added and pinned on the remote node: article bodies, images, files, feed documents and vaults. It is subject to the remote node's 10 MB upload limit and its download limit, and it stays on that node.
