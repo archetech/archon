@@ -36,6 +36,7 @@ export function viewImages(images: Viewed[], at: number) {
     if (!images[at]) {
         return;
     }
+    stopWatching();
     if (!open) {
         window.history.pushState({ [MARK]: true }, '', window.location.href);
     }
@@ -52,14 +53,45 @@ const SET = '.markdown, nav.contents';
 // card's images are a text of their own. A heading of the contents that is
 // folded does not render what is under it, so its images are left out. Any
 // other image, such as a thumbnail in a list, is shown alone.
+//
+// The set is read again whenever what it is drawn in changes while the viewer
+// is open, so that an image that appears later, such as a collection's
+// thumbnail whose image was still being looked up, joins it in its place.
 export function viewFrom(button: HTMLElement) {
     const set = button.closest(SET);
-    const buttons = set
-        ? [...set.querySelectorAll<HTMLElement>('.viewable')].filter(each => each.closest(SET) === set)
-        : [button];
-    const images = buttons.map(each => ({ src: each.dataset.src ?? '', alt: each.dataset.alt ?? '' }));
+    const buttons = set ? imagesIn(set) : [button];
 
-    viewImages(images, Math.max(0, buttons.indexOf(button)));
+    viewImages(buttons.map(viewedOf), Math.max(0, buttons.indexOf(button)));
+    if (set && open) {
+        let shown = buttons;
+
+        watching = new MutationObserver(() => {
+            const current = shown[open?.at ?? -1];
+            const now = imagesIn(set);
+            const at = current ? now.indexOf(current) : -1;
+
+            if (!open || at < 0 || (now.length === shown.length && now.every((each, index) => each === shown[index]))) {
+                return;
+            }
+            shown = now;
+            open = { ...open, images: now.map(viewedOf), at };
+            changed();
+        });
+        watching.observe(set, { childList: true, subtree: true });
+    }
+}
+
+// The images drawn in a set, in the order they are shown.
+const imagesIn = (set: Element) => [...set.querySelectorAll<HTMLElement>('.viewable')].filter(each => each.closest(SET) === set);
+
+const viewedOf = (button: HTMLElement): Viewed => ({ src: button.dataset.src ?? '', alt: button.dataset.alt ?? '' });
+
+// Watches the set the open viewer was opened in, while it is open.
+let watching: MutationObserver | null = null;
+
+function stopWatching() {
+    watching?.disconnect();
+    watching = null;
 }
 
 function step(by: number) {
@@ -78,6 +110,7 @@ function close(wentBack = false) {
     }
 
     open = null;
+    stopWatching();
     changed();
 
     if (!wentBack && (window.history.state as Record<string, unknown> | null)?.[MARK]) {
@@ -120,6 +153,7 @@ export function ImageViewer() {
         return () => {
             window.removeEventListener('popstate', back, { capture: true });
             open = null;
+            stopWatching();
             leaving = false;
         };
     }, []);

@@ -1135,4 +1135,27 @@ describe('the image viewer', () => {
         fireEvent.keyDown(dialog()!, { key: 'ArrowRight' });
         expect(shownSrc()).toBe(`/images/${TWO}?versionId=bafy2`);
     });
+
+    it('adds an image of the contents that appears while the viewer is open, in its place', async () => {
+        const contents = (images: string[]) => (
+            <>
+                <Embeds.Provider value={value}>
+                    <nav className="contents" aria-label="Contents">
+                        <ul>{images.map(words => <li key={words}><Thumbnail image={{ did: ONE, version: `bafy${words}`, words }} /></li>)}</ul>
+                    </nav>
+                </Embeds.Provider>
+                <ImageViewer />
+            </>
+        );
+        const { rerender } = render(contents(['First', 'Third']));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'View image: Third' }));
+        expect(screen.getByText('2 / 2')).toBeTruthy();
+
+        rerender(contents(['First', 'Second', 'Third', 'Fourth']));
+        await screen.findByText('3 / 4');
+        expect(shownSrc()).toBe(`/images/${ONE}?versionId=bafyThird`);
+        fireEvent.keyDown(dialog()!, { key: 'ArrowRight' });
+        expect(shownSrc()).toBe(`/images/${ONE}?versionId=bafyFourth`);
+    });
 });
