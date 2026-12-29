@@ -43,13 +43,19 @@ export function viewImages(images: Viewed[], at: number) {
     changed();
 }
 
+// What a set of images the viewer moves between is drawn in: a text, or a
+// collection's contents.
+const SET = '.markdown, nav.contents';
+
 // Opens the viewer at the image of `button`, with every image of the same
-// text it is in, in the order the text shows them. A card's images are a text
-// of their own, and an image outside any text is shown alone.
+// text or the same collection's contents, in the order they are shown. A
+// card's images are a text of their own. A heading of the contents that is
+// folded does not render what is under it, so its images are left out. Any
+// other image, such as a thumbnail in a list, is shown alone.
 export function viewFrom(button: HTMLElement) {
-    const text = button.closest('.markdown');
-    const buttons = text
-        ? [...text.querySelectorAll<HTMLElement>('.viewable')].filter(each => each.closest('.markdown') === text)
+    const set = button.closest(SET);
+    const buttons = set
+        ? [...set.querySelectorAll<HTMLElement>('.viewable')].filter(each => each.closest(SET) === set)
         : [button];
     const images = buttons.map(each => ({ src: each.dataset.src ?? '', alt: each.dataset.alt ?? '' }));
 

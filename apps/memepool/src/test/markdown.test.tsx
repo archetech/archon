@@ -1110,4 +1110,29 @@ describe('the image viewer', () => {
         expect(dialog()!.getAttribute('aria-label')).toBe('Image');
         expect(shownSrc()).toBe(`/images/${TWO}?versionId=bafyt`);
     });
+
+    it('moves between the images of a collection\'s contents, and not to a thumbnail outside them', async () => {
+        render(
+            <>
+                <Embeds.Provider value={value}>
+                    <nav className="contents" aria-label="Contents">
+                        <ul>
+                            <li><Thumbnail image={{ did: ONE, version: 'bafy1', words: 'First' }} /></li>
+                            <li><ul><li><Thumbnail image={{ did: TWO, version: 'bafy2', words: 'Second' }} /></li></ul></li>
+                        </ul>
+                    </nav>
+                    <Thumbnail image={{ did: TWO, version: 'bafyt', words: 'Elsewhere' }} />
+                </Embeds.Provider>
+                <ImageViewer />
+            </>,
+        );
+        fireEvent.click(await screen.findByRole('button', { name: 'View image: First' }));
+
+        expect(screen.getByText('1 / 2')).toBeTruthy();
+        fireEvent.keyDown(dialog()!, { key: 'ArrowRight' });
+        expect(shownSrc()).toBe(`/images/${TWO}?versionId=bafy2`);
+        expect(screen.getByText('2 / 2')).toBeTruthy();
+        fireEvent.keyDown(dialog()!, { key: 'ArrowRight' });
+        expect(shownSrc()).toBe(`/images/${TWO}?versionId=bafy2`);
+    });
 });
