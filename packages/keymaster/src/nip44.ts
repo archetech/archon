@@ -35,7 +35,9 @@ function messageKeys(key: Uint8Array, nonce: Uint8Array) {
 }
 
 export function encrypt(key: Uint8Array, plaintext: string, nonce = randomBytes(32)): string {
-    if (typeof plaintext !== 'string' || !plaintext || plaintext.length > 65535) {
+    // A lone surrogate is not text: TextEncoder would replace it with U+FFFD
+    // and encrypt a different message. The Python Keymaster refuses it too.
+    if (typeof plaintext !== 'string' || !plaintext || plaintext.length > 65535 || /\p{Surrogate}/u.test(plaintext)) {
         throw new InvalidParameterError('plaintext');
     }
     const text = utf8ToBytes(plaintext);
