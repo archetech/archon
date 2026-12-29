@@ -68,6 +68,17 @@ export function setRoot(path: string): void {
     root = path.endsWith('/') ? path : `${path}/`;
 }
 
+// Where the pages read from, given the path they are served under. The
+// Memepool service serves the pages and its API under one path, and passes on
+// the indexer's and the node's reads under it, so all three follow from it:
+// `/memepool` behind a node's Drawbridge, the site's root on a host of its
+// own. The pages add `/api/v1` to each.
+export function basesAt(path: string): { memepool: string; memeplex: string; node: string } {
+    const service = path.replace(/\/+$/, '');
+
+    return { memepool: service, memeplex: `${service}/memeplex`, node: `${service}/node` };
+}
+
 const named = (parts: (string | undefined)[]): Route => {
     const [kind, did, rest, ...more] = parts;
 

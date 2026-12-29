@@ -6,6 +6,7 @@ import type { AdminOptions } from './admin.js';
 import { FeedRefusal, feedRoutes } from './feeds.js';
 import type { FeedOptions, FeedPublisher } from './feeds.js';
 import { pagePolicy, pageRoutes } from './pages.js';
+import { indexerReads, nodeReads } from './passthrough.js';
 import { MemoryPreferences, inEffect } from './registries.js';
 import type { PreferenceStore } from './registries.js';
 import { MemorySessionStore, Sessions, sessionKey } from './sessions.js';
@@ -225,6 +226,10 @@ export interface MemepoolOptions {
     // How many challenges the service issues in a minute. Each is an asset the
     // node stores and gossips, and anyone can ask for one.
     challengesPerMinute?: number;
+    // Where the pages' reads of the indexer and the node are passed on to:
+    // the indexer's base URL and the service's Gatekeeper (a node's
+    // Gatekeeper or a remote Drawbridge). Without one, its mount answers 501.
+    reads?: { indexerURL?: string; gatekeeperURL?: string };
     now?: () => number;
 }
 
@@ -3162,6 +3167,10 @@ export function createMemepoolApp(options: MemepoolOptions): express.Express {
         });
         next();
     });
+    // What the pages read of the indexer and the node, passed on as it is.
+    // Both are open to anyone, as the indexer and the node's reads are.
+    app.use('/memeplex', indexerReads(options.reads?.indexerURL));
+    app.use('/node', nodeReads(options.reads?.gatekeeperURL));
     app.use('/api/v1', createMemepoolRouter({ ...options, failures }));
     // A path under the API that is no route of it is not a page.
     app.use('/api', (_req, res) => {

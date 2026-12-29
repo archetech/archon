@@ -85,3 +85,19 @@ describe('compose URL defaults', () => {
         expect(stranded.sort()).toEqual([]);
     });
 });
+
+// A Memepool host runs every container of its own file and nothing else, so a
+// URL there that names a container names one of that file's services.
+describe('the Memepool host\'s compose URLs', () => {
+    const services = servicesOf('docker/memepool-host/docker-compose.yml');
+    const urls = Object.values(services)
+        .flatMap(service => environmentEntries(service?.environment))
+        .map(entry => entry.match(/^([A-Z][A-Z0-9_]*_URL)=(http:\/\/[^/:]+)/))
+        .filter((match): match is RegExpMatchArray => match !== null)
+        .map(match => [match[1], new URL(match[2]).hostname]);
+
+    it('name only containers the file runs', () => {
+        expect(urls).toStrictEqual([['ARCHON_MEMEPLEX_INDEXER_URL', 'memeplex-indexer']]);
+        expect(urls.filter(([, host]) => !(host in services))).toStrictEqual([]);
+    });
+});

@@ -33,3 +33,24 @@ describe('compose variables without a fallback', () => {
         expect(unassigned).toEqual([]);
     });
 });
+
+// A Memepool host is configured from the sample.env beside its Compose file.
+// A setting it must have is written `${X:?message}`, so that Compose refuses
+// to start without it and says what to set.
+describe('the Memepool host\'s compose variables', () => {
+    const compose = readFileSync('docker/memepool-host/docker-compose.yml', 'utf-8');
+    const sample = readFileSync('docker/memepool-host/sample.env', 'utf-8');
+    const assigned = new Set([...sample.matchAll(/^([A-Z][A-Z0-9_]*)=/gm)].map(m => m[1]));
+    const referenced = new Set([...compose.matchAll(/\$\{(ARCHON_[A-Z0-9_]+)/g)].map(m => m[1]));
+
+    it('have a fallback or a message, unless sample.env assigns them', () => {
+        const bare = [...compose.matchAll(/\$\{(ARCHON_[A-Z0-9_]+)\}/g)].map(m => m[1]).filter(name => !assigned.has(name));
+
+        expect(bare).toStrictEqual([]);
+    });
+
+    it('are each listed in sample.env', () => {
+        expect(referenced.has('ARCHON_REMOTE_DRAWBRIDGE_URL')).toBe(true);
+        expect([...referenced].filter(name => !assigned.has(name))).toStrictEqual([]);
+    });
+});

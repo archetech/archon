@@ -236,15 +236,18 @@ them at the address.
 
 ```sh
 npm ci
-npm run dev      # the pages, with the two services expected on the same host
+npm run dev      # the pages; set the VITE_* addresses below to reach a service
 npm test
 npm run build    # static files in dist/
 ```
 
-The pages call the two services on the host they are served from, at Drawbridge's
-mounts: `/memepool` and `/memeplex`. `VITE_MEMEPOOL_URL` and `VITE_MEMEPLEX_URL`
-change that at build time. The session is a cookie, so the Memepool service has to
-be on the pages' own origin.
+The pages read only from the Memepool service, under the path they are served
+from: its own API, and the indexer's and the node's reads, which it passes on at
+`memeplex/` and `node/` under that path. Behind a node's Drawbridge that is
+`/memepool`; on a host of its own it is usually the site's root.
+`VITE_MEMEPOOL_URL`, `VITE_MEMEPLEX_URL` and `VITE_NODE_URL` replace the three at
+build time, for running the pages apart from the service. The session is a cookie,
+so the Memepool service has to be on the pages' own origin.
 
 The build is a set of static files with relative paths, so it can be served from
 any path. The Memepool service's image carries them and serves them beside its API,

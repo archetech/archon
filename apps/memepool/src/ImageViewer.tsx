@@ -36,6 +36,7 @@ export function viewImages(images: Viewed[], at: number) {
     if (!images[at]) {
         return;
     }
+    stopWatching();
     if (!open) {
         window.history.pushState({ [MARK]: true }, '', window.location.href);
     }
@@ -43,17 +44,61 @@ export function viewImages(images: Viewed[], at: number) {
     changed();
 }
 
-// Opens the viewer at the image of `button`, with every image of the same
-// text it is in, in the order the text shows them. A card's images are a text
-// of their own, and an image outside any text is shown alone.
-export function viewFrom(button: HTMLElement) {
-    const text = button.closest('.markdown');
-    const buttons = text
-        ? [...text.querySelectorAll<HTMLElement>('.viewable')].filter(each => each.closest('.markdown') === text)
-        : [button];
-    const images = buttons.map(each => ({ src: each.dataset.src ?? '', alt: each.dataset.alt ?? '' }));
+// What a set of images the viewer moves between is drawn in: a text, or a
+// collection's contents.
+const SET = '.markdown, nav.contents';
 
-    viewImages(images, Math.max(0, buttons.indexOf(button)));
+// Opens the viewer at the image of `button`, with every image of the same
+// text or the same collection's contents, in the order they are shown. A
+// card's images are a text of their own. A heading of the contents that is
+// folded does not render what is under it, so its images are left out. Any
+// other image, such as a thumbnail in a list, is shown alone.
+//
+// The set is read again whenever what it is drawn in changes while the viewer
+// is open, so that an image that appears later, such as a collection's
+// thumbnail whose image was still being looked up, joins it in its place.
+export function viewFrom(button: HTMLElement) {
+    const set = button.closest(SET);
+    const buttons = set ? imagesIn(set) : [button];
+
+    viewImages(buttons.map(viewedOf), Math.max(0, buttons.indexOf(button)));
+    if (set && open) {
+        let shown = buttons;
+
+        watching = new MutationObserver(() => {
+            const current = shown[open?.at ?? -1];
+            const now = imagesIn(set);
+            // Where the button shown is gone, as while its image is looked up
+            // again, the viewer stays at the same place in the set.
+            const kept = current ? now.indexOf(current) : -1;
+            const at = kept >= 0 ? kept : Math.min(open?.at ?? 0, now.length - 1);
+            const images = now.map(viewedOf);
+
+            if (!open || at < 0 || (now.length === shown.length
+                && now.every((each, index) => each === shown[index] && images[index].src === open!.images[index].src && images[index].alt === open!.images[index].alt))) {
+                return;
+            }
+            shown = now;
+            open = { ...open, images, at };
+            changed();
+        });
+        // An image can also change in place, when a button is kept and given
+        // another image.
+        watching.observe(set, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-src', 'data-alt'] });
+    }
+}
+
+// The images drawn in a set, in the order they are shown.
+const imagesIn = (set: Element) => [...set.querySelectorAll<HTMLElement>('.viewable')].filter(each => each.closest(SET) === set);
+
+const viewedOf = (button: HTMLElement): Viewed => ({ src: button.dataset.src ?? '', alt: button.dataset.alt ?? '' });
+
+// Watches the set the open viewer was opened in, while it is open.
+let watching: MutationObserver | null = null;
+
+function stopWatching() {
+    watching?.disconnect();
+    watching = null;
 }
 
 function step(by: number) {
@@ -72,6 +117,7 @@ function close(wentBack = false) {
     }
 
     open = null;
+    stopWatching();
     changed();
 
     if (!wentBack && (window.history.state as Record<string, unknown> | null)?.[MARK]) {
@@ -114,6 +160,7 @@ export function ImageViewer() {
         return () => {
             window.removeEventListener('popstate', back, { capture: true });
             open = null;
+            stopWatching();
             leaving = false;
         };
     }, []);

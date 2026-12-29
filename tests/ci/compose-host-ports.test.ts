@@ -117,3 +117,18 @@ describe('compose host ports', () => {
         expect(exposed).toStrictEqual([]);
     });
 });
+
+// A Memepool host runs its own Compose file and no node, so its ports are
+// checked apart from the node's: every port it publishes is on loopback, for
+// the operator's reverse proxy.
+describe('the Memepool host\'s compose file', () => {
+    const services = parseYaml(readFileSync('docker/memepool-host/docker-compose.yml', 'utf-8'))?.services ?? {};
+    const published = Object.entries<{ ports?: unknown }>(services).map(([name, service]) => [name, hostPorts(service.ports), hostAddresses(service.ports)] as const);
+
+    it('publishes only the service, on loopback', () => {
+        expect(published).toStrictEqual([
+            ['memeplex-indexer', [], []],
+            ['memepool', ['4237/tcp'], ['127.0.0.1']],
+        ]);
+    });
+});
