@@ -1158,4 +1158,24 @@ describe('the image viewer', () => {
         fireEvent.keyDown(dialog()!, { key: 'ArrowRight' });
         expect(shownSrc()).toBe(`/images/${ONE}?versionId=bafyFourth`);
     });
+
+    it('shows the new image of a thumbnail that is given another while the viewer is open', async () => {
+        const contents = (version: string) => (
+            <>
+                <Embeds.Provider value={value}>
+                    <nav className="contents" aria-label="Contents">
+                        <ul><li><Thumbnail key="one" image={{ did: ONE, version, words: 'Cover' }} /></li></ul>
+                    </nav>
+                </Embeds.Provider>
+                <ImageViewer />
+            </>
+        );
+        const { rerender } = render(contents('bafyold'));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'View image: Cover' }));
+        expect(shownSrc()).toBe(`/images/${ONE}?versionId=bafyold`);
+
+        rerender(contents('bafynew'));
+        await waitFor(() => expect(shownSrc()).toBe(`/images/${ONE}?versionId=bafynew`));
+    });
 });

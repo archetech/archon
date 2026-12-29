@@ -68,16 +68,23 @@ export function viewFrom(button: HTMLElement) {
         watching = new MutationObserver(() => {
             const current = shown[open?.at ?? -1];
             const now = imagesIn(set);
-            const at = current ? now.indexOf(current) : -1;
+            // Where the button shown is gone, as while its image is looked up
+            // again, the viewer stays at the same place in the set.
+            const kept = current ? now.indexOf(current) : -1;
+            const at = kept >= 0 ? kept : Math.min(open?.at ?? 0, now.length - 1);
+            const images = now.map(viewedOf);
 
-            if (!open || at < 0 || (now.length === shown.length && now.every((each, index) => each === shown[index]))) {
+            if (!open || at < 0 || (now.length === shown.length
+                && now.every((each, index) => each === shown[index] && images[index].src === open!.images[index].src && images[index].alt === open!.images[index].alt))) {
                 return;
             }
             shown = now;
-            open = { ...open, images: now.map(viewedOf), at };
+            open = { ...open, images, at };
             changed();
         });
-        watching.observe(set, { childList: true, subtree: true });
+        // An image can also change in place, when a button is kept and given
+        // another image.
+        watching.observe(set, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-src', 'data-alt'] });
     }
 }
 
