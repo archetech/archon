@@ -5571,3 +5571,13 @@ describe('Cashu', () => {
         await expect(call(keymaster)).rejects.toMatchObject({ message: ServerError.message });
     });
 });
+
+it('passes the NIP-44 identity when supplied and preserves server errors', async () => {
+    const keymaster = await KeymasterClient.create({ url: KeymasterURL });
+    nock(KeymasterURL).post('/api/v1/nostr/nip44/encrypt', { peer: 'b', plaintext: 'fixture', id: 'alice' })
+        .reply(200, { result: 'encrypted' });
+    expect(await keymaster.nip44Encrypt('b', 'fixture', 'alice')).toBe('encrypted');
+    nock(KeymasterURL).post('/api/v1/nostr/nip44/decrypt', { peer: 'b', ciphertext: 'encrypted' })
+        .reply(404, { error: 'Wallet not found' });
+    await expect(keymaster.nip44Decrypt('b', 'encrypted')).rejects.toMatchObject({ error: 'Wallet not found', status: 404 });
+});

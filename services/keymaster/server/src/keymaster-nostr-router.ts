@@ -197,6 +197,90 @@ export function createNostrRouter(options: CreateKeymasterRouterOptions): expres
 
     /**
      * @swagger
+     * /nostr/nip44/encrypt:
+     *   post:
+     *     summary: Encrypt with NIP-44 v2 using the current or specified identity.
+     *     requestBody:
+     *       required: true
+     *       content:
+     *         application/json:
+     *           schema:
+     *             type: object
+     *             required: [peer, plaintext]
+     *             properties:
+     *               peer: {type: string, description: Hex Nostr public key of the peer}
+     *               plaintext: {type: string}
+     *               id: {type: string, description: Local name or DID}
+     *     responses:
+     *       200:
+     *         description: Operation result
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               properties:
+     *                 result: {type: string}
+     *       400:
+     *         description: Invalid input
+     *       401:
+     *         description: Unauthorized
+     *       404:
+     *         description: Wallet or identity not found
+     */
+    router.post('/nostr/nip44/encrypt', async (req, res) => {
+        res.set('Cache-Control', 'no-store');
+        try {
+            const { peer, plaintext, id } = req.body ?? {};
+            res.json({ result: await getKeymaster().nip44Encrypt(peer, plaintext, id ?? undefined) });
+        } catch (error) {
+            sendError(res, error);
+        }
+    });
+
+    /**
+     * @swagger
+     * /nostr/nip44/decrypt:
+     *   post:
+     *     summary: Decrypt with NIP-44 v2 using the current or specified identity.
+     *     requestBody:
+     *       required: true
+     *       content:
+     *         application/json:
+     *           schema:
+     *             type: object
+     *             required: [peer, ciphertext]
+     *             properties:
+     *               peer: {type: string, description: Hex Nostr public key of the peer}
+     *               ciphertext: {type: string}
+     *               id: {type: string, description: Local name or DID}
+     *     responses:
+     *       200:
+     *         description: Operation result
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               properties:
+     *                 result: {type: string}
+     *       400:
+     *         description: Invalid input
+     *       401:
+     *         description: Unauthorized
+     *       404:
+     *         description: Wallet or identity not found
+     */
+    router.post('/nostr/nip44/decrypt', async (req, res) => {
+        res.set('Cache-Control', 'no-store');
+        try {
+            const { peer, ciphertext, id } = req.body ?? {};
+            res.json({ result: await getKeymaster().nip44Decrypt(peer, ciphertext, id ?? undefined) });
+        } catch (error) {
+            sendError(res, error);
+        }
+    });
+
+    /**
+     * @swagger
      * /nostr/sign:
      *   post:
      *     summary: Sign a Nostr event with the current identity's key.

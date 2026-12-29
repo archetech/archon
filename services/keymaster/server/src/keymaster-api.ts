@@ -147,6 +147,12 @@ if (process.env.NODE_ENV === 'production') {
 }
 app.use(cors());
 app.use(jsonBodyParser(config));
+// JSON parser errors can contain fragments of the plaintext. Never send
+// those errors to Express's default logger or development error page.
+app.use('/api/v1/nostr/nip44', (error: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (error.type !== 'entity.parse.failed') return next(error);
+    res.set('Cache-Control', 'no-store').status(400).json({ error: 'Invalid JSON' });
+});
 
 // Metrics middleware - track HTTP requests
 app.use((req, res, next) => {

@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import hashlib
+import json
+from pathlib import Path
+
 import pytest
 
-from keymaster import KeymasterError, UnknownIDError
+from keymaster import KeymasterError, UnknownIDError, nip44
 from keymaster.crypto import (
     generate_jwk_pair,
     hash_message,
     jwk_to_nsec,
     jwk_to_nostr,
     nsec_to_jwk,
+    private_key_to_jwk_pair,
     sign_schnorr,
     verify_schnorr,
 )
@@ -117,3 +122,65 @@ def test_import_nostr_rejects_invalid_nsec(testbed):
 
     with pytest.raises(KeymasterError, match="Invalid parameter: nsec"):
         run(testbed.keymaster.import_nostr("not-an-nsec"))
+
+
+FIXTURE = Path(__file__).resolve().parents[3] / "tests/fixtures/nip44.json"
+VECTORS = json.loads(FIXTURE.read_text(encoding="utf-8"))["v2"]
+
+
+def test_nip44_conversation_keys():
+    for v in VECTORS["valid"]["get_conversation_key"]:
+        assert nip44.conversation_key(bytes.fromhex(v["sec1"]), v["pub2"]).hex() == v["conversation_key"]
+    for v in VECTORS["invalid"]["get_conversation_key"]:
+        with pytest.raises(KeymasterError, match="Invalid parameter: peer"):
+            nip44.conversation_key(bytes.fromhex(v["sec1"]), v["pub2"])
+
+
+def test_nip44_invalid_ciphertexts_and_lengths():
+    for v in VECTORS["invalid"]["decrypt"]:
+        with pytest.raises(KeymasterError, match="Invalid parameter: ciphertext"):
+            nip44.decrypt(bytes.fromhex(v["conversation_key"]), v["payload"])
+    for length in VECTORS["invalid"]["encrypt_msg_lengths"]:
+        with pytest.raises(KeymasterError, match="Invalid parameter: plaintext"):
+            nip44.encrypt(bytes(32), "x" * length)
+
+
+def test_nip44_long_messages():
+    for v in VECTORS["valid"]["encrypt_decrypt_long_msg"]:
+        text = v["pattern"] * v["repeat"]
+        key = bytes.fromhex(v["conversation_key"])
+        payload = nip44.encrypt(key, text, bytes.fromhex(v["nonce"]))
+        assert hashlib.sha256(payload.encode()).hexdigest() == v["payload_sha256"]
+        assert nip44.decrypt(key, payload) == text
+
+
+def test_nip44_imported_key_vectors(testbed):
+    km = testbed.keymaster
+    did = run(km.create_id("owner"))
+    run(km.create_id("other"))
+    for v in VECTORS["valid"]["encrypt_decrypt"]:
+        secret = bytes.fromhex(v["sec1"])
+        peer = private_key_to_jwk_pair(bytes.fromhex(v["sec2"]))
+        remote = jwk_to_nostr(peer["publicJwk"])["pubkey"]
+        run(km.import_nostr(jwk_to_nsec(private_key_to_jwk_pair(secret)["privateJwk"]), did))
+        key = nip44.conversation_key(secret, remote)
+        assert nip44.encrypt(key, v["plaintext"], bytes.fromhex(v["nonce"])) == v["payload"]
+        assert run(km.nip44_decrypt(remote, v["payload"], did)) == v["plaintext"]
+        with pytest.raises(KeymasterError, match="Invalid parameter: ciphertext"):
+            run(km.nip44_decrypt(remote, v["payload"]))
+
+
+def test_nip44_identity_selection(testbed):
+    km = testbed.keymaster
+    did = run(km.create_id("alice"))
+    alice = run(km.sign_nostr_event({"kind": 1, "tags": [], "content": "", "created_at": 1}))["pubkey"]
+    run(km.create_id("bob"))
+    bob = run(km.add_nostr())["pubkey"]
+    payload = run(km.nip44_encrypt(bob, "fixture", "alice"))
+    assert run(km.nip44_decrypt(alice, payload)) == "fixture"
+    assert run(km.nip44_decrypt(bob, payload, did)) == "fixture"
+    assert run(km.nip44_encrypt(bob, "fixture", did)) != payload
+    with pytest.raises(UnknownIDError):
+        run(km.nip44_encrypt(bob, "fixture", "missing"))
+    with pytest.raises(KeymasterError, match="Invalid parameter: id"):
+        run(km.nip44_encrypt(bob, "fixture", ""))

@@ -138,6 +138,8 @@ from .keymaster_sdk import (
     set_api_key,
     set_url,
     save_wallet,
+    nip44_encrypt,
+    nip44_decrypt,
     sign_nostr_event,
     test_agent,
     test_file,

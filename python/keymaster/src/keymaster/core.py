@@ -37,6 +37,7 @@ from .owned import (
     seal_owned,
 )
 from .cashu import CashuStateError, CashuWallet, has_cashu_state
+from . import nip44
 from .errors import KeymasterError
 from .grant import (
     anchored_on,
@@ -1104,6 +1105,18 @@ class Keymaster:
         if not keypair:
             raise KeymasterError("Invalid parameter: id")
         return jwk_to_nsec(keypair["privateJwk"])
+
+    async def _conversation_key(self, peer: str, name: str | None) -> bytes:
+        if name is not None and (not isinstance(name, str) or not name):
+            raise KeymasterError("Invalid parameter: id")
+        pair = await self.fetch_nostr_key_pair(name)
+        return nip44.conversation_key(ub64url(pair["privateJwk"]["d"]), peer)
+
+    async def nip44_encrypt(self, peer: str, plaintext: str, name: str | None = None) -> str:
+        return nip44.encrypt(await self._conversation_key(peer, name), plaintext)
+
+    async def nip44_decrypt(self, peer: str, ciphertext: str, name: str | None = None) -> str:
+        return nip44.decrypt(await self._conversation_key(peer, name), ciphertext)
 
     async def sign_nostr_event(self, event: dict[str, Any]) -> dict[str, Any]:
         keypair = await self.fetch_nostr_key_pair()

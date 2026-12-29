@@ -442,6 +442,20 @@ async def export_nsec(body: dict[str, Any]) -> dict[str, str]:
     return {"nsec": await service.export_nsec(body.get("id"))}
 
 
+@protected_api.post("/nostr/nip44/encrypt")
+async def nip44_encrypt(body: dict[str, Any], response: Response) -> dict[str, str]:
+    response.headers["Cache-Control"] = "no-store"
+    result = await service.nip44_encrypt(body.get("peer"), body.get("plaintext"), body.get("id"))
+    return {"result": result}
+
+
+@protected_api.post("/nostr/nip44/decrypt")
+async def nip44_decrypt(body: dict[str, Any], response: Response) -> dict[str, str]:
+    response.headers["Cache-Control"] = "no-store"
+    result = await service.nip44_decrypt(body.get("peer"), body.get("ciphertext"), body.get("id"))
+    return {"result": result}
+
+
 @protected_api.post("/nostr/sign")
 async def sign_nostr_event(body: dict[str, Any]) -> dict[str, Any]:
     return await service.sign_nostr_event(body["event"])

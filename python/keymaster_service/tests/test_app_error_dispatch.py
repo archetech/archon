@@ -556,3 +556,29 @@ def test_a_full_registry_queue_dispatches_to_503():
 
     assert response.status_code == 503
     assert response.json() == {"error": "Error: Queue full: registry BTC:signet has 2 operations waiting to be anchored"}
+
+
+def test_nip44_identity_and_error_dispatch(monkeypatch):
+    async def decrypt(peer, ciphertext, name):
+        assert (peer, ciphertext) == ("a", "payload")
+        if name == "missing":
+            raise WalletNotFoundError("wallet store is empty")
+        if name == "fault":
+            raise RuntimeError("storage unavailable")
+        if name == "invalid":
+            raise KeymasterError("Invalid parameter: ciphertext")
+        return name or "current"
+
+    monkeypatch.setattr(app_module.service, "nip44_decrypt", decrypt)
+    app = FastAPI(exception_handlers=app_module.app.exception_handlers)
+    app.include_router(app_module.protected_api)
+    app.dependency_overrides[app_module.require_admin_key] = lambda: None
+    client = TestClient(app, raise_server_exceptions=False)
+    path = "/api/v1/nostr/nip44/decrypt"
+    body = {"peer": "a", "ciphertext": "payload"}
+    response = client.post(path, json=body)
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {"result": "current"}
+    assert client.post(path, json={**body, "id": "alice"}).json() == {"result": "alice"}
+    for name, status in [("invalid", 400), ("missing", 404), ("fault", 500)]:
+        assert client.post(path, json={**body, "id": name}).status_code == status

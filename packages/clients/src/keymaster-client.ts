@@ -789,6 +789,26 @@ export default class KeymasterClient implements KeymasterInterface {
         }
     }
 
+    async nip44Encrypt(peer: string, plaintext: string, name?: string): Promise<string> {
+        try {
+            const response = await this.axios.post(`${this.API}/nostr/nip44/encrypt`, { peer, plaintext, id: name });
+            return response.data.result;
+        }
+        catch (error) {
+            throwError(error);
+        }
+    }
+
+    async nip44Decrypt(peer: string, ciphertext: string, name?: string): Promise<string> {
+        try {
+            const response = await this.axios.post(`${this.API}/nostr/nip44/decrypt`, { peer, ciphertext, id: name });
+            return response.data.result;
+        }
+        catch (error) {
+            throwError(error);
+        }
+    }
+
     async signNostrEvent(event: NostrEvent): Promise<NostrEvent> {
         try {
             const response = await this.axios.post(`${this.API}/nostr/sign`, { event });

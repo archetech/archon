@@ -1381,6 +1381,22 @@ def export_nsec(id=None):
     return response["nsec"]
 
 
+def nip44_encrypt(peer, plaintext, name=None):
+    return proxy_request(
+        "POST",
+        f"{_keymaster_api}/nostr/nip44/encrypt",
+        json={"peer": peer, "plaintext": plaintext, "id": name},
+    )["result"]
+
+
+def nip44_decrypt(peer, ciphertext, name=None):
+    return proxy_request(
+        "POST",
+        f"{_keymaster_api}/nostr/nip44/decrypt",
+        json={"peer": peer, "ciphertext": ciphertext, "id": name},
+    )["result"]
+
+
 def sign_nostr_event(event):
     response = proxy_request(
         "POST",

@@ -1,3 +1,5 @@
+import * as nip44 from './nip44.js';
+import { base64url } from 'multiformats/bases/base64';
 import { InvalidParameterError } from '@didcid/common/errors';
 import type {
     NostrEvent,
@@ -108,6 +110,37 @@ export class Nostr {
         }
 
         return this.internals.cipher.jwkToNsec(keypair.privateJwk);
+    }
+
+    private async conversationKey(peer: string, name?: string): Promise<Uint8Array> {
+        if (name !== undefined && (typeof name !== 'string' || !name)) {
+            throw new InvalidParameterError('id');
+        }
+        const pair = await this.fetchNostrKeyPair(name);
+        const secret = base64url.baseDecode(pair.privateJwk.d);
+        try {
+            return nip44.conversationKey(secret, peer);
+        } finally {
+            secret.fill(0);
+        }
+    }
+
+    async nip44Encrypt(peer: string, plaintext: string, name?: string): Promise<string> {
+        const key = await this.conversationKey(peer, name);
+        try {
+            return nip44.encrypt(key, plaintext);
+        } finally {
+            key.fill(0);
+        }
+    }
+
+    async nip44Decrypt(peer: string, ciphertext: string, name?: string): Promise<string> {
+        const key = await this.conversationKey(peer, name);
+        try {
+            return nip44.decrypt(key, ciphertext);
+        } finally {
+            key.fill(0);
+        }
     }
 
     async signNostrEvent(event: NostrEvent): Promise<NostrEvent> {
