@@ -1110,4 +1110,72 @@ describe('the image viewer', () => {
         expect(dialog()!.getAttribute('aria-label')).toBe('Image');
         expect(shownSrc()).toBe(`/images/${TWO}?versionId=bafyt`);
     });
+
+    it('moves between the images of a collection\'s contents, and not to a thumbnail outside them', async () => {
+        render(
+            <>
+                <Embeds.Provider value={value}>
+                    <nav className="contents" aria-label="Contents">
+                        <ul>
+                            <li><Thumbnail image={{ did: ONE, version: 'bafy1', words: 'First' }} /></li>
+                            <li><ul><li><Thumbnail image={{ did: TWO, version: 'bafy2', words: 'Second' }} /></li></ul></li>
+                        </ul>
+                    </nav>
+                    <Thumbnail image={{ did: TWO, version: 'bafyt', words: 'Elsewhere' }} />
+                </Embeds.Provider>
+                <ImageViewer />
+            </>,
+        );
+        fireEvent.click(await screen.findByRole('button', { name: 'View image: First' }));
+
+        expect(screen.getByText('1 / 2')).toBeTruthy();
+        fireEvent.keyDown(dialog()!, { key: 'ArrowRight' });
+        expect(shownSrc()).toBe(`/images/${TWO}?versionId=bafy2`);
+        expect(screen.getByText('2 / 2')).toBeTruthy();
+        fireEvent.keyDown(dialog()!, { key: 'ArrowRight' });
+        expect(shownSrc()).toBe(`/images/${TWO}?versionId=bafy2`);
+    });
+
+    it('adds an image of the contents that appears while the viewer is open, in its place', async () => {
+        const contents = (images: string[]) => (
+            <>
+                <Embeds.Provider value={value}>
+                    <nav className="contents" aria-label="Contents">
+                        <ul>{images.map(words => <li key={words}><Thumbnail image={{ did: ONE, version: `bafy${words}`, words }} /></li>)}</ul>
+                    </nav>
+                </Embeds.Provider>
+                <ImageViewer />
+            </>
+        );
+        const { rerender } = render(contents(['First', 'Third']));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'View image: Third' }));
+        expect(screen.getByText('2 / 2')).toBeTruthy();
+
+        rerender(contents(['First', 'Second', 'Third', 'Fourth']));
+        await screen.findByText('3 / 4');
+        expect(shownSrc()).toBe(`/images/${ONE}?versionId=bafyThird`);
+        fireEvent.keyDown(dialog()!, { key: 'ArrowRight' });
+        expect(shownSrc()).toBe(`/images/${ONE}?versionId=bafyFourth`);
+    });
+
+    it('shows the new image of a thumbnail that is given another while the viewer is open', async () => {
+        const contents = (version: string) => (
+            <>
+                <Embeds.Provider value={value}>
+                    <nav className="contents" aria-label="Contents">
+                        <ul><li><Thumbnail key="one" image={{ did: ONE, version, words: 'Cover' }} /></li></ul>
+                    </nav>
+                </Embeds.Provider>
+                <ImageViewer />
+            </>
+        );
+        const { rerender } = render(contents('bafyold'));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'View image: Cover' }));
+        expect(shownSrc()).toBe(`/images/${ONE}?versionId=bafyold`);
+
+        rerender(contents('bafynew'));
+        await waitFor(() => expect(shownSrc()).toBe(`/images/${ONE}?versionId=bafynew`));
+    });
 });

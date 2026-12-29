@@ -284,6 +284,12 @@ export async function startMemepool(
 
     await blocklists.read();
 
+    // Zaps need a Lightning mediator's invoice route, which only a node's own
+    // mediator offers: a remote node's Drawbridge does not pass it on.
+    if (!settings.lightningURL || !settings.lightningKey) {
+        log.log(`Memepool: zaps are off, because ${settings.lightningURL ? 'ARCHON_LIGHTNING_INVOICE_API_KEY is not set' : 'the service has no Lightning mediator (ARCHON_MEMEPOOL_LIGHTNING_URL, or the lightning profile on a node)'}`);
+    }
+
     // The page at an address is not kept waiting on what it says of itself:
     // an indexer that does not answer leaves the page as it is.
     const indexer = settings.indexerURL
@@ -366,6 +372,7 @@ export async function startMemepool(
             indexer,
         },
         preferences,
+        reads: { indexerURL: settings.indexerURL || undefined, gatekeeperURL: settings.gatekeeperURL },
         version,
         challengesPerMinute: settings.challengesPerMinute,
         sessionLifetime: settings.sessionHours * 60 * 60_000,

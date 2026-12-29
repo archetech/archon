@@ -49,13 +49,18 @@ export function isMemepoolApiPath(path: string): boolean {
 // - `file`: a file of the pages that the service sends from disk: the built
 //   scripts and styles (`/assets/`), PDF.js's data (`/pdfjs/`), and files at
 //   the top level such as `index.html` or an icon.
-// Anything that is not a read, or not a path, is `api`, the tightest.
+// Anything that is not a read, or not a path, is `api`, the tightest. The
+// service's reads of the indexer and the node (`/memeplex/api/...` and
+// `/node/api/...`) are `api` too, though the proxy forwards them as reads.
 export function memepoolRequestKind(req: express.Request): 'api' | 'page' | 'file' {
     const path = memepoolPath(req.originalUrl);
     if (path === undefined || (req.method !== 'GET' && req.method !== 'HEAD') || isMemepoolApiPath(path)) {
         return 'api';
     }
     const lower = path.toLowerCase();
+    if (lower.startsWith('/memeplex/api/') || lower.startsWith('/node/api/')) {
+        return 'api';
+    }
     if (lower.startsWith('/assets/') || lower.startsWith('/pdfjs/') || /^\/[^/]+\.[a-z0-9]+$/.test(lower)) {
         return 'file';
     }

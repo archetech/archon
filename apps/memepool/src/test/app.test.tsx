@@ -8,7 +8,7 @@ import { ApiError, createApi, FeedChanged, FeedConflict, StillPublished } from '
 import type { AdminBlocklists, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, Coauthor, CollectionEntry, CollectionFields, EmbeddedFile, FeedDocument, Label, Me, MoveResult, Moves, PinnedPublication, Preferences, Publication, PublishedFeed, PublishedIn, Responses, Saved, Seen, SeenState } from '../api';
 import { chosen, readDrafts, removed, written } from '../drafts';
 import type { Draft, DraftRecord } from '../drafts';
-import { linkTo, pathOf, routeOf, setRoot } from '../route';
+import { basesAt, linkTo, pathOf, routeOf, setRoot } from '../route';
 import { passageAgain } from '../passage';
 
 // What `passageAgain` scans is counted.
@@ -9746,6 +9746,18 @@ describe('the address of what is shown', () => {
         }
         finally {
             setRoot('/');
+        }
+    });
+
+    it('reads the service, the indexer and the node under the path the pages are served at', () => {
+        expect(basesAt('/memepool/')).toStrictEqual({ memepool: '/memepool', memeplex: '/memepool/memeplex', node: '/memepool/node' });
+        expect(basesAt('/')).toStrictEqual({ memepool: '', memeplex: '/memeplex', node: '/node' });
+        expect(basesAt('/sites/news/')).toStrictEqual({ memepool: '/sites/news', memeplex: '/sites/news/memeplex', node: '/sites/news/node' });
+        // createApi adds /api/v1, so an address never has two slashes.
+        for (const root of ['/memepool/', '/']) {
+            for (const base of Object.values(basesAt(root))) {
+                expect(`${base}/api/v1/timeline`).not.toMatch(/\/\//);
+            }
         }
     });
 
