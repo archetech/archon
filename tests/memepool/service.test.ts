@@ -105,6 +105,19 @@ it('makes its wallet and identity on a first start, and serves as that identity'
     expect(logged).toContain('Memepool can publish on BTC:mainnet');
 }, 60_000);
 
+it('says at start that zaps are off, and why, unless it has a mediator and its key', async () => {
+    await start({ lightningURL: '', lightningKey: '' });
+    expect(logged).toContainEqual(expect.stringMatching(/^Memepool: zaps are off, because the service has no Lightning mediator/));
+
+    logged = [];
+    await start({ lightningURL: 'http://lightning-mediator:4235', lightningKey: '' });
+    expect(logged).toContain('Memepool: zaps are off, because ARCHON_LIGHTNING_INVOICE_API_KEY is not set');
+
+    logged = [];
+    await start({ lightningURL: 'http://lightning-mediator:4235', lightningKey: 'key' });
+    expect(logged).not.toContainEqual(expect.stringContaining('zaps are off'));
+}, 60_000);
+
 it('is the same client at the next start, and another with another data directory', async () => {
     const first = await start();
     const again = await start();

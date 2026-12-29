@@ -1,0 +1,97 @@
+# A Memepool site on a host with no Archon node of its own. It runs the
+# Memepool service and its Memeplex indexer, and uses a remote node's
+# Drawbridge, such as https://4tress.org, for everything else. See "Running
+# Memepool without a node" in docs/services/memepool/README.md.
+#
+#   cp sample.env .env    # and set what it says to set
+#   mkdir -p data/memepool
+#   docker compose up -d
+#
+# Create data/memepool before the first start, as the user in ARCHON_UID:
+# Docker would otherwise create it owned by root, and the service could not
+# write its wallet there.
+#
+# The service listens on 127.0.0.1:4237. Put it behind a reverse proxy of your
+# own that ends TLS.
+name: memepool
+
+services:
+  memeplex-indexer:
+    image: ghcr.io/archetech/memeplex-indexer:${ARCHON_MEMEPOOL_IMAGE_TAG:-latest}
+    environment:
+      - ARCHON_MEMEPLEX_INDEXER_PORT=4233
+      - ARCHON_BIND_ADDRESS=0.0.0.0
+      - ARCHON_GATEKEEPER_URL=${ARCHON_REMOTE_DRAWBRIDGE_URL:?set ARCHON_REMOTE_DRAWBRIDGE_URL to the address of the Archon node to use}
+      # Seconds between polls of the node's changes.
+      - ARCHON_MEMEPLEX_INDEXER_POLL_INTERVAL=${ARCHON_MEMEPLEX_INDEXER_POLL_INTERVAL:-5}
+      # Seconds a request to the node may take.
+      - ARCHON_MEMEPLEX_INDEXER_GATEKEEPER_TIMEOUT=${ARCHON_MEMEPLEX_INDEXER_GATEKEEPER_TIMEOUT:-120}
+      # The same block lists the service applies.
+      - ARCHON_MEMEPLEX_BLOCKLISTS=${ARCHON_MEMEPLEX_BLOCKLISTS:-}
+    user: "${ARCHON_UID:-1000}:${ARCHON_GID:-1000}"
+    restart: unless-stopped
+    # Healthy once it is listening. It answers its views only after reading
+    # every Memeplex DID the node has, which `GET /api/v1/ready` reports.
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "const http=require('http');const
+            req=http.get('http://127.0.0.1:4233/api/v1/version',res=>{res.resume();res.on('end',()=>process.\
+            exit(res.statusCode===200?0:1));});req.on('error',()=>process.exit(1));",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  memepool:
+    image: ghcr.io/archetech/memepool:${ARCHON_MEMEPOOL_IMAGE_TAG:-latest}
+    environment:
+      - ARCHON_MEMEPOOL_PORT=4237
+      - ARCHON_BIND_ADDRESS=0.0.0.0
+      - ARCHON_GATEKEEPER_URL=${ARCHON_REMOTE_DRAWBRIDGE_URL:?set ARCHON_REMOTE_DRAWBRIDGE_URL to the address of the Archon node to use}
+      - ARCHON_MEMEPLEX_INDEXER_URL=http://memeplex-indexer:4233
+      - ARCHON_MEMEPOOL_DATA_DIR=/app/memepool/data
+      - ARCHON_MEMEPOOL_PAGES_DIR=public
+      - ARCHON_MEMEPOOL_WALLET_PASSPHRASE=${ARCHON_MEMEPOOL_WALLET_PASSPHRASE:?set ARCHON_MEMEPOOL_WALLET_PASSPHRASE, which encrypts the service's wallet}
+      - ARCHON_MEMEPOOL_PUBLIC_URL=${ARCHON_MEMEPOOL_PUBLIC_URL:-}
+      - ARCHON_MEMEPOOL_NAME=${ARCHON_MEMEPOOL_NAME:-memepool}
+      - ARCHON_MEMEPOOL_REGISTRY=${ARCHON_MEMEPOOL_REGISTRY:-hyperswarm}
+      - ARCHON_MEMEPOOL_WALLET_URL=${ARCHON_MEMEPOOL_WALLET_URL:-}
+      - ARCHON_MEMEPOOL_FEATURED=${ARCHON_MEMEPOOL_FEATURED:-}
+      - ARCHON_MEMEPOOL_LABELLERS=${ARCHON_MEMEPOOL_LABELLERS:-}
+      - ARCHON_MEMEPOOL_FEED=${ARCHON_MEMEPOOL_FEED:-}
+      - ARCHON_MEMEPOOL_ADMINS=${ARCHON_MEMEPOOL_ADMINS:-}
+      - ARCHON_MEMEPLEX_BLOCKLISTS=${ARCHON_MEMEPLEX_BLOCKLISTS:-}
+      - ARCHON_MEMEPOOL_CHALLENGES_PER_MINUTE=${ARCHON_MEMEPOOL_CHALLENGES_PER_MINUTE:-60}
+      - ARCHON_MEMEPOOL_SESSION_HOURS=${ARCHON_MEMEPOOL_SESSION_HOURS:-168}
+      - ARCHON_MEMEPOOL_SESSION_DAYS=${ARCHON_MEMEPOOL_SESSION_DAYS:-30}
+      - ARCHON_MEMEPOOL_TRUSTED_PROXIES=${ARCHON_MEMEPOOL_TRUSTED_PROXIES:-1}
+    # The service's wallet, sessions and registry choice. Back it up, with the
+    # passphrase: every user's grant names the DID in this wallet.
+    volumes:
+      - ./data/memepool:/app/memepool/data
+    user: "${ARCHON_UID:-1000}:${ARCHON_GID:-1000}"
+    restart: unless-stopped
+    ports:
+      - "${ARCHON_MEMEPOOL_HOST_BIND:-127.0.0.1}:${ARCHON_MEMEPOOL_PORT:-4237}:4237"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "const http=require('http');const
+            req=http.get('http://127.0.0.1:4237/api/v1/ready',res=>{res.resume();res.on('end',()=>process.\
+            exit(res.statusCode===200?0:1));});req.on('error',()=>process.exit(1));",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    depends_on:
+      memeplex-indexer:
+        condition: service_healthy
