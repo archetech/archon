@@ -631,6 +631,14 @@ describe('NIP-44 v2', () => {
         }
     });
 
+    it('refuses a plaintext with a lone surrogate and accepts a surrogate pair', () => {
+        const key = new Uint8Array(32);
+        for (const text of ['\ud800', 'a\udc00b', '\ud83d']) {
+            expect(() => nip44.encrypt(key, text)).toThrow(InvalidParameterError);
+        }
+        expect(nip44.decrypt(key, nip44.encrypt(key, 'a\ud83d\ude00b'))).toBe('a\ud83d\ude00b');
+    });
+
     it('matches the official long messages at the padding boundary', () => {
         for (const v of valid.encrypt_decrypt_long_msg) {
             const text = v.pattern.repeat(v.repeat);

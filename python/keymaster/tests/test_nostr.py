@@ -145,6 +145,13 @@ def test_nip44_invalid_ciphertexts_and_lengths():
             nip44.encrypt(bytes(32), "x" * length)
 
 
+def test_nip44_lone_surrogates():
+    for text in ["\ud800", "a\udc00b", "\ud83d"]:
+        with pytest.raises(KeymasterError, match="Invalid parameter: plaintext"):
+            nip44.encrypt(bytes(32), text)
+    assert nip44.decrypt(bytes(32), nip44.encrypt(bytes(32), "a\U0001f600b")) == "a\U0001f600b"
+
+
 def test_nip44_long_messages():
     for v in VECTORS["valid"]["encrypt_decrypt_long_msg"]:
         text = v["pattern"] * v["repeat"]
