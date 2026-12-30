@@ -11,12 +11,20 @@ import type { Book } from '../book.js';
 //
 // The wallet is not the browser that asked: it may be a phone that scanned a
 // QR code. So the answer goes to the callback, and the browser collects it.
+// A challenge is an asset anyone on the network can read, so anyone can answer
+// it: the browser is shown who answered and signs in only once the user
+// confirms that identity is theirs, and a challenge two identities answered
+// signs nobody in.
+//
+// The maps below stand in for the app's store; a real app also drops
+// challenges nobody answered.
 export default async function webLogin({ keymaster, newKeymaster, log }: Book) {
     await keymaster.createId('Example app');
 
     const asked = new Map<string, string>();        // browser cookie -> challenge
-    const answered = new Map<string, string>();     // challenge -> responder
-    const sessions = new Map<string, string>();     // session cookie -> DID
+    const answered = new Map<string, Set<string>>(); // challenge -> responders
+    const sessions = new Map<string, { did: string, expires: number }>(); // session cookie -> DID
+    const SESSION_LIFETIME = 24 * 60 * 60 * 1000;
 
     const cookie = (req: express.Request, name: string) =>
         req.headers.cookie?.split(';').map(part => part.trim().split('=')).find(([key]) => key === name)?.[1];
@@ -45,21 +53,32 @@ export default async function webLogin({ keymaster, newKeymaster, log }: Book) {
             res.status(401).json({ error: 'not an answer to a challenge of this app' });
             return;
         }
-        answered.set(verified.challenge, verified.responder);
+        const responders = answered.get(verified.challenge) ?? new Set<string>();
+        answered.set(verified.challenge, responders.add(verified.responder));
         res.json(true);
     });
 
     app.post('/login', (req, res) => {
         const mark = cookie(req, 'asked');
         const challenge = mark ? asked.get(mark) : undefined;
-        const responder = challenge ? answered.get(challenge) : undefined;
+        const responders = [...(challenge ? answered.get(challenge) ?? [] : [])];
 
         if (!mark || !challenge) {
             res.status(401).json({ error: 'no challenge was given to this browser' });
             return;
         }
-        if (!responder) {
+        if (responders.length === 0) {
             res.status(202).json({ waiting: true });
+            return;
+        }
+        if (responders.length > 1) {
+            asked.delete(mark);
+            answered.delete(challenge);
+            res.status(409).json({ error: 'more than one identity answered this challenge; ask for another' });
+            return;
+        }
+        if (req.body?.confirm !== responders[0]) {
+            res.json({ answered: responders[0] });
             return;
         }
 
@@ -68,15 +87,21 @@ export default async function webLogin({ keymaster, newKeymaster, log }: Book) {
         answered.delete(challenge);
 
         const token = randomBytes(32).toString('base64url');
-        sessions.set(token, responder);
+        sessions.set(token, { did: responders[0], expires: Date.now() + SESSION_LIFETIME });
         res.clearCookie('asked');
-        res.cookie('session', token, { httpOnly: true, sameSite: 'strict' });
-        res.json({ did: responder });
+        res.cookie('session', token, { httpOnly: true, sameSite: 'strict', maxAge: SESSION_LIFETIME });
+        res.json({ did: responders[0] });
     });
 
     app.get('/me', (req, res) => {
-        const did = sessions.get(cookie(req, 'session') ?? '');
-        res.status(did ? 200 : 401).json(did ? { did } : { error: 'not signed in' });
+        const token = cookie(req, 'session') ?? '';
+        const session = sessions.get(token);
+        if (!session || session.expires <= Date.now()) {
+            sessions.delete(token);
+            res.status(401).json({ error: 'not signed in' });
+            return;
+        }
+        res.json({ did: session.did });
     });
 
     const server = app.listen(0, '127.0.0.1');
@@ -90,8 +115,12 @@ export default async function webLogin({ keymaster, newKeymaster, log }: Book) {
         const { challenge, link } = await started.json();
         log('The page shows', link.replace(encodeURIComponent(challenge), '<challenge>'), 'as a link and a QR code');
 
-        const login = async () => {
-            const answer = await fetch(`${base}/login`, { method: 'POST', headers: { cookie: browserCookie } });
+        const login = async (body: object = {}) => {
+            const answer = await fetch(`${base}/login`, {
+                method: 'POST',
+                headers: { cookie: browserCookie, 'content-type': 'application/json' },
+                body: JSON.stringify(body),
+            });
             return { status: answer.status, body: await answer.json(), cookies: answer.headers.getSetCookie() };
         };
         log('Before the wallet answers:', (await login()).body);
@@ -109,8 +138,10 @@ export default async function webLogin({ keymaster, newKeymaster, log }: Book) {
         });
         log('The callback answers', posted.status);
 
-        // The browser collects the sign-in.
-        const signedIn = await login();
+        // The browser is told who answered, and the user confirms it is them.
+        const shown = await login();
+        log('The page asks whether this is you:', shown.body.answered === alice);
+        const signedIn = await login({ confirm: shown.body.answered });
         log('Signed in as Alice:', signedIn.body.did === alice);
 
         const session = signedIn.cookies.find(set => set.startsWith('session='))!.split(';')[0];

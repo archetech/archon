@@ -1,9 +1,7 @@
 Issuer: http://localhost:4222/names/oauth
 Herald asks the wallet to answer did:cid:…1
 Callback: http://localhost:4222/names/oauth/callback
-Back at the app with the same state: true
-Signature valid: true
-Issuer and audience as expected: true
-Not expired: true
+Back at the app with the same state
+ID token valid: signature, issuer, audience and expiry checked
 Signed in as Alice: true
 userinfo sub is Alice: true

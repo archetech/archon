@@ -32,7 +32,7 @@ The user's wallet is usually not where the app runs, and often not even in the b
 
 When the challenge names a `callback`, the wallet posts `{ "response": "<DID>" }` there. The wallet is not the browser that asked, so the callback signs nobody in. It records who answered the challenge, and the browser that asked collects the sign-in afterwards. The app knows which browser that is because it bound the challenge to the browser when it gave the challenge out, with a cookie.
 
-The example below is a whole app in three routes: `GET /challenge` gives the browser a challenge and a cookie that binds it, `POST /callback` takes the wallet's answer, and `POST /login` signs in the browser whose challenge was answered and uses the challenge up.
+The example below is a whole app in three routes: `GET /challenge` gives the browser a challenge and a cookie that binds it, `POST /callback` takes the wallet's answer, and `POST /login` tells the browser who answered, signs it in once the user confirms that identity is theirs, and uses the challenge up. Anyone who sees a challenge, for example over the user's shoulder, can answer it too, so `/login` refuses a challenge that two identities answered, and signs in only the identity the user confirmed. Its session expires after a day, on the server and in the cookie.
 
 <!-- example: 04-sign-in/web-login.ts -->
 
@@ -40,7 +40,7 @@ A production app adds what the example leaves out for length:
 
 - **Limits.** `/challenge` creates an asset on the node for every request, and `/callback` waits for a response to arrive, so both need a rate limit.
 - **Expiry.** Drop challenges and answers that are older than the challenge's `validUntil`.
-- **More than one answer.** Anyone who sees the challenge, for example over the user's shoulder, can answer it too. Memepool (`services/memepool/src/api.ts`) tells the browser which identity answered and signs it in only after the user confirms that identity is theirs, and refuses a challenge that two identities answered.
+- **A store.** The example keeps challenges and sessions in maps. A real app keeps them where every instance of it can read them, as Memepool does (`services/memepool/src/api.ts`).
 - **A callback from another origin.** A web wallet posts from its own origin, so `/callback` answers a CORS preflight and allows any origin, without credentials.
 - **Carrying the answer by hand.** A user can also paste the response DID into the page, which posts it to `/login` itself.
 
@@ -54,10 +54,10 @@ Herald is a service a node can run (the `herald` Compose profile). Its routes ar
 
 The OpenID Connect flow is the usual authorization code flow, with PKCE:
 
-1. Herald's operator registers the app with `POST /names/oauth/clients`, which takes the node's admin key and the app's redirect addresses and returns a client ID and secret.
+1. Herald's operator registers the app with `POST /names/oauth/clients`, which takes the node's admin key and the app's redirect addresses and returns a client ID and secret. This is the operator's step, done once; the app is given only the client ID and secret, never the admin key.
 2. The app sends the browser to the authorization endpoint. Herald creates a challenge whose callback is Herald's, and shows it as a QR code and a wallet link.
 3. The user's wallet answers it. Herald checks the answer, as `/callback` does above, and its page sends the browser back to the app's redirect address with a code.
-4. The app exchanges the code at the token endpoint for an ID token and an access token. The ID token is signed with ES256 by a key that Herald publishes at its `jwks_uri`; its subject is the user's DID.
+4. The app exchanges the code at the token endpoint for an ID token and an access token. The ID token is signed with ES256 by a key that Herald publishes at its `jwks_uri`; its subject is the user's DID. The app refuses the sign-in unless the `state` it gets back is the one it sent, and unless the ID token's signature, issuer, audience and expiry are all valid.
 
 Discovery is at `/names/oauth/.well-known/openid-configuration`.
 

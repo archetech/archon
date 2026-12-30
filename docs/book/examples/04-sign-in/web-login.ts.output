@@ -3,6 +3,7 @@ Before the wallet answers: {
   "waiting": true
 }
 The callback answers 200
+The page asks whether this is you: true
 Signed in as Alice: true
 /me with the session cookie: 200
 Again with the same challenge: 401

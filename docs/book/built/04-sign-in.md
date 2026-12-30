@@ -85,7 +85,7 @@ The user's wallet is usually not where the app runs, and often not even in the b
 
 When the challenge names a `callback`, the wallet posts `{ "response": "<DID>" }` there. The wallet is not the browser that asked, so the callback signs nobody in. It records who answered the challenge, and the browser that asked collects the sign-in afterwards. The app knows which browser that is because it bound the challenge to the browser when it gave the challenge out, with a cookie.
 
-The example below is a whole app in three routes: `GET /challenge` gives the browser a challenge and a cookie that binds it, `POST /callback` takes the wallet's answer, and `POST /login` signs in the browser whose challenge was answered and uses the challenge up.
+The example below is a whole app in three routes: `GET /challenge` gives the browser a challenge and a cookie that binds it, `POST /callback` takes the wallet's answer, and `POST /login` tells the browser who answered, signs it in once the user confirms that identity is theirs, and uses the challenge up. Anyone who sees a challenge, for example over the user's shoulder, can answer it too, so `/login` refuses a challenge that two identities answered, and signs in only the identity the user confirmed. Its session expires after a day, on the server and in the cookie.
 
 ```ts
 import express from 'express';
@@ -101,12 +101,20 @@ import type { Book } from '../book.js';
 //
 // The wallet is not the browser that asked: it may be a phone that scanned a
 // QR code. So the answer goes to the callback, and the browser collects it.
+// A challenge is an asset anyone on the network can read, so anyone can answer
+// it: the browser is shown who answered and signs in only once the user
+// confirms that identity is theirs, and a challenge two identities answered
+// signs nobody in.
+//
+// The maps below stand in for the app's store; a real app also drops
+// challenges nobody answered.
 export default async function webLogin({ keymaster, newKeymaster, log }: Book) {
     await keymaster.createId('Example app');
 
     const asked = new Map<string, string>();        // browser cookie -> challenge
-    const answered = new Map<string, string>();     // challenge -> responder
-    const sessions = new Map<string, string>();     // session cookie -> DID
+    const answered = new Map<string, Set<string>>(); // challenge -> responders
+    const sessions = new Map<string, { did: string, expires: number }>(); // session cookie -> DID
+    const SESSION_LIFETIME = 24 * 60 * 60 * 1000;
 
     const cookie = (req: express.Request, name: string) =>
         req.headers.cookie?.split(';').map(part => part.trim().split('=')).find(([key]) => key === name)?.[1];
@@ -135,21 +143,32 @@ export default async function webLogin({ keymaster, newKeymaster, log }: Book) {
             res.status(401).json({ error: 'not an answer to a challenge of this app' });
             return;
         }
-        answered.set(verified.challenge, verified.responder);
+        const responders = answered.get(verified.challenge) ?? new Set<string>();
+        answered.set(verified.challenge, responders.add(verified.responder));
         res.json(true);
     });
 
     app.post('/login', (req, res) => {
         const mark = cookie(req, 'asked');
         const challenge = mark ? asked.get(mark) : undefined;
-        const responder = challenge ? answered.get(challenge) : undefined;
+        const responders = [...(challenge ? answered.get(challenge) ?? [] : [])];
 
         if (!mark || !challenge) {
             res.status(401).json({ error: 'no challenge was given to this browser' });
             return;
         }
-        if (!responder) {
+        if (responders.length === 0) {
             res.status(202).json({ waiting: true });
+            return;
+        }
+        if (responders.length > 1) {
+            asked.delete(mark);
+            answered.delete(challenge);
+            res.status(409).json({ error: 'more than one identity answered this challenge; ask for another' });
+            return;
+        }
+        if (req.body?.confirm !== responders[0]) {
+            res.json({ answered: responders[0] });
             return;
         }
 
@@ -158,15 +177,21 @@ export default async function webLogin({ keymaster, newKeymaster, log }: Book) {
         answered.delete(challenge);
 
         const token = randomBytes(32).toString('base64url');
-        sessions.set(token, responder);
+        sessions.set(token, { did: responders[0], expires: Date.now() + SESSION_LIFETIME });
         res.clearCookie('asked');
-        res.cookie('session', token, { httpOnly: true, sameSite: 'strict' });
-        res.json({ did: responder });
+        res.cookie('session', token, { httpOnly: true, sameSite: 'strict', maxAge: SESSION_LIFETIME });
+        res.json({ did: responders[0] });
     });
 
     app.get('/me', (req, res) => {
-        const did = sessions.get(cookie(req, 'session') ?? '');
-        res.status(did ? 200 : 401).json(did ? { did } : { error: 'not signed in' });
+        const token = cookie(req, 'session') ?? '';
+        const session = sessions.get(token);
+        if (!session || session.expires <= Date.now()) {
+            sessions.delete(token);
+            res.status(401).json({ error: 'not signed in' });
+            return;
+        }
+        res.json({ did: session.did });
     });
 
     const server = app.listen(0, '127.0.0.1');
@@ -180,8 +205,12 @@ export default async function webLogin({ keymaster, newKeymaster, log }: Book) {
         const { challenge, link } = await started.json();
         log('The page shows', link.replace(encodeURIComponent(challenge), '<challenge>'), 'as a link and a QR code');
 
-        const login = async () => {
-            const answer = await fetch(`${base}/login`, { method: 'POST', headers: { cookie: browserCookie } });
+        const login = async (body: object = {}) => {
+            const answer = await fetch(`${base}/login`, {
+                method: 'POST',
+                headers: { cookie: browserCookie, 'content-type': 'application/json' },
+                body: JSON.stringify(body),
+            });
             return { status: answer.status, body: await answer.json(), cookies: answer.headers.getSetCookie() };
         };
         log('Before the wallet answers:', (await login()).body);
@@ -199,8 +228,10 @@ export default async function webLogin({ keymaster, newKeymaster, log }: Book) {
         });
         log('The callback answers', posted.status);
 
-        // The browser collects the sign-in.
-        const signedIn = await login();
+        // The browser is told who answered, and the user confirms it is them.
+        const shown = await login();
+        log('The page asks whether this is you:', shown.body.answered === alice);
+        const signedIn = await login({ confirm: shown.body.answered });
         log('Signed in as Alice:', signedIn.body.did === alice);
 
         const session = signedIn.cookies.find(set => set.startsWith('session='))!.split(';')[0];
@@ -226,6 +257,7 @@ Before the wallet answers: {
   "waiting": true
 }
 The callback answers 200
+The page asks whether this is you: true
 Signed in as Alice: true
 /me with the session cookie: 200
 Again with the same challenge: 401
@@ -235,7 +267,7 @@ A production app adds what the example leaves out for length:
 
 - **Limits.** `/challenge` creates an asset on the node for every request, and `/callback` waits for a response to arrive, so both need a rate limit.
 - **Expiry.** Drop challenges and answers that are older than the challenge's `validUntil`.
-- **More than one answer.** Anyone who sees the challenge, for example over the user's shoulder, can answer it too. Memepool (`services/memepool/src/api.ts`) tells the browser which identity answered and signs it in only after the user confirms that identity is theirs, and refuses a challenge that two identities answered.
+- **A store.** The example keeps challenges and sessions in maps. A real app keeps them where every instance of it can read them, as Memepool does (`services/memepool/src/api.ts`).
 - **A callback from another origin.** A web wallet posts from its own origin, so `/callback` answers a CORS preflight and allows any origin, without credentials.
 - **Carrying the answer by hand.** A user can also paste the response DID into the page, which posts it to `/login` itself.
 
@@ -249,10 +281,10 @@ Herald is a service a node can run (the `herald` Compose profile). Its routes ar
 
 The OpenID Connect flow is the usual authorization code flow, with PKCE:
 
-1. Herald's operator registers the app with `POST /names/oauth/clients`, which takes the node's admin key and the app's redirect addresses and returns a client ID and secret.
+1. Herald's operator registers the app with `POST /names/oauth/clients`, which takes the node's admin key and the app's redirect addresses and returns a client ID and secret. This is the operator's step, done once; the app is given only the client ID and secret, never the admin key.
 2. The app sends the browser to the authorization endpoint. Herald creates a challenge whose callback is Herald's, and shows it as a QR code and a wallet link.
 3. The user's wallet answers it. Herald checks the answer, as `/callback` does above, and its page sends the browser back to the app's redirect address with a code.
-4. The app exchanges the code at the token endpoint for an ID token and an access token. The ID token is signed with ES256 by a key that Herald publishes at its `jwks_uri`; its subject is the user's DID.
+4. The app exchanges the code at the token endpoint for an ID token and an access token. The ID token is signed with ES256 by a key that Herald publishes at its `jwks_uri`; its subject is the user's DID. The app refuses the sign-in unless the `state` it gets back is the one it sent, and unless the ID token's signature, issuer, audience and expiry are all valid.
 
 Discovery is at `/names/oauth/.well-known/openid-configuration`.
 
@@ -267,14 +299,10 @@ export default async function heraldOidc({ keymaster, log, stack }: Book) {
     const herald = `${stack!.drawbridge}/names`;
     const redirectUri = 'https://app.example/signed-in';
 
-    // Herald's operator registers the app once, with the node's admin key, and
-    // gives it a client ID and secret.
-    const registered = await fetch(`${herald}/oauth/clients`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-archon-admin-key': stack!.adminKey },
-        body: JSON.stringify({ name: 'Example app', redirect_uris: [redirectUri] }),
-    });
-    const client = await registered.json() as { client_id: string, client_secret: string };
+    // Herald's operator registers the app once, with the node's admin key,
+    // and gives the app only the client ID and secret. The app never holds
+    // the admin key.
+    const client = await registerApp(herald, stack!.adminKey, redirectUri);
 
     // The app reads where Herald's endpoints are.
     const config = await (await fetch(`${herald}/oauth/.well-known/openid-configuration`)).json();
@@ -316,7 +344,10 @@ export default async function heraldOidc({ keymaster, log, stack }: Book) {
     // back to the app with a code.
     const poll = await (await fetch(`${herald}/oauth/poll?challenge=${encodeURIComponent(page.challenge)}`)).json();
     const back = new URL(poll.redirect);
-    log('Back at the app with the same state:', back.searchParams.get('state') === state);
+    if (back.searchParams.get('state') !== state) {
+        throw new Error('the state does not match: this is not the sign-in this browser started');
+    }
+    log('Back at the app with the same state');
 
     // The app exchanges the code for tokens.
     const credentials = Buffer.from(`${client.client_id}:${client.client_secret}`).toString('base64');
@@ -346,9 +377,10 @@ export default async function heraldOidc({ keymaster, log, stack }: Book) {
         Buffer.from(signature, 'base64url'), Buffer.from(`${header}.${payload}`),
     );
     const claims = JSON.parse(Buffer.from(payload, 'base64url').toString());
-    log('Signature valid:', valid);
-    log('Issuer and audience as expected:', claims.iss === config.issuer && claims.aud === client.client_id);
-    log('Not expired:', claims.exp * 1000 > Date.now());
+    if (!valid || claims.iss !== config.issuer || claims.aud !== client.client_id || claims.exp * 1000 <= Date.now()) {
+        throw new Error('the ID token is not valid');
+    }
+    log('ID token valid: signature, issuer, audience and expiry checked');
     log('Signed in as Alice:', claims.sub === alice);
 
     // The access token reads the user's profile.
@@ -356,6 +388,16 @@ export default async function heraldOidc({ keymaster, log, stack }: Book) {
         headers: { authorization: `Bearer ${tokens.access_token}` },
     })).json();
     log('userinfo sub is Alice:', profile.sub === alice);
+}
+
+// The operator's step, run once and apart from the app.
+async function registerApp(herald: string, adminKey: string, redirectUri: string) {
+    const registered = await fetch(`${herald}/oauth/clients`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-archon-admin-key': adminKey },
+        body: JSON.stringify({ name: 'Example app', redirect_uris: [redirectUri] }),
+    });
+    return await registered.json() as { client_id: string, client_secret: string };
 }
 ```
 
@@ -367,10 +409,8 @@ Output:
 Issuer: http://localhost:4222/names/oauth
 Herald asks the wallet to answer did:cid:…1
 Callback: http://localhost:4222/names/oauth/callback
-Back at the app with the same state: true
-Signature valid: true
-Issuer and audience as expected: true
-Not expired: true
+Back at the app with the same state
+ID token valid: signature, issuer, audience and expiry checked
 Signed in as Alice: true
 userinfo sub is Alice: true
 ```
