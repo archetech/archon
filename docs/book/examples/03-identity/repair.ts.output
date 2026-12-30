@@ -1,0 +1,10 @@
+Signing key: #key-2
+{
+  "did": "did:cid:…1",
+  "type": "agent",
+  "versionId": "<cid 1>",
+  "confirmed": true,
+  "issues": [],
+  "changes": null,
+  "canRepair": false
+}

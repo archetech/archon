@@ -1,0 +1,24 @@
+# Building apps on Archon
+
+> How to build decentralized apps on Archon: identities, sign-in, credentials, shared data, messaging, payments and publishing, for developers and for AI agents.
+
+The examples were checked against Archon 0.17.0.
+
+## Chapters
+
+- [1. What a decentralized app is on Archon](01-decentralized-apps.md): DIDs as accounts the user owns, nodes and registries, agents and assets, and what an app keeps.
+- [2. Setup](02-setup.md): choosing a node and a Keymaster, wallet storage and the packages.
+- [3. Identity](03-identity.md): creating and resolving identities, names in a wallet, public data, keys, backups and repair.
+- [4. Sign-in](04-sign-in.md): challenges and responses, getting a challenge to a wallet, Herald and sessions.
+- [5. Credentials](05-credentials.md): schemas, issuing, holding, asking for, revoking and verifying credentials.
+- [6. Shared data](06-shared-data.md): groups, vaults, encryption for one DID, polls, files and images.
+- [7. Messaging](07-messaging.md): dmail and DIDComm, and when to use each.
+- [8. Payments](08-payments.md): Lightning, L402 and Cashu.
+- [9. Publishing](09-publishing.md): Memeplex objects, grants, kinds and reading them back.
+- [10. Agents](10-agents.md): an AI agent's own identity, the MCP server and what an agent should not do.
+- [11. Running it in production](11-production.md): nodes, Drawbridge, Compose profiles, backups, monitoring and upgrades.
+- [12. Worked examples](12-worked-examples.md): a credential-gated community, a paid API and a publishing site.
+
+## Optional
+
+- [The whole book in one file](archon-book.md)

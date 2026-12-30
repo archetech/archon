@@ -112,6 +112,11 @@ describe('ci-affected', () => {
             expect(affected([path])).toStrictEqual({ unit: 'true', images: 'false', e2e: 'true' });
         });
 
+    it.each(['docs/book/03-identity.md', 'docs/book/examples/03-identity/aliases.ts', 'docs/book/built/llms.txt', 'tests/book/examples.test.ts'])(
+        'runs the suites and the end-to-end jobs for the book\'s %s', (path) => {
+            expect(affected([path])).toStrictEqual({ unit: 'true', images: 'false', e2e: 'true' });
+        });
+
     it.each(['package-lock.json', 'docker-compose.yml', 'sample.env', 'docker/compose/drawbridge.yml'])(
         'runs everything for %s', (path) => {
             expect(affected([path])).toStrictEqual({ unit: 'true', images: 'true', e2e: 'true' });

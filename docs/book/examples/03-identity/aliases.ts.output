@@ -1,0 +1,12 @@
+Aliases: {
+  "bob": "did:cid:…1"
+}
+bob is did:cid:…1
+friends/bob: Invalid parameter: alias contains a slash
+..: Invalid parameter: alias cannot be only dots
+Aliases: {}
+Identities: [
+  "Alice",
+  "Alice at work"
+] current: Alice at work
+Current: Alice

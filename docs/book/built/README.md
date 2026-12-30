@@ -1,0 +1,30 @@
+# Building apps on Archon
+
+*The examples in this book were checked against Archon 0.17.0.*
+
+> How to build decentralized apps on Archon: identities, sign-in, credentials, shared data, messaging, payments and publishing, for developers and for AI agents.
+
+This book walks a developer from an empty project to a working app on Archon. Each chapter covers one part of what an app needs, with examples that the book's tests run, so the code shown works with the version of Archon the book was built for. Chapter 10 is written for AI agents, and `llms.txt` lists every chapter for an agent that loads only what it needs.
+
+## Chapters
+
+- [1. What a decentralized app is on Archon](01-decentralized-apps.md): DIDs as accounts the user owns, nodes and registries, agents and assets, and what an app keeps.
+- [2. Setup](02-setup.md): choosing a node and a Keymaster, wallet storage and the packages.
+- [3. Identity](03-identity.md): creating and resolving identities, names in a wallet, public data, keys, backups and repair.
+- [4. Sign-in](04-sign-in.md): challenges and responses, getting a challenge to a wallet, Herald and sessions.
+- [5. Credentials](05-credentials.md): schemas, issuing, holding, asking for, revoking and verifying credentials.
+- [6. Shared data](06-shared-data.md): groups, vaults, encryption for one DID, polls, files and images.
+- [7. Messaging](07-messaging.md): dmail and DIDComm, and when to use each.
+- [8. Payments](08-payments.md): Lightning, L402 and Cashu.
+- [9. Publishing](09-publishing.md): Memeplex objects, grants, kinds and reading them back.
+- [10. Agents](10-agents.md): an AI agent's own identity, the MCP server and what an agent should not do.
+- [11. Running it in production](11-production.md): nodes, Drawbridge, Compose profiles, backups, monitoring and upgrades.
+- [12. Worked examples](12-worked-examples.md): a credential-gated community, a paid API and a publishing site.
+
+## Reading the examples
+
+An example is a TypeScript module whose default export is an async function. The function is given a Keymaster with a new, empty wallet, a way to make another one on the same node (a second user, or a second device), and a `log` function; `examples/book.ts` describes them. Under each example is the output it printed when the book was built, with DIDs, content identifiers, times and keys replaced by numbered placeholders such as `did:cid:…1`.
+
+## License
+
+The text of this book is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The examples are licensed under the repository's MIT license, so code copied from the book into an app is under the same license as the code it calls.
