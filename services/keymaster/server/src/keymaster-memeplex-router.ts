@@ -90,8 +90,9 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
      *       or under the current identity's own key on a registry, with the current identity as the author. A
      *       response that names a `target` and no `targetVersion` is given the target's latest version on the node.
      *       A `body` is stored on the node and the object's `content` refers to it: the Markdown text of a post or
-     *       paper, or the JSON document of a feed or collection. Refuses an object that is not valid, a document that
-     *       breaks a rule of its kind, a registry Memeplex does not permit, a grant that is not to the current identity,
+     *       paper, or the JSON document of a feed or collection. A paper's `pdf` and `source`, given as base64, are
+     *       stored the same way, with the type their bytes show. Refuses an object that is not valid, a document that
+     *       breaks a rule of its kind, a file that is not a PDF or a source, a registry Memeplex does not permit, a grant that is not to the current identity,
      *       is revoked or is not anchored yet, and a kind the grant's scope does not allow.
      *     requestBody:
      *       required: true
@@ -123,6 +124,12 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
      *                   body:
      *                     type: string
      *                     description: The text of a post or a paper, in Markdown, or the JSON document of a feed or a collection.
+     *                   pdf:
+     *                     type: string
+     *                     description: A paper's PDF, as its bytes in base64, stored on the node as its `pdf`.
+     *                   source:
+     *                     type: string
+     *                     description: A paper's source, LaTeX or a gzip archive, as its bytes in base64, stored on the node as its `source`.
      *     responses:
      *       200:
      *         description: The DID of the object.
@@ -185,6 +192,12 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
      *                   body:
      *                     type: string
      *                     description: The text of a post or a paper, in Markdown, or the JSON document of a feed or a collection.
+     *                   pdf:
+     *                     type: string
+     *                     description: A paper's PDF, as its bytes in base64, stored on the node as its `pdf`.
+     *                   source:
+     *                     type: string
+     *                     description: A paper's source, LaTeX or a gzip archive, as its bytes in base64, stored on the node as its `source`.
      *     responses:
      *       200:
      *         description: Whether the node accepted the edit.
@@ -352,6 +365,12 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
      *                   body:
      *                     type: string
      *                     description: The text of a post or a paper, in Markdown, or the JSON document of a feed or a collection, stored on the node as its `content`.
+     *                   pdf:
+     *                     type: string
+     *                     description: A paper's PDF, as its bytes in base64, stored on the node as its `pdf`.
+     *                   source:
+     *                     type: string
+     *                     description: A paper's source, LaTeX or a gzip archive, as its bytes in base64, stored on the node as its `source`.
      *     responses:
      *       200:
      *         description: The DID of the continuation.

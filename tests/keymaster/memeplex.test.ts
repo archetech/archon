@@ -1,5 +1,6 @@
 import { jest } from '@jest/globals';
 import express from 'express';
+import { gzipSync } from 'node:zlib';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import Gatekeeper from '@didcid/gatekeeper';
@@ -748,6 +749,66 @@ describe('a collection or a feed', () => {
         await expect(agent.memeplexPublish({ kind: 'collection', title: 'A book' }, { registry: REGISTRY, body: 7 as never }))
             .rejects.toThrow('options.body: the text of a post or paper, or the JSON document of a feed or collection, is needed');
 
+        expect(addText).not.toHaveBeenCalled();
+        expect(await agent.listAssets()).toHaveLength(0);
+    });
+});
+
+describe('a paper\'s PDF and source', () => {
+    const memeplexOf = async (did: string) => (await gatekeeper.resolveDID(did)).didDocumentData as Record<string, any>;
+    const pdf = Buffer.from('%PDF-1.7\n1 0 obj\n<< >>\nendobj\n');
+    const latex = Buffer.from('\\documentclass{article}\n\\begin{document}Café\\end{document}\n');
+    const paper = () => ({ kind: 'paper', title: 'A paper', summary: 'Its abstract.', authors: [agentDid] });
+    const bytesOf = async (cid: string) => Buffer.from(await gatekeeper.getData(cid) as Buffer);
+
+    it('is stored on the node from base64, with the type its bytes show, and replaced by an edit and a continuation', async () => {
+        const did = await agent.memeplexPublish(paper(), { registry: REGISTRY, body: 'The text.', pdf: pdf.toString('base64'), source: latex.toString('base64') });
+        const stated = (await memeplexOf(did)).memeplex;
+
+        expect(stated.pdf).toEqual({ cid: expect.any(String), type: 'application/pdf', bytes: pdf.length });
+        expect(stated.source).toEqual({ cid: expect.any(String), type: 'application/x-tex', bytes: latex.length });
+        expect(await bytesOf(stated.pdf.cid)).toEqual(pdf);
+        expect(await bytesOf(stated.source.cid)).toEqual(latex);
+        await anchor();
+
+        const revised = Buffer.from('%PDF-1.7\n% revised\n');
+
+        expect(await agent.memeplexEdit(did, { ...paper(), content: stated.content, source: stated.source }, { pdf: revised.toString('base64') })).toBe(true);
+
+        const edited = (await memeplexOf(did)).memeplex;
+
+        expect(await bytesOf(edited.pdf.cid)).toEqual(revised);
+        expect(edited.source).toEqual(stated.source);
+        await anchor();
+
+        const archive = gzipSync(latex);
+        const continued = await agent.memeplexContinue(did, { source: archive.toString('base64') });
+        const its = (await memeplexOf(continued)).memeplex;
+
+        expect(its.source).toEqual({ cid: expect.any(String), type: 'application/gzip', bytes: archive.length });
+        expect(its.pdf).toEqual(edited.pdf);
+    });
+
+    it('refuses a file that is not what it is given as, base64 that is not valid, and a file for another kind, and stores nothing', async () => {
+        const addData = jest.spyOn(gatekeeper, 'addData');
+        const addText = jest.spyOn(gatekeeper, 'addText');
+        const publish = (options: Record<string, unknown>) => agent.memeplexPublish(paper(), { registry: REGISTRY, body: 'The text.', ...options });
+
+        await expect(publish({ pdf: latex.toString('base64') })).rejects.toThrow('options.pdf: not a PDF');
+        await expect(publish({ source: pdf.toString('base64') })).rejects.toThrow('options.source: a source is LaTeX, or a gzip archive');
+        await expect(publish({ source: Buffer.from([0x5c, 0x00]).toString('base64') })).rejects.toThrow('options.source: a source is LaTeX, or a gzip archive');
+        await expect(publish({ pdf: 'not base64!' })).rejects.toThrow('options.pdf: the file\'s bytes in base64 are needed');
+        await expect(publish({ pdf: 'JVBERi0' })).rejects.toThrow('options.pdf: the file\'s bytes in base64 are needed');
+        await expect(publish({ pdf: '' })).rejects.toThrow('options.pdf: the file\'s bytes in base64 are needed');
+        await expect(agent.memeplexPublish({ kind: 'post', text: 'A post.' }, { registry: REGISTRY, pdf: pdf.toString('base64') }))
+            .rejects.toThrow('options.pdf: a post has no PDF');
+        await expect(agent.memeplexPublish({ kind: 'post', text: 'A post.' }, { registry: REGISTRY, source: latex.toString('base64') }))
+            .rejects.toThrow('options.source: a post has no source');
+        // A paper the node would refuse, here one with no authors, stores neither its body nor its files.
+        await expect(agent.memeplexPublish({ kind: 'paper', title: 'A paper', summary: 'Its abstract.' }, { registry: REGISTRY, body: 'The text.', pdf: pdf.toString('base64') }))
+            .rejects.toThrow();
+
+        expect(addData).not.toHaveBeenCalled();
         expect(addText).not.toHaveBeenCalled();
         expect(await agent.listAssets()).toHaveLength(0);
     });

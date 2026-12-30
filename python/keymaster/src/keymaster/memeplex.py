@@ -14,13 +14,14 @@ look for the head of its publication, which the indexer reports. Each refusal is
 
 from __future__ import annotations
 
+import base64
 from datetime import datetime, timedelta, timezone
 import re
 from typing import TYPE_CHECKING, Any
 
 from .errors import KeymasterError
 from .grant import GRANT_LINK_PREFIX, JS_WHITESPACE, anchored_on
-from .memeplex_documents import read_collection_or_why, read_feed_or_why
+from .memeplex_documents import PAPER_FILE_PROBLEM, paper_file_type, read_collection_or_why, read_feed_or_why
 from .memeplex_validate import (
     PERMITTED_REGISTRIES,
     action_for,
@@ -46,6 +47,11 @@ BODIES: dict[str, tuple[str, Any]] = {
 # What stands for the reference to a body while the object is checked,
 # before the body is stored.
 UNSTORED = "bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+# A paper's files, which options ``pdf`` and ``source`` carry as base64.
+PAPER_FILES = ("pdf", "source")
+# Standard base64 with its padding, and nothing else, so that both ports
+# read the same bytes from the same text.
+BASE64 = re.compile(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?")
 
 # Where a grant request is made, and how long it stays valid. A request is not
 # a publication: it need not be on a chain, and a wallet reads it once.
@@ -576,33 +582,59 @@ class Memeplex:
             raise _invalid_parameter(f"object.target: the node resolves no version of {target}")
         return {**fields, "targetVersion": version_id}
 
-    async def _with_body(self, fields: dict[str, Any], body: Any, check: Any) -> dict[str, Any]:
-        """The fields with ``body`` stored on the node and referred to as
-        ``content``: the Markdown text of a post or paper, or the JSON
-        document of a feed or a collection, stored exactly as given. A
-        document that breaks a rule of its kind is refused, since a reader
-        ignores it. ``check`` refuses what the operation would refuse, so
-        that nothing is stored for an object that would not be published:
-        what is stored is pinned, and nothing unpins it."""
-        if body is None:
+    async def _with_stored(self, fields: dict[str, Any], options: dict[str, Any], check: Any) -> dict[str, Any]:
+        """The fields with what the options carry stored on the node and
+        referred to: ``body`` as ``content``, the Markdown text of a post or
+        paper or the JSON document of a feed or a collection, stored exactly
+        as given; and a paper's ``pdf`` and ``source``, given as base64, as
+        ``pdf`` and ``source``, with the type their bytes show. A document
+        that breaks a rule of its kind is refused, since a reader ignores it,
+        and so is a file that is not what its option names. ``check`` refuses
+        what the operation would refuse, so that nothing is stored for an
+        object that would not be published: what is stored is pinned, and
+        nothing unpins it."""
+        body = options.get("body")
+        store: list[tuple[str, str, int, Any]] = []
+
+        if body is not None:
+            if not isinstance(body, str) or len(body) == 0:
+                raise _invalid_parameter(
+                    "options.body: the text of a post or paper, or the JSON document of a feed or collection, is needed"
+                )
+            if fields["kind"] not in BODIES:
+                raise _invalid_parameter(f"options.body: a {fields['kind']} has no body")
+
+            body_type, read = BODIES[fields["kind"]]
+            if read is not None:
+                problem = read(body).get("problem")
+                if problem is not None:
+                    raise _invalid_parameter(f"options.body: {problem}")
+            store.append(("content", body_type, len(body.encode("utf-8")), lambda text=body: self.gatekeeper.add_text(text)))
+
+        for file in PAPER_FILES:
+            given = options.get(file)
+            if given is None:
+                continue
+            if not isinstance(given, str) or given == "" or BASE64.fullmatch(given) is None:
+                raise _invalid_parameter(f"options.{file}: the file's bytes in base64 are needed")
+            if fields["kind"] != "paper":
+                raise _invalid_parameter(f"options.{file}: a {fields['kind']} has no {'PDF' if file == 'pdf' else 'source'}")
+
+            data = base64.b64decode(given, validate=True)
+            file_type = paper_file_type(file, data)
+            if file_type is None:
+                raise _invalid_parameter(f"options.{file}: {PAPER_FILE_PROBLEM[file]}")
+            store.append((file, file_type, len(data), lambda data=data: self.gatekeeper.add_data(data)))
+
+        if not store:
             return fields
-        if not isinstance(body, str) or len(body) == 0:
-            raise _invalid_parameter(
-                "options.body: the text of a post or paper, or the JSON document of a feed or collection, is needed"
-            )
-        if fields["kind"] not in BODIES:
-            raise _invalid_parameter(f"options.body: a {fields['kind']} has no body")
 
-        body_type, read = BODIES[fields["kind"]]
-        if read is not None:
-            problem = read(body).get("problem")
-            if problem is not None:
-                raise _invalid_parameter(f"options.body: {problem}")
-
-        size = len(body.encode("utf-8"))
-        await self._run(check({**fields, "content": {"cid": UNSTORED, "type": body_type, "bytes": size}}))
-        cid = await self.gatekeeper.add_text(body)
-        return {**fields, "content": {"cid": cid, "type": body_type, "bytes": size}}
+        placeholders = {field: {"cid": UNSTORED, "type": kind, "bytes": size} for field, kind, size, _ in store}
+        await self._run(check({**fields, **placeholders}))
+        stored = {}
+        for field, kind, size, add in store:
+            stored[field] = {"cid": await add(), "type": kind, "bytes": size}
+        return {**fields, **stored}
 
     async def request_grant(self, name: Any, options: Any = None) -> dict[str, Any]:
         """Creates a grant request as the identity: an asset on
@@ -636,7 +668,7 @@ class Memeplex:
         its own key on a registry. Returns the object's DID."""
         fields = self._fields(fields)
         options = options if isinstance(options, dict) else {}
-        grant, registry, body = options.get("grant"), options.get("registry"), options.get("body")
+        grant, registry = options.get("grant"), options.get("registry")
 
         if (grant is None) == (registry is None):
             raise _invalid_parameter("options: a grant or a registry is needed, and not both")
@@ -655,8 +687,8 @@ class Memeplex:
             await self._supported(read["registry"])
             if not allows(read, fields["kind"]):
                 raise _invalid_parameter(f"grant: {read['did']} does not allow a {fields['kind']}")
-            stated = await self._with_body(
-                await self._with_target_version(fields), body, lambda checked: client.check(read, checked),
+            stated = await self._with_stored(
+                await self._with_target_version(fields), options, lambda checked: client.check(read, checked),
             )
             published = await self._run(client.publish(read, stated))
         else:
@@ -666,8 +698,8 @@ class Memeplex:
                     f" ({', '.join(PERMITTED_REGISTRIES)})"
                 )
             await self._supported(registry)
-            stated = await self._with_body(
-                await self._with_target_version(fields), body, lambda checked: client.check_own(checked),
+            stated = await self._with_stored(
+                await self._with_target_version(fields), options, lambda checked: client.check_own(checked),
             )
             published = await self._run(client.publish_own(registry, stated))
 
@@ -709,10 +741,10 @@ class Memeplex:
 
         targeted = await self._with_target_version(fields, current)
         if grant:
-            stated = await self._with_body(targeted, options.get("body"), lambda checked: client.check(grant, checked, did))
+            stated = await self._with_stored(targeted, options, lambda checked: client.check(grant, checked, did))
             edited = await self._run(client.edit(did, grant, stated))
         else:
-            stated = await self._with_body(targeted, options.get("body"), lambda checked: client.check_own(checked, did))
+            stated = await self._with_stored(targeted, options, lambda checked: client.check_own(checked, did))
             edited = await self._run(client.edit_own(did, stated))
         return edited is not False
 
@@ -751,9 +783,7 @@ class Memeplex:
         ``status`` reports."""
         did = await self._lookup(identifier, "did")
         options = options if isinstance(options, dict) else {}
-        grant, version_id, changes, body = (
-            options.get("grant"), options.get("versionId"), options.get("changes"), options.get("body"),
-        )
+        grant, version_id, changes = options.get("grant"), options.get("versionId"), options.get("changes")
 
         if version_id is not None and (not isinstance(version_id, str) or version_id == ""):
             raise _invalid_parameter("options.versionId: a version ID is needed")
@@ -778,7 +808,7 @@ class Memeplex:
             at["grant"] = read
 
         # The version as it is, under the grant or key, before any change:
-        # the registry is the object's, and a body is stored only for a
+        # the registry is the object's, and a body or a file is stored only for a
         # continuation that would be created.
         unchanged = await self._run(client.check_continuation(did, at))
         if not unchanged:
@@ -786,10 +816,10 @@ class Memeplex:
         await self._supported(unchanged["registry"])
 
         # The version checked is the one continued, even if the object gains
-        # a version while a body is stored.
+        # a version while a body or a file is stored.
         checked = {**at, "version": unchanged["memeplex"]["continuesVersion"]}
-        stated = await self._with_body(
-            {"kind": unchanged["memeplex"]["kind"], **changed}, body,
+        stated = await self._with_stored(
+            {"kind": unchanged["memeplex"]["kind"], **changed}, options,
             lambda fields: client.check_continuation(did, checked, fields),
         )
         continued = await self._run(client.continue_at(did, checked, stated))

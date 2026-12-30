@@ -838,14 +838,22 @@ export interface MemeplexPublishOptions extends MemeplexIdentityOption {
     // A registry Memeplex permits: the object is published under the
     // identity's own key, with it as the author.
     registry?: string;
-    // The text of a post or a paper, in Markdown. It is stored on the node and
-    // the object's `content` refers to it.
+    // The text of a post or a paper, in Markdown, or the JSON document of a
+    // feed or a collection. It is stored on the node and the object's
+    // `content` refers to it.
     body?: string;
+    // A paper's PDF, and its source (LaTeX or a gzip archive), as the file's
+    // bytes in base64. Each is stored on the node and the paper's `pdf` or
+    // `source` refers to it, with the type its bytes show.
+    pdf?: string;
+    source?: string;
 }
 
 export interface MemeplexEditOptions extends MemeplexIdentityOption {
     // As for publishing.
     body?: string;
+    pdf?: string;
+    source?: string;
 }
 
 export type MemeplexWithdrawOptions = MemeplexIdentityOption;
@@ -864,8 +872,10 @@ export interface MemeplexContinueOptions extends MemeplexIdentityOption {
     // Fields that differ from the version continued. A field given as null
     // is removed. `author`, `kind` and `target` cannot change.
     changes?: Record<string, unknown>;
-    // As for publishing: replaces `content`.
+    // As for publishing: each replaces the reference it is stored for.
     body?: string;
+    pdf?: string;
+    source?: string;
 }
 
 // What a Memeplex indexer reports for an object (`GET /publications/:did`):

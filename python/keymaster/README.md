@@ -56,11 +56,11 @@ as another identity of the wallet without changing the current ID:
 | Command | Description |
 |---|---|
 | `memeplex-request-grant <name> [--registries <a,b>] [--actions <a,b>]` | Ask a user for a Memeplex grant to the current ID, with a link a wallet opens |
-| `memeplex-publish <file> (--grant <id> \| -r <registry>) [--body <file>]` | Publish a Memeplex object from a JSON file of its fields |
-| `memeplex-edit <id> <file> [--body <file>]` | Replace a Memeplex object the current ID holds |
+| `memeplex-publish <file> (--grant <id> \| -r <registry>) [--body <file>] [--pdf <file>] [--source <file>]` | Publish a Memeplex object from a JSON file of its fields |
+| `memeplex-edit <id> <file> [--body <file>] [--pdf <file>] [--source <file>]` | Replace a Memeplex object the current ID holds |
 | `memeplex-withdraw <id>` | Withdraw a Memeplex object the current ID holds |
 | `memeplex-hand-over <id> [grant]` | Hand an object to its author, or to the client of a grant from its author |
-| `memeplex-continue <id> [file] [--grant <id>] [--version-id <versionId>] [--body <file>]` | Continue a publication the current ID does not hold, with a new object |
+| `memeplex-continue <id> [file] [--grant <id>] [--version-id <versionId>] [--body <file>] [--pdf <file>] [--source <file>]` | Continue a publication the current ID does not hold, with a new object |
 | `memeplex-status <id>` | Show what the node's Memeplex indexer reports for an object |
 
 The library validates objects against the Memeplex schemas, which the package

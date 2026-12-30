@@ -14,7 +14,7 @@ import type { SessionStore } from './sessions.js';
 import type { Previews } from './pages.js';
 import { imageSize } from 'image-size';
 import type { Request, Response, NextFunction } from 'express';
-import { COLLECTION_LIMIT, KINDS, PERMITTED_REGISTRIES, actionFor, attribute, namedGrants, readCollectionOrWhy, readGrant } from '@didcid/memeplex';
+import { COLLECTION_LIMIT, KINDS, PAPER_FILE_PROBLEM, PERMITTED_REGISTRIES, actionFor, attribute, namedGrants, paperFileType, readCollectionOrWhy, readGrant } from '@didcid/memeplex';
 import type { ResolvedVersion } from '@didcid/memeplex';
 import { siteAddress, siteOf } from '@didcid/keymaster/grant';
 import { STORED_BYTES_HEADERS } from '@didcid/common/utils';
@@ -2446,34 +2446,6 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         return true;
     };
 
-    // What the bytes of a paper's file are, by the bytes themselves: a PDF
-    // begins as one does, and a source is an archive that begins as gzip does,
-    // or LaTeX, which is text. What a browser says a file is counts for nothing.
-    const fileType = (kind: unknown, data: Buffer): string | undefined => {
-        if (kind === 'pdf') {
-            return data.subarray(0, 5).toString('latin1') === '%PDF-' ? 'application/pdf' : undefined;
-        }
-        if (kind !== 'source') {
-            return undefined;
-        }
-        if (data[0] === 0x1f && data[1] === 0x8b) {
-            return 'application/gzip';
-        }
-        // A PDF may be text throughout, and is no source for being so.
-        if (data.subarray(0, 5).toString('latin1') === '%PDF-') {
-            return undefined;
-        }
-
-        try {
-            new TextDecoder('utf-8', { fatal: true }).decode(data);
-        }
-        catch {
-            return undefined;
-        }
-
-        return data.includes(0) ? undefined : 'application/x-tex';
-    };
-
     // A paper's PDF or its source, stored for the paper that will refer to it.
     // It is for a user who has granted the service, counted with their images,
     // and is theirs to publish for an hour: the reference the service gives
@@ -2496,10 +2468,10 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             return;
         }
 
-        const type = fileType(kind, req.body);
+        const type = paperFileType(kind, req.body);
 
         if (!type) {
-            refuse(400, kind === 'pdf' ? 'not a PDF' : 'a source is LaTeX, or a gzip archive');
+            refuse(400, PAPER_FILE_PROBLEM[kind]);
             return;
         }
 

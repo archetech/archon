@@ -254,11 +254,11 @@ It then uses `ARCHON_NODE_URL` and `ARCHON_PASSPHRASE` during setup, creates the
 | Grants | `publish-site <url>` | State the current ID's site, the `https` address where it can be found, on its DID document |
 | Grants | `unpublish-site` | Remove the current ID's site from its DID document |
 | Memeplex | `memeplex-request-grant <name> [--registries <a,b>] [--actions <a,b>]` | Ask a user for a Memeplex grant to the current ID, with a link a wallet opens |
-| Memeplex | `memeplex-publish <file> (--grant <id> \| -r <registry>) [--body <file>]` | Publish a Memeplex object from a JSON file of its fields |
-| Memeplex | `memeplex-edit <id> <file> [--body <file>]` | Replace a Memeplex object the current ID holds |
+| Memeplex | `memeplex-publish <file> (--grant <id> \| -r <registry>) [--body <file>] [--pdf <file>] [--source <file>]` | Publish a Memeplex object from a JSON file of its fields |
+| Memeplex | `memeplex-edit <id> <file> [--body <file>] [--pdf <file>] [--source <file>]` | Replace a Memeplex object the current ID holds |
 | Memeplex | `memeplex-withdraw <id>` | Withdraw a Memeplex object the current ID holds |
 | Memeplex | `memeplex-hand-over <id> [grant]` | Hand an object to its author, or to the client of a grant from its author |
-| Memeplex | `memeplex-continue <id> [file] [--grant <id>] [--version-id <versionId>] [--body <file>]` | Continue a publication the current ID does not hold, with a new object |
+| Memeplex | `memeplex-continue <id> [file] [--grant <id>] [--version-id <versionId>] [--body <file>] [--pdf <file>] [--source <file>]` | Continue a publication the current ID does not hold, with a new object |
 | Memeplex | `memeplex-status <id>` | Show what the node's Memeplex indexer reports for an object |
 | Polls | `create-poll-template` | Create poll template |
 | Polls | `create-poll <file>` | Create poll from file |
@@ -420,7 +420,7 @@ keymaster memeplex-continue did:cid:…head changes.json --grant did:cid:…gran
 keymaster memeplex-continue did:cid:…head                # under the author's own key
 ```
 
-Before anything is created, `memeplex-publish` checks that the object is valid under the Memeplex schemas, that the registry is one Memeplex permits (`BTC:mainnet`, `ZEC:mainnet`, `ETH:mainnet`, `SOL:mainnet-beta`), and, under a grant, that the grant is to the current ID, is not revoked, is anchored on its registry and allows the object's kind. A `--body` is stored only after those checks, and the object's `content` then refers to it: for a post or a paper it is Markdown, and for a feed or a collection it is the JSON document that holds the feed's lists or the collection's contents, which is refused if it breaks a rule of its kind.
+Before anything is created, `memeplex-publish` checks that the object is valid under the Memeplex schemas, that the registry is one Memeplex permits (`BTC:mainnet`, `ZEC:mainnet`, `ETH:mainnet`, `SOL:mainnet-beta`), and, under a grant, that the grant is to the current ID, is not revoked, is anchored on its registry and allows the object's kind. A `--body` is stored only after those checks, and the object's `content` then refers to it: for a post or a paper it is Markdown, and for a feed or a collection it is the JSON document that holds the feed's lists or the collection's contents, which is refused if it breaks a rule of its kind. A paper's `--pdf` and `--source` files are stored the same way and referred to as its `pdf` and `source`, with the type their bytes show: a PDF begins with `%PDF-`, and a source is a gzip archive or LaTeX (UTF-8 text). Through the Keymaster service, the files travel base64-encoded in the JSON request, so `ARCHON_KEYMASTER_JSON_LIMIT` (4 MB by default) bounds their combined size.
 
 `memeplex-edit`, `memeplex-withdraw` and `memeplex-hand-over` act on an object the current ID holds at its latest version: under its own key, or as the client of the grant the object names. An edit cannot change the object's `author`, `kind` or `target`. `memeplex-hand-over` with a grant gives the object to that grant's client, and the grant has to be from the object's author and on the object's registry.
 
