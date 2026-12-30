@@ -1847,7 +1847,7 @@ An identity can receive through a mediator instead of its own node: it publishes
 ## Which one to use
 
 - **Dmail** needs nothing but a node: the message is a vault on the node, and the notice tells the recipient's wallet where to look. It suits messages between Archon identities that may be read later and kept, with attachments. Who wrote to whom is public.
-- **DIDComm** needs a relay, and a recipient that has published an endpoint. It is a standard envelope, so it reaches DIDComm software outside Archon, and the message is not stored on any node, only in a mailbox until it is fetched. Cashu payments to a DID travel this way (chapter 8).
+- **DIDComm** needs a relay, and a recipient that has published an endpoint. It is a standard envelope, so it reaches DIDComm software outside Archon. The relay keeps the encrypted message in the recipient's mailbox on its node until the recipient acknowledges it (`ackDidComm`) or for seven days, while a dmail stays on the node as a vault for as long as it exists. Cashu payments to a DID travel this way (chapter 8).
 
 
 # 8. Payments: Lightning, L402 and Cashu
@@ -1985,14 +1985,14 @@ export default async function l402({ keymaster, stack, log }: Book) {
         const { token } = await wallet.payCashuRequest(challenge.cashu!, { max: most });
         paid = await fetch(url, { ...request, headers: { ...request.headers, 'x-cashu': token } });
     }
-    else {
+    else if (challenge.invoice) {
         // The invoice must be for the price, and the price within what Alice
         // allows, before anything is paid.
-        const decoded = await wallet.decodeLightningInvoice(challenge.invoice!);
+        const decoded = await wallet.decodeLightningInvoice(challenge.invoice);
         if (decoded.network !== 'bc' || decoded.amount !== `${challenge.amountSat} sats`) {
             throw new Error('The invoice does not match the price');
         }
-        const { paymentHash } = await wallet.payLightningInvoice(challenge.invoice!);
+        const { paymentHash } = await wallet.payLightningInvoice(challenge.invoice);
         const status = await wallet.checkLightningPayment(paymentHash);
         if (!status.paid || !status.preimage) {
             throw new Error('The payment did not complete');
@@ -2003,6 +2003,9 @@ export default async function l402({ keymaster, stack, log }: Book) {
             ...request,
             headers: { ...request.headers, authorization: `L402 ${challenge.macaroon}:${status.preimage}` },
         });
+    }
+    else {
+        throw new Error('The node asks for Cashu from a mint this wallet does not use, and offers no invoice');
     }
     log('Answer:', paid.status, await paid.json());
 }

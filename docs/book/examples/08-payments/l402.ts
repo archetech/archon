@@ -39,14 +39,14 @@ export default async function l402({ keymaster, stack, log }: Book) {
         const { token } = await wallet.payCashuRequest(challenge.cashu!, { max: most });
         paid = await fetch(url, { ...request, headers: { ...request.headers, 'x-cashu': token } });
     }
-    else {
+    else if (challenge.invoice) {
         // The invoice must be for the price, and the price within what Alice
         // allows, before anything is paid.
-        const decoded = await wallet.decodeLightningInvoice(challenge.invoice!);
+        const decoded = await wallet.decodeLightningInvoice(challenge.invoice);
         if (decoded.network !== 'bc' || decoded.amount !== `${challenge.amountSat} sats`) {
             throw new Error('The invoice does not match the price');
         }
-        const { paymentHash } = await wallet.payLightningInvoice(challenge.invoice!);
+        const { paymentHash } = await wallet.payLightningInvoice(challenge.invoice);
         const status = await wallet.checkLightningPayment(paymentHash);
         if (!status.paid || !status.preimage) {
             throw new Error('The payment did not complete');
@@ -57,6 +57,9 @@ export default async function l402({ keymaster, stack, log }: Book) {
             ...request,
             headers: { ...request.headers, authorization: `L402 ${challenge.macaroon}:${status.preimage}` },
         });
+    }
+    else {
+        throw new Error('The node asks for Cashu from a mint this wallet does not use, and offers no invoice');
     }
     log('Answer:', paid.status, await paid.json());
 }
