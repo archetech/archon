@@ -19,7 +19,7 @@ A node's Drawbridge can offer Lightning wallets, kept by the node's Lightning se
 - `checkLightningPayment(paymentHash)` says whether a payment completed, with its preimage, which proves it.
 - `getLightningBalance()` and `getLightningPayments()` read the wallet. `removeLightning()` deletes an empty, unpublished wallet; with `force` it forgets every wallet the identity holds, whatever they hold.
 - `publishLightning()` registers the identity's invoice key with the node, with a proof signed by the DID's key, and adds a `Lightning` service to the DID document, `<public address>/invoice/<DID suffix>`, where anyone can ask for an invoice to pay the identity. `unpublishLightning()` takes both out.
-- `zapLightning(recipient, amount, memo)` pays a DID that has published a Lightning service, or a Lightning address (`name@domain`). The node fetches an invoice from the recipient's endpoint and pays it only if it is for exactly the zap's amount and has not expired; otherwise the zap fails and nothing is paid.
+- `zapLightning(recipient, amount, memo)` pays a DID that has published a Lightning service, or a Lightning address (`name@domain`). The node fetches an invoice from the recipient's endpoint and pays it only if it is for exactly the zap's amount and has not expired, and, for a Lightning address, commits to the address's metadata as LUD-06 requires; otherwise the zap fails and nothing is paid.
 
 ```ts
 import type { Book } from '../book.js';

@@ -2,7 +2,7 @@ import express, { type Express } from 'express';
 import morgan from 'morgan';
 import pino from 'pino';
 import { secretFreeLogOptions } from '@didcid/mediator-kit/admin-requests';
-import { timingSafeEqual } from 'crypto';
+import { createHash, timingSafeEqual } from 'crypto';
 import { Counter, Gauge, collectDefaultMetrics, register } from 'prom-client';
 import { socksDispatcher } from 'fetch-socks';
 // Aliased rather than shadowing the global fetch, which the rest of this file
@@ -32,7 +32,10 @@ import type {
 // The recipient's endpoint writes the invoice a zap pays, so the node pays it
 // only when it is for exactly the zap's amount and has not expired. An invoice
 // for another network needs no check here: the node's wallet cannot pay one.
-export function zapInvoiceProblem(bolt11: string, sats: number, now: number): string | null {
+// For a Lightning address, `metadata` is the metadata string of its LNURL-pay
+// answer, and the invoice must commit to its SHA-256 as its description hash
+// (LUD-06).
+export function zapInvoiceProblem(bolt11: string, sats: number, now: number, metadata?: string): string | null {
     let decoded: ReturnType<typeof decodeBolt11>;
 
     try {
@@ -54,6 +57,10 @@ export function zapInvoiceProblem(bolt11: string, sats: number, now: number): st
 
     if (typeof created !== 'number' || typeof lifetime !== 'number' || (created + lifetime) * 1000 <= now) {
         return 'has expired';
+    }
+
+    if (metadata !== undefined && section('description_hash')?.value !== createHash('sha256').update(metadata, 'utf8').digest('hex')) {
+        return 'does not commit to the Lightning address\'s metadata';
     }
 
     return null;
@@ -887,6 +894,7 @@ export function createApp(deps: AppDeps): Express {
             }
 
             let paymentRequest: string;
+            let metadata: string | undefined;
             const isLud16 = did.includes('@') && !did.startsWith('did:');
 
             if (isLud16) {
@@ -924,6 +932,11 @@ export function createApp(deps: AppDeps): Express {
                     res.status(502).json({ error: 'No callback URL in Lightning Address response' });
                     return;
                 }
+                if (typeof lnurlData.metadata !== 'string') {
+                    res.status(502).json({ error: 'No metadata in Lightning Address response' });
+                    return;
+                }
+                metadata = lnurlData.metadata;
 
                 // The callback comes from the remote LNURL response, so it is
                 // attacker-influenced: hold the scheme line even though the
@@ -976,7 +989,7 @@ export function createApp(deps: AppDeps): Express {
                 paymentRequest = await invoiceFor(did, amount, memo);
             }
 
-            const problem = zapInvoiceProblem(paymentRequest, amount, deps.now ? deps.now() : Date.now());
+            const problem = zapInvoiceProblem(paymentRequest, amount, deps.now ? deps.now() : Date.now(), metadata);
             if (problem) {
                 res.status(502).json({ error: `The recipient's invoice ${problem}` });
                 return;
