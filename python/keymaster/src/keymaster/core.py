@@ -4186,9 +4186,10 @@ class Keymaster:
     async def decrypt_message(self, did: str) -> str:
         return await self._decrypt_resolved_message(await self.resolve_did(did))
 
-    async def _decrypt_resolved_message(self, msg_doc: dict[str, Any]) -> str:
+    # Decrypts as the identity named, or the current identity.
+    async def _decrypt_resolved_message(self, msg_doc: dict[str, Any], identity: str | None = None) -> str:
         wallet = await self._load_stored_wallet()
-        id_info = await self.fetch_id_info()
+        id_info = await self.fetch_id_info(identity)
         encrypted = (msg_doc.get("didDocumentData") or {}).get("encrypted") or (msg_doc.get("didDocumentData") or {})
         if not encrypted or "cipher_receiver" not in encrypted:
             raise KeymasterError("Invalid parameter: did not encrypted")
@@ -4219,8 +4220,8 @@ class Keymaster:
     async def decrypt_json(self, did: str) -> Any:
         return json.loads(await self.decrypt_message(did))
 
-    async def _decrypt_resolved_json(self, msg_doc: dict[str, Any]) -> Any:
-        return json.loads(await self._decrypt_resolved_message(msg_doc))
+    async def _decrypt_resolved_json(self, msg_doc: dict[str, Any], identity: str | None = None) -> Any:
+        return json.loads(await self._decrypt_resolved_message(msg_doc, identity))
 
     async def create_schema(self, schema: Any | None = None, options: dict[str, Any] | None = None) -> str:
         schema = DEFAULT_SCHEMA if schema is None else schema
@@ -5553,6 +5554,10 @@ class Keymaster:
         delay = options.get("delay", 1000)
         version_time = options.get("versionTime")
         version_sequence = options.get("versionSequence")
+        identity = options.get("identity")
+
+        if identity is not None and (not isinstance(identity, str) or identity == ""):
+            raise KeymasterError("Invalid parameter: identity")
 
         if version_time is not None and not self._is_rfc3339_date_time(version_time):
             raise KeymasterError("Invalid parameter: versionTime")
@@ -5580,7 +5585,7 @@ class Keymaster:
                 retries -= 1
                 await asyncio.sleep(delay / 1000)
 
-        wrapper = await self._decrypt_resolved_json(response_doc)
+        wrapper = await self._decrypt_resolved_json(response_doc, identity)
         if not isinstance(wrapper, dict) or "response" not in wrapper:
             raise KeymasterError("Invalid parameter: responseDID not a valid challenge response")
         response = deepcopy(wrapper["response"])
@@ -5626,7 +5631,7 @@ class Keymaster:
             if not vc_encrypted.get("cipher_hash") or vc_encrypted.get("cipher_hash") != vp_encrypted.get("cipher_hash"):
                 continue
 
-            vp = await self._decrypt_resolved_json(vp_doc)
+            vp = await self._decrypt_resolved_json(vp_doc, identity)
             if not isinstance(vp, dict) or not isinstance(vp.get("type"), list):
                 continue
 

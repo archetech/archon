@@ -1417,7 +1417,7 @@ export default class KeymasterClient implements KeymasterInterface {
         }
     }
 
-    async createChallenge(challenge: Challenge = {}, options: { registry?: string; validUntil?: string } = {}) {
+    async createChallenge(challenge: Challenge = {}, options: CreateAssetOptions = {}) {
         try {
             const response = await this.axios.post(`${this.API}/challenge`, { challenge, options });
             return response.data.did;

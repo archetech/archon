@@ -2137,9 +2137,10 @@ export default class Keymaster implements KeymasterInterface {
         return this.decryptResolvedMessage(await this.resolveDID(did));
     }
 
-    private async decryptResolvedMessage(msgDoc: DidCidDocument): Promise<string> {
+    // Decrypts as the identity named, or the current identity.
+    private async decryptResolvedMessage(msgDoc: DidCidDocument, identity?: string): Promise<string> {
         const wallet = await this.loadStoredWallet();
-        const id = await this.fetchIdInfo();
+        const id = await this.fetchIdInfo(identity);
 
         const asset = msgDoc.didDocumentData;
 
@@ -2183,8 +2184,8 @@ export default class Keymaster implements KeymasterInterface {
         return this.parseDecryptedJSON(await this.decryptMessage(did));
     }
 
-    private async decryptResolvedJSON(msgDoc: DidCidDocument): Promise<unknown> {
-        return this.parseDecryptedJSON(await this.decryptResolvedMessage(msgDoc));
+    private async decryptResolvedJSON(msgDoc: DidCidDocument, identity?: string): Promise<unknown> {
+        return this.parseDecryptedJSON(await this.decryptResolvedMessage(msgDoc, identity));
     }
 
     private parseDecryptedJSON(plaintext: string): unknown {
@@ -4469,7 +4470,11 @@ export default class Keymaster implements KeymasterInterface {
         options: VerifyResponseOptions = {}
     ): Promise<ChallengeResponse> {
         let { retries = 0, delay = 1000 } = options;
-        const { versionTime, versionSequence } = options;
+        const { versionTime, versionSequence, identity } = options;
+
+        if (identity !== undefined && (typeof identity !== 'string' || identity === '')) {
+            throw new InvalidParameterError('identity');
+        }
 
         if (versionTime !== undefined && !Keymaster.isRfc3339DateTime(versionTime)) {
             throw new InvalidParameterError('versionTime');
@@ -4507,7 +4512,7 @@ export default class Keymaster implements KeymasterInterface {
             throw new InvalidParameterError('responseDID does not resolve');
         }
 
-        const wrapper = await this.decryptResolvedJSON(responseDoc);
+        const wrapper = await this.decryptResolvedJSON(responseDoc, identity);
         if (typeof wrapper !== 'object' || !wrapper || !('response' in wrapper)) {
             throw new InvalidParameterError('responseDID not a valid challenge response');
         }
@@ -4560,7 +4565,7 @@ export default class Keymaster implements KeymasterInterface {
                 continue;
             }
 
-            const vp = await this.decryptResolvedJSON(vpDoc) as VerifiableCredential;
+            const vp = await this.decryptResolvedJSON(vpDoc, identity) as VerifiableCredential;
 
             if (!vp || typeof vp !== 'object' || !vp.type || !Array.isArray(vp.type)) {
                 continue;

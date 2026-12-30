@@ -67,6 +67,11 @@ export function createChallengeRouter(options: CreateKeymasterRouterOptions): ex
      *                   validUntil:
      *                     type: string
      *                     format: date-time
+     *                   controller:
+     *                     type: string
+     *                     description: >
+     *                       The wallet identity, by name or DID, that creates the challenge.
+     *                       Defaults to the current identity.
      *     responses:
      *       200:
      *         description: DID representing the newly created challenge.

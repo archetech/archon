@@ -141,6 +141,11 @@ export function createResponseRouter(options: CreateKeymasterRouterOptions): exp
      *                       Verify this version of the response DID. Requires `versionTime`, which must not precede the
      *                       selected version and still selects the context of the DIDs the response references. A version
      *                       the response does not have is an error.
+     *                   identity:
+     *                     type: string
+     *                     description: >
+     *                       The wallet identity, by name or DID, that created the challenge and decrypts the response.
+     *                       Defaults to the current identity, which every caller of a shared Keymaster shares.
      *     responses:
      *       200:
      *         description: The result of the verification process.

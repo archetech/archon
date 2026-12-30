@@ -348,7 +348,7 @@ export function createHeraldRoutes(ctx: HeraldContext): {
         if (!authHeader?.startsWith('Bearer ')) return null;
         const response = authHeader.slice(7);
         if (!response) return null;
-        const verify = await ctx.keymaster.verifyResponse(response, { retries: 10 });
+        const verify = await ctx.keymaster.verifyResponse(response, { identity: SERVICE_NAME, retries: 10 });
         if (!verify.match || !verify.responder) return null;
         return verify.responder;
     }
@@ -535,7 +535,7 @@ export function createHeraldRoutes(ctx: HeraldContext): {
     }
 
     async function loginUser(response: string): Promise<any> {
-        const verify = await ctx.keymaster.verifyResponse(response, { retries: 10 });
+        const verify = await ctx.keymaster.verifyResponse(response, { identity: SERVICE_NAME, retries: 10 });
 
         if (verify.match) {
             const challenge = verify.challenge;
@@ -582,10 +582,10 @@ export function createHeraldRoutes(ctx: HeraldContext): {
         return {
             async createChallenge(callback: string, description: string) {
                 // @ts-ignore - callback and description are carried in the challenge for the wallet
-                return ctx.keymaster.createChallenge({ callback, description });
+                return ctx.keymaster.createChallenge({ callback, description }, { controller: SERVICE_NAME });
             },
             async verifyResponse(response: string) {
-                const verify = await ctx.keymaster.verifyResponse(response, { retries: 10 });
+                const verify = await ctx.keymaster.verifyResponse(response, { identity: SERVICE_NAME, retries: 10 });
                 return { match: Boolean(verify.match), challenge: verify.challenge, responder: verify.responder };
             },
             async ensureUser(did: string) {
@@ -772,7 +772,7 @@ export function createHeraldRoutes(ctx: HeraldContext): {
             const challenge = await ctx.keymaster.createChallenge({
             // @ts-ignore
                 callback: `${PUBLIC_URL}/api/login`
-            });
+            }, { controller: SERVICE_NAME });
             req.session.challenge = challenge;
             const challengeURL = `${WALLET_URL}?challenge=${challenge}`;
 
