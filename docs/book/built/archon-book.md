@@ -25,6 +25,11 @@ This book walks a developer from an empty project to a working app on Archon. Ea
 
 An example is a TypeScript module whose default export is an async function. The function is given a Keymaster with a new, empty wallet, a way to make another one on the same node (a second user, or a second device), the node itself, and a `log` function; `examples/book.ts` describes them. A Python example is a script that reads its settings from the environment and prints what it shows. Under each example is the output it printed when the book was built, with DIDs, content identifiers, times and keys replaced by numbered placeholders such as `did:cid:…1`.
 
+To run the examples from a checkout of the repository, after `npm ci` and `npm run build`:
+
+- An example that runs in process, against an in-memory node: `NODE_OPTIONS=--experimental-vm-modules npx jest tests/book/examples.test.ts -t "03-identity/aliases.ts"`, naming the example's file under `examples/`. Without `-t` it runs them all.
+- An example listed in `tests/book/stack.json`, which needs running services: start the test stack with `(cd tests/cli-tests && ./generate_test_env.sh)`, `./start-node-ci cli typescript typescript` and `tests/book/start-stack.sh typescript typescript`, then run `npm run test:book-stack -- -t "08-payments/cashu.ts"`. The stack uses Docker and runs on this machine's ports, as CI runs it.
+
 ## License
 
 The text of this book is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The examples are licensed under the repository's MIT license, so code copied from the book into an app is under the same license as the code it calls.
@@ -295,7 +300,7 @@ Current identity put back: True
 The trade-off:
 
 - A library keeps the wallet in the app. The app has the wallet to itself, chooses where it is stored, and needs no service beside it. It must keep the wallet file and the passphrase safe.
-- A service is shared. It has one wallet with **one current identity, which every caller shares**: when one caller creates an identity or calls `setCurrentId`, the identity changes for every other caller too, including other apps on the same node, such as Herald, which signs its sign-in challenges as the current identity. An app on a shared service names the identity it acts as where a method takes one, and does not change the current identity. Changing it and putting it back, as the examples below do, is two requests, and another caller can act in between, so it is safe only on a service that nothing else is using at the time. Apps that each need their own current identity each use a service of their own, or the library.
+- A service is shared. It has one wallet with **one current identity, which every caller shares**: when one caller creates an identity or calls `setCurrentId`, the identity changes for every other caller too, including other apps on the same node, such as Herald. An app on a shared service names the identity it acts as where a method takes one, and does not change the current identity. Changing it and putting it back, as the examples above do, is two requests, and another caller can act in between, so it is safe only on a service that nothing else is using at the time. Apps that each need their own current identity each use a service of their own, or the library.
 
 A user's wallet in a browser or a phone is a Keymaster library too, with a browser store. That is where users' keys live; an app's Keymaster holds only the app's own.
 
@@ -754,7 +759,7 @@ export default async function webLogin({ keymaster, newKeymaster, log }: Book) {
     app.use(express.json());
 
     app.get('/challenge', async (req, res) => {
-        const challenge = await keymaster.createChallenge({ callback: `${base}/callback` });
+        const challenge = await keymaster.createChallenge({ callback: `${base}/callback`, description: 'Sign in to the example app' });
         const mark = randomBytes(32).toString('base64url');
         asked.set(mark, challenge);
         res.cookie('asked', mark, { httpOnly: true, sameSite: 'strict' });
@@ -894,7 +899,11 @@ Signed in as Alice: true
 Again with the same challenge: 401
 ```
 
+Those checks cover a stranger answering the user's challenge. They do not cover a challenge relayed to the user. Someone opens the app's `/challenge` in their own browser, which gets the cookie, and sends the link or QR code to Alice. If Alice's wallet answers it, the app records Alice as the responder, and the other browser, which asked, confirms Alice and is signed in as her. The wallet shows the callback, but it is the real app's address, so nothing there gives the relay away. This is a limit of any sign-in that a second device answers, not of this app. Three things reduce it: tell users to answer only a sign-in they started themselves; give the challenge a `description`, which the wallet shows, saying what answering does, as the example does; and give it a short `validUntil` instead of the default hour, so a relayed challenge has little time to be answered.
+
 A production app adds what the example leaves out for length:
+
+- **HTTPS.** The example runs on `127.0.0.1` over plain HTTP. A real app is served over HTTPS and sets its cookies with `secure`, so the browser never sends the session over an unencrypted connection.
 
 - **Limits.** `/challenge` creates an asset on the node for every request, and `/callback` waits for a response to arrive, so both need a rate limit.
 - **Expiry.** Drop challenges and answers that are older than the challenge's `validUntil`.
@@ -1190,7 +1199,7 @@ It then assigns the kept credentials to the requests, one each, by schema and is
 
 What it does not check: a credential's `validFrom` and `validUntil`, and the claims themselves. A verifier that cares reads them from `vps`.
 
-Two things follow from Keymaster doing this as the current identity. The challenge is created by the current identity and the response is encrypted to it, so `verifyResponse` works only while that identity is current. On a shared Keymaster service, whose current identity every caller shares (chapter 2), the verifier names nothing and relies on nobody else changing it. And a challenge and a response are created to expire an hour later, after which a node may remove them, so a verifier keeps the result of a check, not the response's DID.
+Two things follow. The challenge is created by an identity of the verifier's and the response is encrypted to it, so `verifyResponse` has to decrypt it as that same identity. By default both calls act as the current identity; on a shared Keymaster service, whose current identity every caller shares (chapter 2), a verifier names its identity instead, as `controller` in `createChallenge`'s options and `identity` in `verifyResponse`'s, so that another caller changing the current identity in between does not break the check. Chapter 12's apps do this. And a challenge and a response are created to expire an hour later, after which a node may remove them, so a verifier keeps the result of a check, not the response's DID.
 
 ## Updating and revoking
 
@@ -1952,6 +1961,12 @@ import type { Book } from '../book.js';
 // and pays the price with Cashu if the node takes it, or with Lightning.
 // Alice's wallet has a Lightning wallet and the paid node's mint, added with
 // addCashuMint and funded.
+// Lightning payments not settled yet, by payment hash, with the macaroon each
+// one pays for. The app checks them again later, and a payment that has
+// succeeded by then, with this macaroon, is still a credential for the
+// request. A real app keeps these where they survive a restart.
+export const pendingPayments = new Map<string, string>();
+
 export default async function l402({ keymaster, stack, log }: Book) {
     const wallet = keymaster;
     const most = 10;
@@ -2000,10 +2015,23 @@ export default async function l402({ keymaster, stack, log }: Book) {
         if (!decoded.expires || Date.parse(decoded.expires) <= Date.now()) {
             throw new Error('The invoice has expired or states no expiry');
         }
+        // A payment can stay pending while it finds a route, and a pending
+        // payment can still succeed, so the app checks until it settles. It
+        // keeps the macaroon with the payment hash before paying, so that a
+        // payment still pending when it stops checking can be used later.
         const { paymentHash } = await wallet.payLightningInvoice(challenge.invoice);
-        const status = await wallet.checkLightningPayment(paymentHash);
+        pendingPayments.set(paymentHash, challenge.macaroon!);
+        let status = await wallet.checkLightningPayment(paymentHash);
+        for (let check = 1; check < 30 && status.status === 'pending'; check++) {
+            await new Promise(resolve => setTimeout(resolve, 2000));
+            status = await wallet.checkLightningPayment(paymentHash);
+        }
+        if (status.status === 'pending') {
+            throw new Error('The payment is still pending; check it again later');
+        }
+        pendingPayments.delete(paymentHash);
         if (!status.paid || !status.preimage) {
-            throw new Error('The payment did not complete');
+            throw new Error('The payment failed');
         }
         // The macaroon and the preimage together are the credential. The app
         // keeps them to reuse until the macaroon expires, and never logs them.
@@ -2746,7 +2774,7 @@ An agent can also have a name, as a user does: an address `name@domain` from a n
   "mcpServers": {
     "archon": {
       "command": "npx",
-      "args": ["-y", "@didcid/mcp-server"],
+      "args": ["-y", "@didcid/mcp-server@0.7.0"],
       "env": {
         "ARCHON_NODE_URL": "https://archon.technology",
         "ARCHON_WALLET_PATH": "/home/agent/.archon/wallet.json",
@@ -2756,6 +2784,8 @@ An agent can also have a name, as a user does: an address `name@domain` from a n
   }
 }
 ```
+
+The configuration names a version of the package. Without one, `npx` fetches and runs whatever was published last, in a process that is given the wallet and its passphrase; with one, the agent runs the version its operator chose, and an upgrade is a change someone makes on purpose.
 
 It reads these settings:
 
@@ -2987,7 +3017,7 @@ node-runner (`./setup-node`) is a web app for running the full stack: it edits `
 
 The Keymaster service has one wallet, which holds the node's identity (`ARCHON_NODE_ID`) among others, and that wallet has one current identity, which every caller of the service shares and any caller can change. A service that signs as an identity of its own, and an app that runs one, should not change the shared current identity, because another caller can change it back in between. Memepool keeps its key in a wallet of its own (`data/memepool/wallet.json`) for this reason.
 
-Herald uses the node's Keymaster service by default (`ARCHON_HERALD_KEYMASTER_URL`): its identity, `ARCHON_HERALD_NAME`, is one of the identities in the node's wallet, and Herald names it when it creates and verifies sign-in challenges and issues name credentials. Herald can have a wallet of its own instead: set the URL empty and give it a passphrase, and it keeps its wallet in `data/herald/wallet.json`:
+Herald uses the node's Keymaster service by default (`ARCHON_HERALD_KEYMASTER_URL`): its identity, `ARCHON_HERALD_NAME`, is one of the identities in the node's wallet, and Herald names it when it creates and verifies sign-in challenges. Herald can have a wallet of its own instead: set the URL empty and give it a passphrase, and it keeps its wallet in `data/herald/wallet.json`:
 
 ```env
 ARCHON_HERALD_KEYMASTER_URL=
@@ -3001,12 +3031,19 @@ Switching an existing Herald to a wallet of its own gives it a new identity, and
 What a node cannot get back from anywhere else:
 
 - **The node's wallet,** `data/wallet.json`, encrypted with `ARCHON_PASSPHRASE`. Its recovery phrase recovers its keys (`./archon show-mnemonic` shows it), and `./archon backup-wallet-did` stores the rest of the wallet on the node, encrypted to the phrase, as chapter 3 describes. Keep the phrase offline. The same goes for every service with a wallet of its own: Herald's in `data/herald/` and Memepool's in `data/memepool/`.
-- **Lightning,** `data/cln-mainnet/`: channels and funds. Losing it loses the funds.
-- **The Cashu mint,** `data/cashu-mint/`: without its seed and database the mint cannot honour the ecash it issued.
+- **Lightning,** `data/cln-mainnet/`: channels and funds. Losing it loses the funds. Restoring an old copy can lose them too (below).
+- **The Cashu mint,** `data/cashu-mint/`: without its seed and database the mint cannot honour the ecash it issued. Restoring an old copy can redeem ecash twice (below).
 - **The Tor hidden service keys,** `data/tor-drawbridge/`: without them the node gets a new onion address, and every DID document that names the old one points nowhere.
 - **DIDs on `local`,** which only this node has.
 
-The rest can be rebuilt. The Gatekeeper's database comes back from peers for `hyperswarm` and from the chains for anchored DIDs; [Recovery](../../recovery.md) describes the procedure, which needs a node identity the wallet has never used, because the Keymaster service waits until the node's identity resolves. Back up all of `./data/` anyway: a restore from a backup is faster than a resync.
+The rest can be rebuilt. The Gatekeeper's database comes back from peers for `hyperswarm` and from the chains for anchored DIDs; [Recovery](../../recovery.md) describes the procedure, which needs a node identity the wallet has never used, because the Keymaster service waits until the node's identity resolves. Backing up the rest of `./data/` too is worthwhile, since restoring the Gatekeeper's data is faster than a resync.
+
+Two of these must never be restored from an older copy over a node that has run since, as a shortcut or to undo an upgrade:
+
+- **Lightning's database,** `data/cln-mainnet/lightningd.sqlite3`. Each channel payment revokes the channel's previous state. A node restored from an older database can broadcast a revoked state, and the peer can then claim the whole channel. Core Lightning's [backup guide](https://docs.corelightning.org/docs/backup) discourages snapshots of the database for this reason.
+- **The mint's database,** `data/cashu-mint/cdk-mintd.sqlite`. It records which ecash has been spent. An older copy lacks the spends made since, so the mint would redeem that ecash again, paying out from the node's Lightning funds.
+
+Copy either one only while its service is stopped (`docker compose stop cln-mainnet-node`, `docker compose stop cashu-mint`), because a copy taken while it writes can be corrupt; for the Lightning database, check the copy with `echo 'PRAGMA integrity_check;' | sqlite3 <copy>`, which prints `ok`. A copy is a record of that moment, safe to restore only to a node that has done nothing since. For Lightning, also keep `data/cln-mainnet/bitcoin/hsm_secret`, which holds the on-chain funds and does not change, and `data/cln-mainnet/bitcoin/emergency.recover`, which changes whenever a channel is opened. If the database is lost and only an older copy remains, do not start the node with that copy: start it with `hsm_secret` and `emergency.recover` alone and run `lightning-cli emergencyrecover`, which asks each peer to close its channel; Core Lightning's [recovery guide](https://docs.corelightning.org/docs/recovery) calls this a last resort, since it depends on the peers. The [deployment guide](../../deployment.md) has the details.
 
 ## Monitoring
 
@@ -3027,11 +3064,11 @@ The `@didcid/*` packages an app uses carry versions of their own, published with
 
 **At the end of this chapter** you have three complete apps to start from: a community that admits members with a credential, an API that charges in ecash for each call, and a site that publishes on Memeplex for its users.
 
-**Needs:** chapters 4 to 9. The paid API needs a node with a Cashu mint, such as the test stack (chapter 2).
+**Needs:** chapters 4 to 9. The paid API needs a node with a Cashu mint, such as the test stack the book's examples run against (see [Reading the examples](README.md#reading-the-examples)).
 
 **Examples:** `community.ts` in `examples/12-community/` and `site.ts` in `examples/12-publishing/`, run in-process; `paid-api.ts` in `examples/12-paid-api/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does.
 
-Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates a challenge and `identity` when it checks the answer, so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11).
+Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates a challenge, `identity` when it checks the answer and the identity's name when it adds a mint and receives ecash, so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11). Other calls take no identity and act as the current one, such as `createVault` and `encryptJSON`, whose `controller` option names the asset's controller but not the key they encrypt with; an app that uses them on a shared service is exposed to another caller changing the current identity, which is why each app here has a wallet of its own.
 
 ## A credential-gated community
 
@@ -3285,11 +3322,13 @@ Alice reads in her old session: refused (members only)
 Alice reads the new vault directly: refused (Keymaster: No access to vault)
 ```
 
+The example keeps its sessions, its pending challenges and the credential it issued to each member in memory, so a restart signs everyone out and leaves it unable to expel anyone, since it no longer knows which credential to revoke. A community that keeps running stores them, and the vault's DID, where they survive a restart. It also inherits chapter 4's limit on sign-in: a challenge relayed to a member can be answered by them for someone else.
+
 ## A paid API
 
 The API signs its caller in once, with a challenge (chapter 4), and gives it a bearer token. Each call without payment is answered `402` with a Cashu payment request (chapter 8) for the price, single use and from the API's mint only. The caller reads the request, pays at most what it agreed to with `payCashuRequest`, and calls again with the token in a header.
 
-The API redeems the token with `receiveCashu` before it answers. Redeeming is the check: the mint refuses a token already spent, and Keymaster refuses one from a mint the API's wallet has not added. What reached the balance must cover the price, after any fee the mint takes for redeeming; ecash redeemed for a call that is then refused stays with the API. The answer goes back as an asset encrypted to the caller (chapter 6), so only the caller and the API can read it.
+The API redeems the token with `receiveCashu` before it answers. Redeeming is the check: the mint refuses a token already spent, and Keymaster refuses one from a mint the API's wallet has not added. What reached the balance must cover the price, after any fee the mint takes for redeeming; ecash redeemed for a call that is then refused stays with the API. The answer goes back as an asset encrypted to the caller (chapter 6), so only the caller and the API can read it. The API encrypts it before redeeming the token, because encrypting creates an asset on the node, and if that failed after the redemption the caller would have paid for nothing.
 
 ```ts
 import { randomBytes } from 'node:crypto';
@@ -3314,7 +3353,7 @@ const PRICE = 5;
 
 export async function startApi(keymaster: Keymaster) {
     await keymaster.createId(NAME);
-    const { url: mint } = await keymaster.addCashu();
+    const { url: mint } = await keymaster.addCashu(NAME);
 
     // Challenges not answered yet, and bearer tokens, each with when it ends.
     // Both are pruned whenever one is added, so unanswered challenges and
@@ -3394,11 +3433,16 @@ export async function startApi(keymaster: Keymaster) {
             return;
         }
 
+        // The answer is prepared, and encrypted to the caller, before the
+        // token is redeemed, so that a failure here costs the caller nothing.
+        const answer = { place: req.body?.place, forecast: 'Light rain in the afternoon.' };
+        const encrypted = await keymaster.encryptJSON(answer, session.did);
+
         // Redeeming the token checks with the mint that it is unspent, and
         // what reached the balance has to cover the price.
         let received;
         try {
-            received = await keymaster.receiveCashu(payment);
+            received = await keymaster.receiveCashu(payment, NAME);
         }
         catch (error) {
             res.status(402).json({ error: `payment refused: ${(error as Error).message}` });
@@ -3409,8 +3453,7 @@ export async function startApi(keymaster: Keymaster) {
             return;
         }
 
-        const answer = { place: req.body?.place, forecast: 'Light rain in the afternoon.' };
-        res.json({ answer: await keymaster.encryptJSON(answer, session.did) });
+        res.json({ answer: encrypted });
     });
 
     const server = app.listen(0, '127.0.0.1');

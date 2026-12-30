@@ -4,11 +4,11 @@
 
 **At the end of this chapter** you have three complete apps to start from: a community that admits members with a credential, an API that charges in ecash for each call, and a site that publishes on Memeplex for its users.
 
-**Needs:** chapters 4 to 9. The paid API needs a node with a Cashu mint, such as the test stack (chapter 2).
+**Needs:** chapters 4 to 9. The paid API needs a node with a Cashu mint, such as the test stack the book's examples run against (see [Reading the examples](README.md#reading-the-examples)).
 
 **Examples:** `community.ts` in `examples/12-community/` and `site.ts` in `examples/12-publishing/`, run in-process; `paid-api.ts` in `examples/12-paid-api/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does.
 
-Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates a challenge and `identity` when it checks the answer, so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11).
+Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates a challenge, `identity` when it checks the answer and the identity's name when it adds a mint and receives ecash, so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11). Other calls take no identity and act as the current one, such as `createVault` and `encryptJSON`, whose `controller` option names the asset's controller but not the key they encrypt with; an app that uses them on a shared service is exposed to another caller changing the current identity, which is why each app here has a wallet of its own.
 
 ## A credential-gated community
 
@@ -262,11 +262,13 @@ Alice reads in her old session: refused (members only)
 Alice reads the new vault directly: refused (Keymaster: No access to vault)
 ```
 
+The example keeps its sessions, its pending challenges and the credential it issued to each member in memory, so a restart signs everyone out and leaves it unable to expel anyone, since it no longer knows which credential to revoke. A community that keeps running stores them, and the vault's DID, where they survive a restart. It also inherits chapter 4's limit on sign-in: a challenge relayed to a member can be answered by them for someone else.
+
 ## A paid API
 
 The API signs its caller in once, with a challenge (chapter 4), and gives it a bearer token. Each call without payment is answered `402` with a Cashu payment request (chapter 8) for the price, single use and from the API's mint only. The caller reads the request, pays at most what it agreed to with `payCashuRequest`, and calls again with the token in a header.
 
-The API redeems the token with `receiveCashu` before it answers. Redeeming is the check: the mint refuses a token already spent, and Keymaster refuses one from a mint the API's wallet has not added. What reached the balance must cover the price, after any fee the mint takes for redeeming; ecash redeemed for a call that is then refused stays with the API. The answer goes back as an asset encrypted to the caller (chapter 6), so only the caller and the API can read it.
+The API redeems the token with `receiveCashu` before it answers. Redeeming is the check: the mint refuses a token already spent, and Keymaster refuses one from a mint the API's wallet has not added. What reached the balance must cover the price, after any fee the mint takes for redeeming; ecash redeemed for a call that is then refused stays with the API. The answer goes back as an asset encrypted to the caller (chapter 6), so only the caller and the API can read it. The API encrypts it before redeeming the token, because encrypting creates an asset on the node, and if that failed after the redemption the caller would have paid for nothing.
 
 ```ts
 import { randomBytes } from 'node:crypto';
@@ -291,7 +293,7 @@ const PRICE = 5;
 
 export async function startApi(keymaster: Keymaster) {
     await keymaster.createId(NAME);
-    const { url: mint } = await keymaster.addCashu();
+    const { url: mint } = await keymaster.addCashu(NAME);
 
     // Challenges not answered yet, and bearer tokens, each with when it ends.
     // Both are pruned whenever one is added, so unanswered challenges and
@@ -371,11 +373,16 @@ export async function startApi(keymaster: Keymaster) {
             return;
         }
 
+        // The answer is prepared, and encrypted to the caller, before the
+        // token is redeemed, so that a failure here costs the caller nothing.
+        const answer = { place: req.body?.place, forecast: 'Light rain in the afternoon.' };
+        const encrypted = await keymaster.encryptJSON(answer, session.did);
+
         // Redeeming the token checks with the mint that it is unspent, and
         // what reached the balance has to cover the price.
         let received;
         try {
-            received = await keymaster.receiveCashu(payment);
+            received = await keymaster.receiveCashu(payment, NAME);
         }
         catch (error) {
             res.status(402).json({ error: `payment refused: ${(error as Error).message}` });
@@ -386,8 +393,7 @@ export async function startApi(keymaster: Keymaster) {
             return;
         }
 
-        const answer = { place: req.body?.place, forecast: 'Light rain in the afternoon.' };
-        res.json({ answer: await keymaster.encryptJSON(answer, session.did) });
+        res.json({ answer: encrypted });
     });
 
     const server = app.listen(0, '127.0.0.1');

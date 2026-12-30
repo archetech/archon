@@ -99,7 +99,7 @@ An agent can also have a name, as a user does: an address `name@domain` from a n
   "mcpServers": {
     "archon": {
       "command": "npx",
-      "args": ["-y", "@didcid/mcp-server"],
+      "args": ["-y", "@didcid/mcp-server@0.7.0"],
       "env": {
         "ARCHON_NODE_URL": "https://archon.technology",
         "ARCHON_WALLET_PATH": "/home/agent/.archon/wallet.json",
@@ -109,6 +109,8 @@ An agent can also have a name, as a user does: an address `name@domain` from a n
   }
 }
 ```
+
+The configuration names a version of the package. Without one, `npx` fetches and runs whatever was published last, in a process that is given the wallet and its passphrase; with one, the agent runs the version its operator chose, and an upgrade is a change someone makes on purpose.
 
 It reads these settings:
 

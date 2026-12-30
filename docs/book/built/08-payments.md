@@ -102,6 +102,12 @@ import type { Book } from '../book.js';
 // and pays the price with Cashu if the node takes it, or with Lightning.
 // Alice's wallet has a Lightning wallet and the paid node's mint, added with
 // addCashuMint and funded.
+// Lightning payments not settled yet, by payment hash, with the macaroon each
+// one pays for. The app checks them again later, and a payment that has
+// succeeded by then, with this macaroon, is still a credential for the
+// request. A real app keeps these where they survive a restart.
+export const pendingPayments = new Map<string, string>();
+
 export default async function l402({ keymaster, stack, log }: Book) {
     const wallet = keymaster;
     const most = 10;
@@ -150,10 +156,23 @@ export default async function l402({ keymaster, stack, log }: Book) {
         if (!decoded.expires || Date.parse(decoded.expires) <= Date.now()) {
             throw new Error('The invoice has expired or states no expiry');
         }
+        // A payment can stay pending while it finds a route, and a pending
+        // payment can still succeed, so the app checks until it settles. It
+        // keeps the macaroon with the payment hash before paying, so that a
+        // payment still pending when it stops checking can be used later.
         const { paymentHash } = await wallet.payLightningInvoice(challenge.invoice);
-        const status = await wallet.checkLightningPayment(paymentHash);
+        pendingPayments.set(paymentHash, challenge.macaroon!);
+        let status = await wallet.checkLightningPayment(paymentHash);
+        for (let check = 1; check < 30 && status.status === 'pending'; check++) {
+            await new Promise(resolve => setTimeout(resolve, 2000));
+            status = await wallet.checkLightningPayment(paymentHash);
+        }
+        if (status.status === 'pending') {
+            throw new Error('The payment is still pending; check it again later');
+        }
+        pendingPayments.delete(paymentHash);
         if (!status.paid || !status.preimage) {
-            throw new Error('The payment did not complete');
+            throw new Error('The payment failed');
         }
         // The macaroon and the preimage together are the credential. The app
         // keeps them to reuse until the macaroon expires, and never logs them.

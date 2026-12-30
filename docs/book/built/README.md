@@ -25,6 +25,11 @@ This book walks a developer from an empty project to a working app on Archon. Ea
 
 An example is a TypeScript module whose default export is an async function. The function is given a Keymaster with a new, empty wallet, a way to make another one on the same node (a second user, or a second device), the node itself, and a `log` function; `examples/book.ts` describes them. A Python example is a script that reads its settings from the environment and prints what it shows. Under each example is the output it printed when the book was built, with DIDs, content identifiers, times and keys replaced by numbered placeholders such as `did:cid:…1`.
 
+To run the examples from a checkout of the repository, after `npm ci` and `npm run build`:
+
+- An example that runs in process, against an in-memory node: `NODE_OPTIONS=--experimental-vm-modules npx jest tests/book/examples.test.ts -t "03-identity/aliases.ts"`, naming the example's file under `examples/`. Without `-t` it runs them all.
+- An example listed in `tests/book/stack.json`, which needs running services: start the test stack with `(cd tests/cli-tests && ./generate_test_env.sh)`, `./start-node-ci cli typescript typescript` and `tests/book/start-stack.sh typescript typescript`, then run `npm run test:book-stack -- -t "08-payments/cashu.ts"`. The stack uses Docker and runs on this machine's ports, as CI runs it.
+
 ## License
 
 The text of this book is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The examples are licensed under the repository's MIT license, so code copied from the book into an app is under the same license as the code it calls.

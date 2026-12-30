@@ -100,7 +100,7 @@ node-runner (`./setup-node`) is a web app for running the full stack: it edits `
 
 The Keymaster service has one wallet, which holds the node's identity (`ARCHON_NODE_ID`) among others, and that wallet has one current identity, which every caller of the service shares and any caller can change. A service that signs as an identity of its own, and an app that runs one, should not change the shared current identity, because another caller can change it back in between. Memepool keeps its key in a wallet of its own (`data/memepool/wallet.json`) for this reason.
 
-Herald uses the node's Keymaster service by default (`ARCHON_HERALD_KEYMASTER_URL`): its identity, `ARCHON_HERALD_NAME`, is one of the identities in the node's wallet, and Herald names it when it creates and verifies sign-in challenges and issues name credentials. Herald can have a wallet of its own instead: set the URL empty and give it a passphrase, and it keeps its wallet in `data/herald/wallet.json`:
+Herald uses the node's Keymaster service by default (`ARCHON_HERALD_KEYMASTER_URL`): its identity, `ARCHON_HERALD_NAME`, is one of the identities in the node's wallet, and Herald names it when it creates and verifies sign-in challenges. Herald can have a wallet of its own instead: set the URL empty and give it a passphrase, and it keeps its wallet in `data/herald/wallet.json`:
 
 ```env
 ARCHON_HERALD_KEYMASTER_URL=
@@ -114,12 +114,19 @@ Switching an existing Herald to a wallet of its own gives it a new identity, and
 What a node cannot get back from anywhere else:
 
 - **The node's wallet,** `data/wallet.json`, encrypted with `ARCHON_PASSPHRASE`. Its recovery phrase recovers its keys (`./archon show-mnemonic` shows it), and `./archon backup-wallet-did` stores the rest of the wallet on the node, encrypted to the phrase, as chapter 3 describes. Keep the phrase offline. The same goes for every service with a wallet of its own: Herald's in `data/herald/` and Memepool's in `data/memepool/`.
-- **Lightning,** `data/cln-mainnet/`: channels and funds. Losing it loses the funds.
-- **The Cashu mint,** `data/cashu-mint/`: without its seed and database the mint cannot honour the ecash it issued.
+- **Lightning,** `data/cln-mainnet/`: channels and funds. Losing it loses the funds. Restoring an old copy can lose them too (below).
+- **The Cashu mint,** `data/cashu-mint/`: without its seed and database the mint cannot honour the ecash it issued. Restoring an old copy can redeem ecash twice (below).
 - **The Tor hidden service keys,** `data/tor-drawbridge/`: without them the node gets a new onion address, and every DID document that names the old one points nowhere.
 - **DIDs on `local`,** which only this node has.
 
-The rest can be rebuilt. The Gatekeeper's database comes back from peers for `hyperswarm` and from the chains for anchored DIDs; [Recovery](../../recovery.md) describes the procedure, which needs a node identity the wallet has never used, because the Keymaster service waits until the node's identity resolves. Back up all of `./data/` anyway: a restore from a backup is faster than a resync.
+The rest can be rebuilt. The Gatekeeper's database comes back from peers for `hyperswarm` and from the chains for anchored DIDs; [Recovery](../../recovery.md) describes the procedure, which needs a node identity the wallet has never used, because the Keymaster service waits until the node's identity resolves. Backing up the rest of `./data/` too is worthwhile, since restoring the Gatekeeper's data is faster than a resync.
+
+Two of these must never be restored from an older copy over a node that has run since, as a shortcut or to undo an upgrade:
+
+- **Lightning's database,** `data/cln-mainnet/lightningd.sqlite3`. Each channel payment revokes the channel's previous state. A node restored from an older database can broadcast a revoked state, and the peer can then claim the whole channel. Core Lightning's [backup guide](https://docs.corelightning.org/docs/backup) discourages snapshots of the database for this reason.
+- **The mint's database,** `data/cashu-mint/cdk-mintd.sqlite`. It records which ecash has been spent. An older copy lacks the spends made since, so the mint would redeem that ecash again, paying out from the node's Lightning funds.
+
+Copy either one only while its service is stopped (`docker compose stop cln-mainnet-node`, `docker compose stop cashu-mint`), because a copy taken while it writes can be corrupt; for the Lightning database, check the copy with `echo 'PRAGMA integrity_check;' | sqlite3 <copy>`, which prints `ok`. A copy is a record of that moment, safe to restore only to a node that has done nothing since. For Lightning, also keep `data/cln-mainnet/bitcoin/hsm_secret`, which holds the on-chain funds and does not change, and `data/cln-mainnet/bitcoin/emergency.recover`, which changes whenever a channel is opened. If the database is lost and only an older copy remains, do not start the node with that copy: start it with `hsm_secret` and `emergency.recover` alone and run `lightning-cli emergencyrecover`, which asks each peer to close its channel; Core Lightning's [recovery guide](https://docs.corelightning.org/docs/recovery) calls this a last resort, since it depends on the peers. The [deployment guide](../../deployment.md) has the details.
 
 ## Monitoring
 

@@ -20,7 +20,7 @@ const PRICE = 5;
 
 export async function startApi(keymaster: Keymaster) {
     await keymaster.createId(NAME);
-    const { url: mint } = await keymaster.addCashu();
+    const { url: mint } = await keymaster.addCashu(NAME);
 
     // Challenges not answered yet, and bearer tokens, each with when it ends.
     // Both are pruned whenever one is added, so unanswered challenges and
@@ -100,11 +100,16 @@ export async function startApi(keymaster: Keymaster) {
             return;
         }
 
+        // The answer is prepared, and encrypted to the caller, before the
+        // token is redeemed, so that a failure here costs the caller nothing.
+        const answer = { place: req.body?.place, forecast: 'Light rain in the afternoon.' };
+        const encrypted = await keymaster.encryptJSON(answer, session.did);
+
         // Redeeming the token checks with the mint that it is unspent, and
         // what reached the balance has to cover the price.
         let received;
         try {
-            received = await keymaster.receiveCashu(payment);
+            received = await keymaster.receiveCashu(payment, NAME);
         }
         catch (error) {
             res.status(402).json({ error: `payment refused: ${(error as Error).message}` });
@@ -115,8 +120,7 @@ export async function startApi(keymaster: Keymaster) {
             return;
         }
 
-        const answer = { place: req.body?.place, forecast: 'Light rain in the afternoon.' };
-        res.json({ answer: await keymaster.encryptJSON(answer, session.did) });
+        res.json({ answer: encrypted });
     });
 
     const server = app.listen(0, '127.0.0.1');

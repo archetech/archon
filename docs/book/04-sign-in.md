@@ -36,7 +36,11 @@ The example below is a whole app in three routes: `GET /challenge` gives the bro
 
 <!-- example: 04-sign-in/web-login.ts -->
 
+Those checks cover a stranger answering the user's challenge. They do not cover a challenge relayed to the user. Someone opens the app's `/challenge` in their own browser, which gets the cookie, and sends the link or QR code to Alice. If Alice's wallet answers it, the app records Alice as the responder, and the other browser, which asked, confirms Alice and is signed in as her. The wallet shows the callback, but it is the real app's address, so nothing there gives the relay away. This is a limit of any sign-in that a second device answers, not of this app. Three things reduce it: tell users to answer only a sign-in they started themselves; give the challenge a `description`, which the wallet shows, saying what answering does, as the example does; and give it a short `validUntil` instead of the default hour, so a relayed challenge has little time to be answered.
+
 A production app adds what the example leaves out for length:
+
+- **HTTPS.** The example runs on `127.0.0.1` over plain HTTP. A real app is served over HTTPS and sets its cookies with `secure`, so the browser never sends the session over an unencrypted connection.
 
 - **Limits.** `/challenge` creates an asset on the node for every request, and `/callback` waits for a response to arrive, so both need a rate limit.
 - **Expiry.** Drop challenges and answers that are older than the challenge's `validUntil`.

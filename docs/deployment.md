@@ -845,6 +845,12 @@ These run once and exit. If a rune file already exists, they skip creation; a fa
 
 The `./data/cln-mainnet/` directory contains your Lightning wallet, channels, and keys. **Back this up regularly.** Losing this data means losing funds.
 
+**Never restore an older copy of the database over a node that has run since.** Each channel payment revokes the channel's previous state, and the database (`lightningd.sqlite3`) is the record of which states are revoked. An older database broadcast after a channel update is a revoked state, and the peer can claim the whole channel. Core Lightning's [backup guide](https://docs.corelightning.org/docs/backup) discourages snapshots of the database for this reason.
+
+- Copy the database only while the node is stopped (`docker compose stop cln-mainnet-node`); a copy taken while lightningd writes can be corrupt. Check it with `echo 'PRAGMA integrity_check;' | sqlite3 <copy>`, which prints `ok`.
+- Keep `bitcoin/hsm_secret`, which holds the on-chain funds and does not change, and `bitcoin/emergency.recover`, the static channel backup, which changes whenever a channel is opened.
+- If the database is lost and only an older copy remains, do not start the node with that copy. Start it with `hsm_secret` and `emergency.recover` alone and run `lightning-cli emergencyrecover`, which asks each peer in that file to force-close its channel. The [recovery guide](https://docs.corelightning.org/docs/recovery) calls this a last resort: it depends on the peers, and channels opened after `emergency.recover` was copied are not covered.
+
 ### Upgrading from the cl-hive image
 
 Earlier releases ran CLN v25.12 in `ghcr.io/lightning-goats/cl-hive-node`, which is no longer maintained. That image also ran cl-hive, cl-revenue-ops (automatic fees and rebalancing), Boltz and vitality; none of them run now. The upgrade keeps the node's identity, channels, wallet location and onion address, and every CLN setting cl-hive applied. Per-channel fees already set stay as they are; nothing adjusts them any more.
@@ -913,7 +919,7 @@ docker compose start cashu-mint
 
 **Never switch a `fakewallet` mint to `cln`.** Its ecash was issued without payment, and would become redeemable for the node's real sats. A mint initialized with another backend refuses to start while `ARCHON_CASHU_MINT_BACKEND` is `cln`, because Drawbridge would then accept its tokens as payment. Start a new mint instead: stop it, move `./data/cashu-mint/` aside (keeping its `.gitkeep`), set the backend and start again.
 
-**Back up `./data/cashu-mint/`.** `seed` derives the mint's keys and `cdk-mintd.sqlite` records which ecash has been spent; restoring a mint needs both. Losing them leaves the mint unable to honour ecash it issued.
+**Back up `./data/cashu-mint/`.** `seed` derives the mint's keys and `cdk-mintd.sqlite` records which ecash has been spent; restoring a mint needs both. Losing them leaves the mint unable to honour ecash it issued. Copy the database only while the mint is stopped (`docker compose stop cashu-mint`), and never restore an older copy over a mint that has run since: it lacks the spends made after it was taken, so the mint would redeem that ecash a second time, paying out from the node's Lightning funds.
 
 Not provided yet: cdk's management RPC, and with it live keyset rotation (`rotate-next-keyset`), which needs TLS material and the separate `cdk-mint-cli`. The mint's WebSocket subscriptions (NUT-17) are not proxied, so Drawbridge removes NUT-17 from the mint info it serves and wallets poll instead.
 
