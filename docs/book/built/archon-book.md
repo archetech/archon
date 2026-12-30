@@ -3037,11 +3037,12 @@ Each app runs on a wallet of its own, so its current identity is its own. It sti
 
 The community issues each member a credential (chapter 5), keeps a public list of members in a group and shares a vault with them (chapter 6), and sends them announcements by dmail (chapter 7). Members sign in by answering a challenge that asks for the credential (chapter 4). Anyone can answer it; only a member's answer matches, so a visitor signs in and reads nothing.
 
-Two things keep a visitor out, and the app needs both. The app reads the vault only for a signed-in user who is on the list at the moment of the read, and the vault's encryption refuses anyone the community did not add, so a visitor who reads the vault from the node directly gets nothing either.
+Two things keep a visitor out, and the app needs both. Signing in gives the user a session token, and the app finds out who a request is from by that token, never from a DID the request names. The app reads the vault only for a signed-in user who is on the list at the moment of the read, and the vault's encryption refuses anyone the community did not add, so a visitor who reads the vault from the node directly gets nothing either.
 
 Ending a membership revokes the credential, so it no longer matches at sign-in, and takes the member off the list, which ends the sessions they already had, since each read checks the list. `removeVaultMember` does not change the vault's key ([#2361](https://github.com/archetech/archon/issues/2361)), and a former member may have kept it, so the community moves to a new vault first: it adds the other members, copies the items shared so far, and shares everything after that there; only then does it take the member off the list and revoke the credential. Admitting, sharing and expelling take turns, so none of them works on a vault another is replacing.
 
 ```ts
+import { randomBytes } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import type { Book } from '../book.js';
 
@@ -3080,6 +3081,10 @@ export class Community {
 
     private readonly asked = new Set<string>();
 
+    // Who each session token belongs to, until it expires. A request carries
+    // only the token; the community looks up who it is.
+    private readonly sessions = new Map<string, { did: string, expires: number }>();
+
     // Admitting, sharing and expelling take turns, so none of them works on a
     // vault that another is replacing.
     private turn: Promise<unknown> = Promise.resolve();
@@ -3093,6 +3098,10 @@ export class Community {
     // accepts, adds them to the list and lets them read the vault.
     admit(user: string): Promise<string> {
         return this.inTurn(async () => {
+            // One credential per member, so revoking it ends the membership.
+            if (await this.keymaster.testGroup(this.members, user)) {
+                throw new Error('already a member');
+            }
             const credential = await this.keymaster.issueCredential(
                 await this.keymaster.bindCredential(user, { schema: this.schema, claims: { member: this.name } }),
             );
@@ -3113,16 +3122,22 @@ export class Community {
         return challenge;
     }
 
-    // Signs in whoever answered a challenge of the community's, once. A member
-    // is someone who presented the credential and is still on the list; the
-    // session records who signed in, and reads check the list again.
-    async signIn(response: string): Promise<{ did: string, member: boolean }> {
+    // Signs in whoever answered a challenge of the community's, once, and
+    // returns a session token for them. A member is someone who presented the
+    // credential and is still on the list; reads check the list again.
+    async signIn(response: string): Promise<{ token: string, did: string, member: boolean }> {
         const verified = await this.keymaster.verifyResponse(response, { identity: this.name, retries: 10 });
         if (!verified.responder || !this.asked.delete(verified.challenge)) {
             throw new Error('not an answer to a challenge of this community');
         }
         const member = verified.match && await this.keymaster.testGroup(this.members, verified.responder);
-        return { did: verified.responder, member };
+        const now = Date.now();
+        for (const [token, session] of this.sessions) {
+            if (session.expires <= now) this.sessions.delete(token);
+        }
+        const token = randomBytes(32).toString('base64url');
+        this.sessions.set(token, { did: verified.responder, expires: now + 24 * 60 * 60 * 1000 });
+        return { token, did: verified.responder, member };
     }
 
     async share(name: string, text: string): Promise<void> {
@@ -3132,8 +3147,9 @@ export class Community {
     // What a signed-in user may read. The community checks the list at each
     // read, so ending a membership also ends the sessions already signed in;
     // the vault's encryption is what keeps everyone else out of the content.
-    async read(user: { did: string }, name: string): Promise<string> {
-        if (!await this.keymaster.testGroup(this.members, user.did)) {
+    async read(token: string, name: string): Promise<string> {
+        const session = this.sessions.get(token);
+        if (!session || session.expires <= Date.now() || !await this.keymaster.testGroup(this.members, session.did)) {
             throw new Error('members only');
         }
         const item = await this.keymaster.getVaultItem(this.vault, name);
@@ -3196,7 +3212,7 @@ export default async function community({ keymaster, newKeymaster, log }: Book) 
     log('Alice signs in:', aliceIn.did === alice, 'member:', aliceIn.member);
     log('Bob signs in:', bobIn.did === bob, 'member:', bobIn.member);
 
-    const read = (user: { did: string }, name = 'schedule.txt') => club.read(user, name).catch((error: Error) => `refused (${error.message})`);
+    const read = (user: { token: string }, name = 'schedule.txt') => club.read(user.token, name).catch((error: Error) => `refused (${error.message})`);
     log('Alice reads:', await read(aliceIn));
     log('Bob reads:', await read(bobIn));
 
@@ -3484,6 +3500,7 @@ The site is a Memeplex client (chapter 9) with an identity of its own. A user si
 A grant counts from when its creation is anchored, and a post is listed from when its own creation is anchored and the indexer has read it. On a node, the chain mediator anchors and the indexer reads the node's changes every few seconds; the example does both itself with `anchor` and `startIndexer` from [`node.ts`](../../book/examples/09-publishing/node.ts).
 
 ```ts
+import { randomBytes } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import { IndexerClient, MemeplexClient, allows, liveGrants } from '@didcid/memeplex/client';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
@@ -3499,6 +3516,9 @@ import { anchor, startIndexer } from '../09-publishing/node.js';
 // challenge, grant request and publication.
 export class PublishingSite {
     private readonly asked = new Set<string>();
+    // Who each session token belongs to, until it expires. A request carries
+    // only the token; the site looks up who it is.
+    private readonly sessions = new Map<string, { did: string, expires: number }>();
     private readonly client: MemeplexClient;
     private readonly reader: IndexerClient;
 
@@ -3513,12 +3533,28 @@ export class PublishingSite {
         return challenge;
     }
 
-    async signIn(response: string): Promise<string> {
+    // Signs in whoever answered a challenge of the site's, once, and returns
+    // a session token for them.
+    async signIn(response: string): Promise<{ token: string, did: string }> {
         const verified = await this.keymaster.verifyResponse(response, { identity: this.name, retries: 10 });
         if (!verified.match || !verified.responder || !this.asked.delete(verified.challenge)) {
             throw new Error('not an answer to a challenge of this site');
         }
-        return verified.responder;
+        const now = Date.now();
+        for (const [token, session] of this.sessions) {
+            if (session.expires <= now) this.sessions.delete(token);
+        }
+        const token = randomBytes(32).toString('base64url');
+        this.sessions.set(token, { did: verified.responder, expires: now + 24 * 60 * 60 * 1000 });
+        return { token, did: verified.responder };
+    }
+
+    private userOf(token: string): string {
+        const session = this.sessions.get(token);
+        if (!session || session.expires <= Date.now()) {
+            throw new Error('sign in first');
+        }
+        return session.did;
     }
 
     private readonly links = new Map<string, Promise<{ link: string, expires: number }>>();
@@ -3526,7 +3562,8 @@ export class PublishingSite {
     // A grant request for a signed-in user's wallet, as a link: one for each
     // user, reused until the request expires (an hour after it was made), so
     // a retry or a second page view offers the same request.
-    async grantLink(user: string): Promise<string> {
+    async grantLink(token: string): Promise<string> {
+        const user = this.userOf(token);
         let made = this.links.get(user);
         const current = made && await made.catch(() => undefined);
         if (!current || current.expires <= Date.now()) {
@@ -3550,7 +3587,8 @@ export class PublishingSite {
         return live.find(grant => grant.user === user && allows(grant, 'post'))?.did;
     }
 
-    async publish(user: string, text: string): Promise<string> {
+    async publish(token: string, text: string): Promise<string> {
+        const user = this.userOf(token);
         const grant = await this.grantFor(user);
         if (!grant) {
             throw new Error('no grant from this user is in force');
@@ -3583,21 +3621,21 @@ export default async function site({ keymaster, newKeymaster, gatekeeper, log }:
 
         // Alice signs in, and her wallet grants the site the link it shows her.
         const aliceIn = await signIn(alicesWallet);
-        log('Alice signs in:', aliceIn === alice);
-        const link = await notes.grantLink(aliceIn);
+        log('Alice signs in:', aliceIn.did === alice);
+        const link = await notes.grantLink(aliceIn.token);
         log('The site shows:', link);
-        log('The same request again:', await notes.grantLink(aliceIn) === link);
+        log('The same request again:', await notes.grantLink(aliceIn.token) === link);
         await alicesWallet.createGrant(link);
-        log('Before her grant is anchored:', await failure(notes.publish(aliceIn, 'Too soon.')));
+        log('Before her grant is anchored:', await failure(notes.publish(aliceIn.token, 'Too soon.')));
         await anchor(gatekeeper);
 
         // The site publishes for Alice. Her posts are hers: she is their author.
-        await notes.publish(aliceIn, 'The tomatoes are in.');
-        await notes.publish(aliceIn, 'First beans today.');
+        await notes.publish(aliceIn.token, 'The tomatoes are in.');
+        await notes.publish(aliceIn.token, 'First beans today.');
 
         // Bob signs in too, and has granted nothing.
         const bobIn = await signIn(bobsWallet);
-        log('Bob publishes:', await failure(notes.publish(bobIn, 'Hello.')));
+        log('Bob publishes:', await failure(notes.publish(bobIn.token, 'Hello.')));
 
         // A post counts once it is anchored and the indexer has read it.
         await indexer.poll();

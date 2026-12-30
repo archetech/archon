@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import { IndexerClient, MemeplexClient, allows, liveGrants } from '@didcid/memeplex/client';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
@@ -13,6 +14,9 @@ import { anchor, startIndexer } from '../09-publishing/node.js';
 // challenge, grant request and publication.
 export class PublishingSite {
     private readonly asked = new Set<string>();
+    // Who each session token belongs to, until it expires. A request carries
+    // only the token; the site looks up who it is.
+    private readonly sessions = new Map<string, { did: string, expires: number }>();
     private readonly client: MemeplexClient;
     private readonly reader: IndexerClient;
 
@@ -27,12 +31,28 @@ export class PublishingSite {
         return challenge;
     }
 
-    async signIn(response: string): Promise<string> {
+    // Signs in whoever answered a challenge of the site's, once, and returns
+    // a session token for them.
+    async signIn(response: string): Promise<{ token: string, did: string }> {
         const verified = await this.keymaster.verifyResponse(response, { identity: this.name, retries: 10 });
         if (!verified.match || !verified.responder || !this.asked.delete(verified.challenge)) {
             throw new Error('not an answer to a challenge of this site');
         }
-        return verified.responder;
+        const now = Date.now();
+        for (const [token, session] of this.sessions) {
+            if (session.expires <= now) this.sessions.delete(token);
+        }
+        const token = randomBytes(32).toString('base64url');
+        this.sessions.set(token, { did: verified.responder, expires: now + 24 * 60 * 60 * 1000 });
+        return { token, did: verified.responder };
+    }
+
+    private userOf(token: string): string {
+        const session = this.sessions.get(token);
+        if (!session || session.expires <= Date.now()) {
+            throw new Error('sign in first');
+        }
+        return session.did;
     }
 
     private readonly links = new Map<string, Promise<{ link: string, expires: number }>>();
@@ -40,7 +60,8 @@ export class PublishingSite {
     // A grant request for a signed-in user's wallet, as a link: one for each
     // user, reused until the request expires (an hour after it was made), so
     // a retry or a second page view offers the same request.
-    async grantLink(user: string): Promise<string> {
+    async grantLink(token: string): Promise<string> {
+        const user = this.userOf(token);
         let made = this.links.get(user);
         const current = made && await made.catch(() => undefined);
         if (!current || current.expires <= Date.now()) {
@@ -64,7 +85,8 @@ export class PublishingSite {
         return live.find(grant => grant.user === user && allows(grant, 'post'))?.did;
     }
 
-    async publish(user: string, text: string): Promise<string> {
+    async publish(token: string, text: string): Promise<string> {
+        const user = this.userOf(token);
         const grant = await this.grantFor(user);
         if (!grant) {
             throw new Error('no grant from this user is in force');
@@ -97,21 +119,21 @@ export default async function site({ keymaster, newKeymaster, gatekeeper, log }:
 
         // Alice signs in, and her wallet grants the site the link it shows her.
         const aliceIn = await signIn(alicesWallet);
-        log('Alice signs in:', aliceIn === alice);
-        const link = await notes.grantLink(aliceIn);
+        log('Alice signs in:', aliceIn.did === alice);
+        const link = await notes.grantLink(aliceIn.token);
         log('The site shows:', link);
-        log('The same request again:', await notes.grantLink(aliceIn) === link);
+        log('The same request again:', await notes.grantLink(aliceIn.token) === link);
         await alicesWallet.createGrant(link);
-        log('Before her grant is anchored:', await failure(notes.publish(aliceIn, 'Too soon.')));
+        log('Before her grant is anchored:', await failure(notes.publish(aliceIn.token, 'Too soon.')));
         await anchor(gatekeeper);
 
         // The site publishes for Alice. Her posts are hers: she is their author.
-        await notes.publish(aliceIn, 'The tomatoes are in.');
-        await notes.publish(aliceIn, 'First beans today.');
+        await notes.publish(aliceIn.token, 'The tomatoes are in.');
+        await notes.publish(aliceIn.token, 'First beans today.');
 
         // Bob signs in too, and has granted nothing.
         const bobIn = await signIn(bobsWallet);
-        log('Bob publishes:', await failure(notes.publish(bobIn, 'Hello.')));
+        log('Bob publishes:', await failure(notes.publish(bobIn.token, 'Hello.')));
 
         // A post counts once it is anchored and the indexer has read it.
         await indexer.poll();

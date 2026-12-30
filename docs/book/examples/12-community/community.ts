@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import type { Book } from '../book.js';
 
@@ -36,6 +37,10 @@ export class Community {
 
     private readonly asked = new Set<string>();
 
+    // Who each session token belongs to, until it expires. A request carries
+    // only the token; the community looks up who it is.
+    private readonly sessions = new Map<string, { did: string, expires: number }>();
+
     // Admitting, sharing and expelling take turns, so none of them works on a
     // vault that another is replacing.
     private turn: Promise<unknown> = Promise.resolve();
@@ -49,6 +54,10 @@ export class Community {
     // accepts, adds them to the list and lets them read the vault.
     admit(user: string): Promise<string> {
         return this.inTurn(async () => {
+            // One credential per member, so revoking it ends the membership.
+            if (await this.keymaster.testGroup(this.members, user)) {
+                throw new Error('already a member');
+            }
             const credential = await this.keymaster.issueCredential(
                 await this.keymaster.bindCredential(user, { schema: this.schema, claims: { member: this.name } }),
             );
@@ -69,16 +78,22 @@ export class Community {
         return challenge;
     }
 
-    // Signs in whoever answered a challenge of the community's, once. A member
-    // is someone who presented the credential and is still on the list; the
-    // session records who signed in, and reads check the list again.
-    async signIn(response: string): Promise<{ did: string, member: boolean }> {
+    // Signs in whoever answered a challenge of the community's, once, and
+    // returns a session token for them. A member is someone who presented the
+    // credential and is still on the list; reads check the list again.
+    async signIn(response: string): Promise<{ token: string, did: string, member: boolean }> {
         const verified = await this.keymaster.verifyResponse(response, { identity: this.name, retries: 10 });
         if (!verified.responder || !this.asked.delete(verified.challenge)) {
             throw new Error('not an answer to a challenge of this community');
         }
         const member = verified.match && await this.keymaster.testGroup(this.members, verified.responder);
-        return { did: verified.responder, member };
+        const now = Date.now();
+        for (const [token, session] of this.sessions) {
+            if (session.expires <= now) this.sessions.delete(token);
+        }
+        const token = randomBytes(32).toString('base64url');
+        this.sessions.set(token, { did: verified.responder, expires: now + 24 * 60 * 60 * 1000 });
+        return { token, did: verified.responder, member };
     }
 
     async share(name: string, text: string): Promise<void> {
@@ -88,8 +103,9 @@ export class Community {
     // What a signed-in user may read. The community checks the list at each
     // read, so ending a membership also ends the sessions already signed in;
     // the vault's encryption is what keeps everyone else out of the content.
-    async read(user: { did: string }, name: string): Promise<string> {
-        if (!await this.keymaster.testGroup(this.members, user.did)) {
+    async read(token: string, name: string): Promise<string> {
+        const session = this.sessions.get(token);
+        if (!session || session.expires <= Date.now() || !await this.keymaster.testGroup(this.members, session.did)) {
             throw new Error('members only');
         }
         const item = await this.keymaster.getVaultItem(this.vault, name);
@@ -152,7 +168,7 @@ export default async function community({ keymaster, newKeymaster, log }: Book) 
     log('Alice signs in:', aliceIn.did === alice, 'member:', aliceIn.member);
     log('Bob signs in:', bobIn.did === bob, 'member:', bobIn.member);
 
-    const read = (user: { did: string }, name = 'schedule.txt') => club.read(user, name).catch((error: Error) => `refused (${error.message})`);
+    const read = (user: { token: string }, name = 'schedule.txt') => club.read(user.token, name).catch((error: Error) => `refused (${error.message})`);
     log('Alice reads:', await read(aliceIn));
     log('Bob reads:', await read(bobIn));
 
