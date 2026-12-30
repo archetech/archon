@@ -944,6 +944,11 @@ async def remove_vault_member(identifier: str, member: str) -> dict[str, bool]:
     return {"ok": await service.remove_vault_member(identifier, member)}
 
 
+@protected_api.post("/vaults/{identifier}/key")
+async def rotate_vault_key(identifier: str) -> dict[str, bool]:
+    return {"ok": await service.rotate_vault_key(identifier)}
+
+
 @protected_api.get("/vaults/{identifier}/members")
 async def list_vault_members(identifier: str) -> dict[str, Any]:
     return {"members": await service.list_vault_members(identifier)}

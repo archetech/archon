@@ -9,7 +9,7 @@ import VaultTab from '../../../../packages/wallet-ui/src/components/VaultTab';
 const { keymaster, wallet, variables, walletData, setError, setSuccess, openView } = vi.hoisted(() => {
     const keymaster = {
         resolveDID: vi.fn(), createVault: vi.fn(), listVaultMembers: vi.fn(), listVaultItems: vi.fn(),
-        addVaultMember: vi.fn(), removeVaultMember: vi.fn(), addVaultItem: vi.fn(), removeVaultItem: vi.fn(),
+        addVaultMember: vi.fn(), removeVaultMember: vi.fn(), rotateVaultKey: vi.fn(), addVaultItem: vi.fn(), removeVaultItem: vi.fn(),
         getVaultItem: vi.fn(), addAlias: vi.fn(), removeAlias: vi.fn(),
     };
 
@@ -375,6 +375,7 @@ describe('vault members', () => {
 
         await waitFor(() => expect(screen.queryByText(BOB)).toBeNull());
         expect(keymaster.removeVaultMember).toHaveBeenCalledWith('team', BOB);
+        expect(keymaster.rotateVaultKey).toHaveBeenCalledWith('team');
         expect(screen.queryByRole('dialog')).toBeNull();
     });
 

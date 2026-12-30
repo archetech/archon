@@ -43,9 +43,23 @@ export default async function membersOnly({ keymaster, newKeymaster, log }: Book
     log('What the node stores:', Object.keys(stored.vault).sort());
     log('Member keys:', Object.keys(stored.vault.keys as object).length);
 
-    // Removing Alice takes her copy of the key out of the vault's current
-    // version.
+    // Removing Alice takes her copy of the key out of the current version;
+    // rotating gives the vault a new key, which only the club and the
+    // remaining members receive.
+    const before = await club.resolveDID(vault);
     await club.removeGroupMember(members, alice);
     await club.removeVaultMember(vault, alice);
+    await club.rotateVaultKey(vault);
+    await club.addVaultItem(vault, 'minutes.txt', Buffer.from('Next swap in March.'));
     log('Alice reads after removal:', await read(alicesWallet));
+
+    const after = (await club.resolveDID(vault)).didDocumentData as { vault: Record<string, unknown> };
+    const oldVault = (before.didDocumentData as { vault: Record<string, unknown> }).vault;
+    log('The vault has a new key:', JSON.stringify(after.vault.publicJwk) !== JSON.stringify(oldVault.publicJwk));
+
+    // An earlier version still holds her copy of the old key, which opens
+    // what the vault held then and nothing added since.
+    const versionSequence = Number(before.didDocumentMetadata!.versionSequence);
+    const items = await alicesWallet.listVaultItems(vault, { versionSequence });
+    log('Alice lists the version before her removal:', Object.keys(items));
 }

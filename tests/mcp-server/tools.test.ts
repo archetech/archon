@@ -301,6 +301,7 @@ function mockRuntime(overrides: Record<string, unknown> = {}) {
         listVaultItems: jest.fn<any>().mockResolvedValue({}),
         addVaultMember: jest.fn<any>().mockResolvedValue(true),
         removeVaultMember: jest.fn<any>().mockResolvedValue(true),
+        rotateVaultKey: jest.fn<any>().mockResolvedValue(true),
         listVaultMembers: jest.fn<any>().mockResolvedValue({}),
         addVaultItem: jest.fn<any>().mockResolvedValue(true),
         removeVaultItem: jest.fn<any>().mockResolvedValue(true),

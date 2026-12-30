@@ -945,6 +945,11 @@ def remove_vault_member(vault_id, member_id):
     return response["ok"]
 
 
+def rotate_vault_key(vault_id):
+    response = proxy_request("POST", f"{_keymaster_api}/vaults/{vault_id}/key")
+    return response["ok"]
+
+
 def list_vault_members(vault_id):
     response = proxy_request("GET", f"{_keymaster_api}/vaults/{vault_id}/members")
     return response["members"]

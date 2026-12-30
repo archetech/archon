@@ -1148,8 +1148,10 @@ poll asset data. Everything lives in the vault's items:
 
 - **Voters** are the vault's members: `addPollVoter` / `removePollVoter` /
   `listPollVoters` are `addVaultMember` / `removeVaultMember` /
-  `listVaultMembers`. The owner cannot be a vault member, but may always
-  vote and counts as an eligible voter.
+  `listVaultMembers`, except that `removePollVoter` also calls
+  `rotateVaultKey`, so a removed voter cannot read ballots or results added
+  later. The owner cannot be a vault member, but may always vote and counts
+  as an eligible voter.
 - **Ballots.** `votePoll` checks eligibility (the caller is the owner or can
   decrypt the vault), the deadline, and that `vote` is an integer from `0`
   (spoil) to the number of options. It returns the DID of an encrypted asset
@@ -1227,7 +1229,8 @@ Vault = {
 | `GET /api/v1/vaults/:id` | `{ "vault": Vault }`. |
 | `POST /api/v1/vaults/:id/test` | Membership / sanity test. |
 | `POST /api/v1/vaults/:id/members` | Add member. |
-| `DELETE /api/v1/vaults/:id/members/:member` | Remove member. |
+| `DELETE /api/v1/vaults/:id/members/:member` | Remove member. The member can still read items added later, from an earlier version of the vault, until the key is rotated. |
+| `POST /api/v1/vaults/:id/key` | Rotate the vault key (owner only): re-encrypt every item, the item list and the member list to a new key pair, and give the new key to the owner and current members. |
 | `GET /api/v1/vaults/:id/members` | `{ "members": string[] }`. |
 | `POST /api/v1/vaults/:id/items` | Body: raw `application/octet-stream` bytes. The item name is supplied via the `X-Options` header (JSON, e.g. `{"name":"..."}`). |
 | `DELETE /api/v1/vaults/:id/items/:name` | |

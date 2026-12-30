@@ -4045,6 +4045,8 @@ function KeymasterUI({ keymaster, title, challengeDID, grantDID, onWalletUpload,
         try {
             if (await showConfirm(`Remove member from ${selectedVaultName}?`)) {
                 await keymaster.removeVaultMember(selectedVaultName, did);
+                // A new key keeps the removed member from reading items added later.
+                await keymaster.rotateVaultKey(selectedVaultName);
                 refreshVault(selectedVaultName);
             }
         } catch (error) {

@@ -1156,6 +1156,7 @@ export interface KeymasterInterface {
     testVault(vaultId: string, options?: ResolveDIDOptions): Promise<boolean>;
     addVaultMember(vaultId: string, memberId: string): Promise<boolean>;
     removeVaultMember(vaultId: string, memberId: string): Promise<boolean>;
+    rotateVaultKey(vaultId: string): Promise<boolean>;
     addVaultItem(vaultId: string, name: string, buffer: Buffer): Promise<boolean>;
     removeVaultItem(vaultId: string, name: string): Promise<boolean>;
     listVaultItems(vaultId: string, options?: ResolveDIDOptions): Promise<Record<string, any>>;

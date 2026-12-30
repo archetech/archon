@@ -144,7 +144,13 @@ export class Polls {
             throw new InvalidParameterError('pollId');
         }
 
-        return this.keymaster.removeVaultMember(pollId, memberId);
+        // A new key keeps the removed voter from reading ballots and results
+        // added later.
+        if (!await this.keymaster.removeVaultMember(pollId, memberId)) {
+            return false;
+        }
+
+        return this.keymaster.rotateVaultKey(pollId);
     }
 
     async listPollVoters(pollId: string): Promise<Record<string, any>> {
