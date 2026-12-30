@@ -42,7 +42,7 @@ Code in the book is never typed into the Markdown. Each example is a file in `do
 Examples run in two ways, depending on what they need:
 
 - **In-process.** An example that needs only a Keymaster and a Gatekeeper runs against an in-memory Gatekeeper, an in-memory IPFS and an in-memory wallet, as `tests/keymaster/*` do today. This covers identity, credentials, groups, vaults, polls, dmail, names that need no Herald, and Memeplex objects written with the Keymaster commands. A Jest suite, `tests/book/examples.test.ts`, runs these with the unit tests.
-- **Against the test stack.** An example that needs a service runs against the Docker stack that `start-node-ci` starts for the CLI tests in `docker-build-test.yml`, as a new Jest config run after them. That stack runs the Gatekeeper, Keymaster, Drawbridge, the DIDComm relay and a Cashu mint. It does not run Herald, so the book's job also starts Herald, for sign-in and addresses. The MCP server is not a Compose service: an example that uses it starts the server over stdio against the stack's Keymaster, as `tests/mcp-server/stdio.test.ts` does.
+- **Against the test stack.** An example that needs a service runs against the Docker stack that `start-node-ci` starts for the CLI tests in `docker-build-test.yml`, as a new Jest config run after them. That stack runs the Gatekeeper, Keymaster, Drawbridge, the DIDComm relay and a Cashu mint. It does not run Herald or the Memeplex indexer, so the book's job also starts Herald, for sign-in and addresses, and the indexer, for `memeplexStatus` and the reads in chapter 9. The MCP server is not a Compose service: an example that uses it starts the server over stdio against the stack's Keymaster, as `tests/mcp-server/stdio.test.ts` does.
 
 An example whose service is not in that stack, such as paying a Lightning invoice, is listed in `tests/book/not-run.json` with the reason. The list is checked: an example on it that the stack can run, or a marker that names neither a run example nor a listed one, fails the suite. This works the same way as the allowlists in `tests/wallet/ui-capability-parity.test.ts`, which make a gap a written decision instead of one nobody noticed.
 
@@ -75,6 +75,154 @@ The book is published as a Memeplex collection: each chapter is an article (a `p
 3. it edits each chapter with `memeplexEdit`, giving all its fields, its Markdown as the body and a `part-of` relation to the collection's current version, since an edit replaces every field of the object; a chapter that has not changed and already states `part-of` is left alone.
 
 It keeps the DIDs it published in `docs/book/published.json`, so a later run edits the same objects instead of creating new ones. It runs by hand for a release, not in CI, because publishing anchors operations on a chain and is signed with the author's key.
+
+## Chapters
+
+Each chapter below lists what it covers, in order, and its examples. An example is marked **in-process**, **stack** or **not run**, as described under Examples. The Keymaster methods named are those of `KeymasterInterface` in `packages/clients/src/keymaster-types.ts`, which the library, `KeymasterClient` and the Python SDK all provide.
+
+### 1. What a decentralized app is on Archon
+
+No code. The reader learns the model the rest of the book relies on.
+
+- **A DID is an account the user owns.** It is created and controlled with keys in the user's wallet, a browser extension, a phone or a web wallet, and an app never holds those keys. An app proves who a user is by asking their wallet, never by storing a password.
+- **Nodes and registries.** A node stores and resolves DIDs; a registry is where a DID's operations are ordered: `local`, `hyperswarm`, or a chain such as `BTC:mainnet`. What "confirmed" means, and that it means anchored, not final. One paragraph and a link to [One History, Everywhere](../presentations/convergence.html) for how nodes agree.
+- **Agents and assets.** An agent DID has keys; an asset DID (a credential, a group, a vault, a file, a Memeplex post) is controlled by an agent.
+- **What an app keeps and what it never keeps.** An app may have its own DID and wallet for what it signs itself, such as issuing credentials or publishing for users under a grant. It does not keep users' keys, and it does not copy what a node already does.
+- **Choosing the parts.** A table from need to chapter: sign-in (4), proving facts about a user (5), shared or private data (6), messages (7), payments (8), publishing (9), an AI agent (10).
+
+### 2. Setup
+
+- **Which node.** A public node, or a local one: the minimal stack from the deployment guide (`docker/compose/minimal.yml`), what it runs, and when an app needs its own.
+- **Which Keymaster.** The Keymaster library in the app's own process, with a `GatekeeperClient` pointed at a node, a wallet store and a passphrase; or a Keymaster service called with `KeymasterClient` (TypeScript) or `keymaster_sdk` (Python), with the admin key. The trade-off: the library keeps the wallet in the app; the service is shared, has one current identity, and every caller sees it.
+- **Wallet storage.** The wallet stores (a JSON file, SQLite, Redis, MongoDB, and the browser's stores), encryption with the passphrase, and the recovery phrase (`decryptMnemonic`).
+- **Packages.** `@didcid/keymaster`, `@didcid/clients`, `@didcid/memeplex`, and the Python `archon-keymaster` and `keymaster_sdk`, with what each depends on.
+
+Examples:
+- `02-setup/library.ts`: a Keymaster library with a JSON wallet, `newWallet`, `createId`, `listIds`. In-process.
+- `02-setup/service.ts` and `02-setup/service.py`: the same through a Keymaster service. Stack.
+
+### 3. Identity
+
+- **Creating an identity:** `createId` with a registry, and what the registry choice costs and gives: `hyperswarm` is fast and free, a chain is slower, costs a fee and orders operations for good.
+- **Resolving:** `resolveDID`, the document, its data and its metadata, `confirm`, `versionTime`, `versionSequence` and `versionId`.
+- **Names in the wallet:** `addAlias`, `listAliases`, and the rule that a name has no slash.
+- **Public data on the DID:** `mergeData` and `updateDID`, and publishing a site (`publishSite`) as the identity's own claim.
+- **Keys:** what rotating a key does, `backupId` and `recoverId`, `backupWallet` and `recoverWallet`, and `checkDID` and `repairDID`.
+- **Several identities in one wallet:** `setCurrentId`, and passing an identity to the commands that take one.
+
+Examples:
+- `03-identity/create-and-resolve.ts`: create, resolve, resolve at an earlier version. In-process.
+- `03-identity/aliases.ts`. In-process.
+- `03-identity/backup-and-recover.ts`: back up a wallet to its DID, recover it from the phrase into an empty wallet. In-process.
+- `03-identity/repair.ts`: `checkDID` on a healthy identity. In-process.
+
+### 4. Sign-in
+
+- **Challenge and response:** the app creates a challenge (`createChallenge`), the user's wallet answers (`createResponse`), and the app checks the answer (`verifyResponse`). Who responded is the response's creator at its first version.
+- **Getting the challenge to the wallet:** an `archon://auth?challenge=<DID>` link, a QR code, and a web wallet's `?challenge=` address; the wallet posts its response to the challenge's `callback`, which is not the browser that asked, so the browser collects the sign-in afterwards (the pattern Memepool uses).
+- **Herald:** names (`name@domain`), its login, and its OAuth 2.0 / OpenID Connect provider, so an app that already speaks OpenID Connect can sign users in with a DID without handling challenges itself.
+- **Sessions:** what the app keeps after sign-in and what it must not.
+
+Examples:
+- `04-sign-in/challenge.ts`: two wallets, one creating a challenge and the other answering it. In-process.
+- `04-sign-in/web-login.ts`: a small Express app with `/challenge`, `/callback` and `/login`, signed in by a second wallet. In-process.
+- `04-sign-in/herald-oidc.ts`: an OpenID Connect sign-in through Herald. Stack.
+
+### 5. Credentials
+
+- **Schemas:** `createSchema`, `getSchema`, `testSchema`.
+- **Issuing:** `bindCredential`, `issueCredential`, `sendCredential`, and what an issuer publishes.
+- **Holding:** `acceptCredential`, `listCredentials`, `publishCredential` and `unpublishCredential`.
+- **Asking for credentials:** a challenge that names the credentials it wants, and a response that presents them; the five checks `verifyResponse` makes.
+- **Updating and revoking:** `updateCredential`, `revokeCredential`, `listRevocations`.
+- **Verifying as of a past time.**
+- **Sending a credential over DIDComm:** `sendCredentialDidComm`, `acceptCredentialDidComm`, linked to chapter 7.
+
+Examples:
+- `05-credentials/issue-and-verify.ts`: an issuer, a holder and a verifier. In-process.
+- `05-credentials/revoke.ts`. In-process.
+- `05-credentials/past-time.ts`. In-process.
+
+### 6. Shared data: groups, vaults and polls
+
+- **Groups:** `createGroup`, `addGroupMember`, `testGroup`, nested groups, and using a group as an access list.
+- **Vaults:** `createVault`, `addVaultMember`, `addVaultItem`, `getVaultItem`; each member has their own key to the vault; what a node can and cannot see.
+- **Encrypting for one DID:** `encryptMessage`, `encryptJSON` and their counterparts, for data that is not shared.
+- **Polls:** `createPoll`, `addPollVoter`, `votePoll`, `sendBallot`, `viewPoll`, `publishPoll`, and who can see which ballot.
+- **Files and images:** `createFile`, `createFileStream`, `createImage`, and the size limit a node sets.
+
+Examples:
+- `06-shared-data/members-only.ts`: a group, a vault shared with it, a member reading an item and a non-member refused. In-process.
+- `06-shared-data/poll.ts`: a poll with three voters. In-process.
+- `06-shared-data/file.ts`. In-process.
+
+### 7. Messaging: dmail and DIDComm
+
+- **dmail:** `createDmail`, `sendDmail`, `listDmail`, `fileDmail`, attachments, and notices (`refreshNotices`), with what stays public and what stays private.
+- **DIDComm:** `publishDidComm`, `packDidComm` and `unpackDidComm`, `sendDidComm`, `receiveDidComm` and `ackDidComm`, the relay, and mediators (`mediateDidComm`).
+- **Which one to use:** dmail lives on the node in a vault and needs no relay; DIDComm is a standard envelope delivered through a relay, and reaches software outside Archon.
+
+Examples:
+- `07-messaging/dmail.ts`: send, list and reply. In-process.
+- `07-messaging/didcomm.ts`: two identities exchanging a message through the relay. Stack.
+
+### 8. Payments: Lightning, L402 and Cashu
+
+- **Lightning:** `addLightning`, `createLightningInvoice`, `payLightningInvoice`, `checkLightningPayment`, `publishLightning`, and zaps to a DID or a `name@domain` (`zapLightning`).
+- **L402:** how a node's Drawbridge charges for its API with a Lightning invoice or a Cashu token, and how a client pays it; and how an app charges for its own API with invoices or Cashu payment requests instead.
+- **Cashu:** what a mint is and what trusting one means, `addCashuMint`, minting (`createCashuMintQuote`, `claimCashuMintQuote`), `sendCashu` and `receiveCashu`, payments locked to a DID over DIDComm (`sendCashuTo`, `receiveCashuMessages`), payment requests (`decodeCashuRequest`, `payCashuRequest`), and recovery (`restoreCashu`).
+- **Secrets and money in an app:** never log a token or an invoice preimage, and ask before paying.
+
+Examples:
+- `08-payments/cashu.ts`: mint from the stack's mint (its Lightning backend is fake), send and receive. Stack.
+- `08-payments/cashu-to-did.ts`: send ecash locked to a DID over DIDComm. Stack.
+- `08-payments/lightning.ts`: create and pay an invoice, and zap a DID. Not run: the test stack has no Lightning node.
+- `08-payments/l402.ts`: pay a Drawbridge with L402 enabled. Not run: it needs Lightning.
+
+### 9. Publishing: Memeplex
+
+- **The model:** a publication is a DID whose data is a Memeplex object; who publishes it, the author, and the registries Memeplex permits; attribution, and why an object counts only once its registry anchors it.
+- **Publishing as yourself:** `memeplexPublish` with a registry, `memeplexEdit`, `memeplexWithdraw`, and a body stored on the node.
+- **Publishing for users, as a client:** grant requests (`memeplexRequestGrant`), the user's wallet creating the grant, publishing under it, and handing an object over (`memeplexHandOver`) and continuing one (`memeplexContinue`).
+- **Kinds:** posts, articles (a post with a title), papers, replies, tags, reactions, pins, relations, mentions, passages, feeds and collections.
+- **Reading:** an indexer, its reads, and `memeplexStatus`.
+- **Running a site:** Memepool on a node, or on a host of its own with `docker/memepool-host`.
+
+Examples:
+- `09-publishing/own-post.ts`: publish, edit and withdraw an article under one's own key, anchored by the example itself, as `tests/memeplex/client.test.ts` anchors. In-process.
+- `09-publishing/client-grant.ts`: a client requesting a grant, a user granting it, the client publishing for the user. In-process.
+- `09-publishing/status.ts`: `memeplexStatus` through the stack's indexer. Stack.
+
+### 10. Agents
+
+- **An agent's own DID:** an identity for an AI agent, kept in a wallet the agent uses, and why it is not the user's identity.
+- **Who stands behind it:** a credential from a person or an organization to the agent's DID, and a Herald name for the agent.
+- **The MCP server:** configuring `packages/mcp-server` for an agent, the tools, read-only mode (`ARCHON_MCP_READ_ONLY`), and the confirmations it requires: `confirm` for changes to the wallet that cannot be undone, such as replacing it or removing an identity, `reveal` for showing a secret such as the recovery phrase, and `confirmPayment` for paying.
+- **What an agent should not do:** hold a user's keys, or pay without a limit the user set.
+- **Loading this book:** `llms.txt` and `archon-book.md`.
+
+Examples:
+- `10-agents/agent-identity.ts`: an agent identity with a credential from its operator. In-process.
+- `10-agents/mcp.ts`: start the MCP server over stdio, list its tools and call one. Stack.
+
+### 11. Running it in production
+
+- **Node or public node,** and what each costs: a public node's limits and rate limits, a node's upkeep.
+- **Drawbridge as the public front door:** what it exposes, its rate limits per address, `ARCHON_DRAWBRIDGE_TRUST_PROXY`, and L402.
+- **Compose profiles** for the optional services, and the minimal stack.
+- **Backups:** the wallet, its phrase and its backup on its DID, and what a node needs backed up.
+- **Monitoring:** the observability profile, the dashboards and the alerts.
+- **Upgrades:** releases, and following a node's version.
+
+No examples run here: the chapter shows configuration and commands, each checked against `docker/compose` and `sample.env` by a test like those in `tests/ci`.
+
+### 12. Worked examples
+
+Three complete apps, each built from earlier chapters' code, each a directory under `docs/book/examples/12-*/` with its own test.
+
+- **A credential-gated community** (`12-community/`): sign-in with a DID (chapter 4), a membership credential issued by the community (5), a group of members and a vault they share (6), and dmail to members (7). Its test signs in a member and a non-member and checks what each can read. In-process.
+- **A paid API** (`12-paid-api/`): sign-in with a DID, a Cashu payment request for each call, received and checked by the app (8), and the answer encrypted to the caller (6). Its test pays from a second wallet with the stack's mint. Stack.
+- **A publishing site** (`12-publishing/`): a small Memeplex client with its own DID that requests grants, publishes for its users and lists their publications from an indexer (9). Its test grants it from a second wallet and publishes. Stack.
 
 ## Steps
 
