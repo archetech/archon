@@ -273,7 +273,7 @@ describe('publishing', () => {
         await expect(agent.memeplexPublish({ kind: 'post', text: 'Not mine.' }, { grant: theirs })).rejects.toThrow(`grant: ${theirs} is a grant to`);
         await expect(agent.memeplexPublish({ kind: 'post', text: 'Not a grant.' }, { grant: aliceDid })).rejects.toThrow(`grant: ${aliceDid} is not a Memeplex grant`);
         await expect(agent.memeplexPublish({ kind: 'rating', target: scoped, rating: 1, min: 1, max: 5 }, { registry: REGISTRY, body: 'Text.' })).rejects.toThrow('options.body: a rating has no body');
-        await expect(agent.memeplexPublish({ kind: 'feed', title: 'Mine' }, { registry: REGISTRY })).rejects.toThrow('a feed is not published this way');
+        await expect(agent.memeplexPublish({ kind: 'feed', title: 'Mine' }, { registry: REGISTRY })).rejects.toThrow('not a valid feed: schema');
         await expect(agent.memeplexPublish('a post' as never, { registry: REGISTRY })).rejects.toThrow('object: an object with a kind is needed');
 
         expect(addText).not.toHaveBeenCalled();
@@ -397,7 +397,6 @@ describe('changing an object', () => {
         await expect(agent.memeplexWithdraw(readers)).rejects.toThrow(`${readers} is held by ${readerDid} under ${theirs}`);
         await expect(agent.memeplexEdit(mine, { kind: 'reply', target: hers, text: 'A reply instead.' })).rejects.toThrow('an edit cannot change an object\'s kind');
         await expect(agent.memeplexEdit(reply, { kind: 'reply', target: hers, text: 'Moved.' })).rejects.toThrow('an edit cannot change an object\'s target');
-        await expect(agent.memeplexEdit(mine, { kind: 'feed', title: 'A feed instead.' })).rejects.toThrow('a feed is not published this way');
         await expect(agent.memeplexEdit(theirs, { kind: 'post', text: 'A grant.' })).rejects.toThrow(`${theirs} is not a published object`);
         await expect(agent.memeplexEdit(mine, { kind: 'post' })).rejects.toThrow('not a valid post: schema');
     });
@@ -624,9 +623,6 @@ describe('continuing a publication, refused', () => {
         const post = await alice.memeplexPublish({ kind: 'post', text: 'Hers.' }, { registry: REGISTRY });
         const reply = await alice.memeplexPublish({ kind: 'reply', target: post, text: 'Her reply.' }, { registry: REGISTRY });
         const offChain = await alice.createAsset({ memeplex: { v: 1, kind: 'post', author: aliceDid, text: 'Off chain.' } }, { registry: 'hyperswarm' });
-        const feed = await alice.createAsset({ memeplex: {
-            v: 1, kind: 'feed', author: aliceDid, title: 'A feed', content: { cid: 'bagaaierafeeddocumentaaaaaaaaaa', type: 'application/json', bytes: 2 },
-        } }, { registry: REGISTRY });
         const gone = await alice.memeplexPublish({ kind: 'post', text: 'Gone.' }, { registry: REGISTRY });
         await anchor();
         expect(await alice.memeplexWithdraw(gone)).toBe(true);
@@ -643,7 +639,6 @@ describe('continuing a publication, refused', () => {
         await expect(alice.memeplexContinue(post, { changes: { text: null } })).rejects.toThrow('not a valid post: schema');
         await expect(alice.memeplexContinue(post, { body: 'And a body.' })).rejects.toThrow('not a valid post: schema');
         await expect(alice.memeplexContinue(offChain)).rejects.toThrow('hyperswarm is not a registry an object may be published on');
-        await expect(alice.memeplexContinue(feed)).rejects.toThrow('object: a feed is not published this way, since its document has to be built and stored first');
         await expect(agent.memeplexContinue(post)).rejects.toThrow(`${post} is not a publication of this identity's`);
         await expect(alice.memeplexContinue(post, { versionId: 7 as never })).rejects.toThrow('options.versionId: a version ID is needed');
         await expect(alice.memeplexContinue(post, { changes: 'Text.' as never })).rejects.toThrow('options.changes: an object of fields is needed');
@@ -651,7 +646,7 @@ describe('continuing a publication, refused', () => {
 
         expect(addText).not.toHaveBeenCalled();
         expect(await agent.listAssets()).toHaveLength(0);
-        expect(await alice.listAssets()).toHaveLength(4);
+        expect(await alice.listAssets()).toHaveLength(3);
     });
 
     it('refuses a grant that is not to the identity, not from the author, revoked, not anchored, on another registry or too narrow', async () => {
@@ -696,26 +691,65 @@ describe('continuing a publication, refused', () => {
     });
 });
 
-describe('a collection', () => {
-    it('is not published, edited or continued by these commands, since its document has to be stored first, and its status is the indexer\'s', async () => {
-        const refusal = 'object: a collection is not published this way, since its document has to be built and stored first';
-        const contents = { cid: 'bagaaieracollectiondocumentaaaaaaaa', type: 'application/json', bytes: 2 };
-        const addText = jest.spyOn(gatekeeper, 'addText');
-        const mine = await agent.memeplexPublish({ kind: 'post', text: 'Mine.' }, { registry: REGISTRY });
+describe('a collection or a feed', () => {
+    const memeplexOf = async (did: string) => (await gatekeeper.resolveDID(did)).didDocumentData as Record<string, any>;
+    const chapter = 'did:cid:bagaaierachapteroneaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const followed = 'did:cid:bagaaierafollowedaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
-        await expect(agent.memeplexPublish({ kind: 'collection', title: 'A book', content: contents }, { registry: REGISTRY })).rejects.toThrow(refusal);
-        await expect(agent.memeplexPublish({ kind: 'collection', title: 'A book' }, { registry: REGISTRY, body: 'Chapters.' })).rejects.toThrow(refusal);
-        await expect(agent.memeplexEdit(mine, { kind: 'collection', title: 'A book instead.', content: contents })).rejects.toThrow(refusal);
-        expect(addText).not.toHaveBeenCalled();
+    it('is published, edited and continued with its JSON document as the body', async () => {
+        const document = JSON.stringify({ collection: 1, entries: [{ title: 'Part 1', entries: [{ did: chapter }] }] });
+        const book = await agent.memeplexPublish({ kind: 'collection', title: 'A book' }, { registry: REGISTRY, body: document });
+        const { content } = (await memeplexOf(book)).memeplex;
 
-        const book = await alice.createAsset({ memeplex: { v: 1, kind: 'collection', author: aliceDid, title: 'A book', content: contents } }, { registry: REGISTRY });
-
+        expect(content).toEqual({ cid: expect.any(String), type: 'application/json', bytes: new TextEncoder().encode(document).length });
+        expect(await gatekeeper.getText(content.cid)).toBe(document);
         await anchor();
-        await expect(alice.memeplexContinue(book)).rejects.toThrow(refusal);
-        await expect(alice.memeplexEdit(book, { kind: 'collection', title: 'A book, renamed.', content: contents })).rejects.toThrow(refusal);
+
+        const renamed = JSON.stringify({ collection: 1, entries: [{ did: chapter, title: 'Chapter 1' }], text: '# A book' });
+
+        expect(await agent.memeplexEdit(book, { kind: 'collection', title: 'A book, renamed' }, { body: renamed })).toBe(true);
+        expect(await gatekeeper.getText((await memeplexOf(book)).memeplex.content.cid)).toBe(renamed);
+        await anchor();
         expect(await agent.memeplexStatus(book)).toMatchObject({
-            did: book, state: 'published', current: 0, memeplex: { kind: 'collection', title: 'A book' }, related: [], publishedIn: [],
+            did: book, state: 'published', current: 1, memeplex: { kind: 'collection', title: 'A book, renamed' },
         });
+
+        // Alice continues it, once keeping its document and once with a new one.
+        const hers = await alice.memeplexPublish({ kind: 'collection', title: 'Her book' }, { registry: REGISTRY, body: document });
+        await anchor();
+        const kept = await alice.memeplexContinue(hers);
+        const replaced = await alice.memeplexContinue(hers, { body: renamed });
+
+        expect((await memeplexOf(kept)).memeplex.content).toEqual((await memeplexOf(hers)).memeplex.content);
+        expect(await gatekeeper.getText((await memeplexOf(replaced)).memeplex.content.cid)).toBe(renamed);
+    });
+
+    it('publishes a feed with its document as the body', async () => {
+        const document = JSON.stringify({ feed: 1, title: 'Reading', follows: [followed], hides: [], labellers: [], hideLabels: ['spam'] });
+        const feed = await agent.memeplexPublish({ kind: 'feed', title: 'Reading' }, { registry: REGISTRY, body: document });
+
+        expect((await memeplexOf(feed)).memeplex.content).toMatchObject({ type: 'application/json', bytes: document.length });
+        expect(await gatekeeper.getText((await memeplexOf(feed)).memeplex.content.cid)).toBe(document);
+    });
+
+    it('refuses a document that breaks a rule of its kind, and stores nothing for it', async () => {
+        const addText = jest.spyOn(gatekeeper, 'addText');
+
+        await expect(agent.memeplexPublish({ kind: 'collection', title: 'A book' }, { registry: REGISTRY, body: 'Chapters.' }))
+            .rejects.toThrow('options.body: a collection\'s document is JSON');
+        await expect(agent.memeplexPublish({ kind: 'collection', title: 'A book' }, { registry: REGISTRY, body: JSON.stringify({ collection: 1, entries: [{ title: 'Empty' }] }) }))
+            .rejects.toThrow('options.body: a heading, an entry without a `did`, has a `title` and entries under it');
+        await expect(agent.memeplexPublish({ kind: 'feed', title: 'Reading' }, { registry: REGISTRY, body: JSON.stringify({ feed: true }) }))
+            .rejects.toThrow('options.body: `feed` is the version of the document, 1');
+        await expect(agent.memeplexPublish({ kind: 'feed', title: 'Reading' }, { registry: REGISTRY, body: JSON.stringify({ feed: 1, title: 'Reading', follows: ['alice'], hides: [], labellers: [], hideLabels: [] }) }))
+            .rejects.toThrow('options.body: `follows` is a list of DIDs');
+        await expect(agent.memeplexPublish({ kind: 'tag', target: chapter, targetVersion: 'bagaaieraversionaaaaaaaaaaaaaa', tag: 'x' }, { registry: REGISTRY, body: '{}' }))
+            .rejects.toThrow('options.body: a tag has no body');
+        await expect(agent.memeplexPublish({ kind: 'collection', title: 'A book' }, { registry: REGISTRY, body: 7 as never }))
+            .rejects.toThrow('options.body: the text of a post or paper, or the JSON document of a feed or collection, is needed');
+
+        expect(addText).not.toHaveBeenCalled();
+        expect(await agent.listAssets()).toHaveLength(0);
     });
 });
 

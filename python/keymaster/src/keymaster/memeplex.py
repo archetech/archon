@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from .errors import KeymasterError
 from .grant import GRANT_LINK_PREFIX, JS_WHITESPACE, anchored_on
+from .memeplex_documents import read_collection_or_why, read_feed_or_why
 from .memeplex_validate import (
     PERMITTED_REGISTRIES,
     action_for,
@@ -34,8 +35,16 @@ if TYPE_CHECKING:
 
 # The kinds that have a body, and what stands for the reference to a body
 # while the object is checked, before the body is stored.
-BODY_KINDS = ("post", "paper")
-BODY_TYPE = "text/markdown"
+# The kinds that refer to a body as their ``content``, the type of each body
+# and, for a feed or a collection, the rules its JSON document must follow.
+BODIES: dict[str, tuple[str, Any]] = {
+    "post": ("text/markdown", None),
+    "paper": ("text/markdown", None),
+    "feed": ("application/json", read_feed_or_why),
+    "collection": ("application/json", read_collection_or_why),
+}
+# What stands for the reference to a body while the object is checked,
+# before the body is stored.
 UNSTORED = "bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 # Where a grant request is made, and how long it stays valid. A request is not
@@ -473,12 +482,6 @@ class Memeplex:
     def _fields(fields: Any) -> dict[str, Any]:
         if not isinstance(fields, dict) or not isinstance(fields.get("kind"), str):
             raise _invalid_parameter("object: an object with a kind is needed")
-        # A feed's lists and a collection's contents are in a document that
-        # the object refers to, which has to be built and stored first.
-        if fields["kind"] in ("feed", "collection"):
-            raise _invalid_parameter(
-                f"object: a {fields['kind']} is not published this way, since its document has to be built and stored first"
-            )
         return fields
 
     async def _lookup(self, identifier: Any, label: str) -> str:
@@ -575,20 +578,31 @@ class Memeplex:
 
     async def _with_body(self, fields: dict[str, Any], body: Any, check: Any) -> dict[str, Any]:
         """The fields with ``body`` stored on the node and referred to as
-        ``content``. ``check`` refuses what the operation would refuse, so
+        ``content``: the Markdown text of a post or paper, or the JSON
+        document of a feed or a collection, stored exactly as given. A
+        document that breaks a rule of its kind is refused, since a reader
+        ignores it. ``check`` refuses what the operation would refuse, so
         that nothing is stored for an object that would not be published:
         what is stored is pinned, and nothing unpins it."""
         if body is None:
             return fields
         if not isinstance(body, str) or len(body) == 0:
-            raise _invalid_parameter("options.body: the text of the post or paper is needed")
-        if fields["kind"] not in BODY_KINDS:
+            raise _invalid_parameter(
+                "options.body: the text of a post or paper, or the JSON document of a feed or collection, is needed"
+            )
+        if fields["kind"] not in BODIES:
             raise _invalid_parameter(f"options.body: a {fields['kind']} has no body")
 
+        body_type, read = BODIES[fields["kind"]]
+        if read is not None:
+            problem = read(body).get("problem")
+            if problem is not None:
+                raise _invalid_parameter(f"options.body: {problem}")
+
         size = len(body.encode("utf-8"))
-        await self._run(check({**fields, "content": {"cid": UNSTORED, "type": BODY_TYPE, "bytes": size}}))
+        await self._run(check({**fields, "content": {"cid": UNSTORED, "type": body_type, "bytes": size}}))
         cid = await self.gatekeeper.add_text(body)
-        return {**fields, "content": {"cid": cid, "type": BODY_TYPE, "bytes": size}}
+        return {**fields, "content": {"cid": cid, "type": body_type, "bytes": size}}
 
     async def request_grant(self, name: Any, options: Any = None) -> dict[str, Any]:
         """Creates a grant request as the identity: an asset on
@@ -769,8 +783,6 @@ class Memeplex:
         unchanged = await self._run(client.check_continuation(did, at))
         if not unchanged:
             raise _keymaster_error("the node did not accept the object")
-        # A feed or a collection is refused as the other commands refuse it.
-        self._fields(unchanged["memeplex"])
         await self._supported(unchanged["registry"])
 
         # The version checked is the one continued, even if the object gains

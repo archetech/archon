@@ -3,6 +3,7 @@ import express from 'express';
 import type { Request, Response, Router } from 'express';
 import { IndexerError } from '@didcid/memeplex/client';
 import type { IndexerClient } from '@didcid/memeplex/client';
+import { readFeed } from '@didcid/memeplex';
 import type { Relation } from '@didcid/memeplex';
 
 // A user's private feeds and settings, kept in vaults that the service's own
@@ -395,31 +396,12 @@ export interface StoredFeed {
 export const versionOf = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('base64url');
 
 // The lists of a published feed's document, or undefined when it is not a
-// valid feed document. Fields this service does not know are ignored, and so
-// is `includes`: a published feed is read as it is, and expands nothing.
+// valid feed document (`readFeed` in @didcid/memeplex, which Keymaster checks
+// a feed's document with before publishing it).
 export function publishedLists(text: string): FeedLists | undefined {
-    let doc: unknown;
+    const read = readFeed(text);
 
-    try {
-        doc = JSON.parse(text);
-    }
-    catch {
-        return undefined;
-    }
-    if (!isObject(doc)) {
-        return undefined;
-    }
-
-    const { includes: _includes, ...rest } = doc;
-
-    void _includes;
-    if (feedProblem(rest) !== undefined) {
-        return undefined;
-    }
-
-    const valid = rest as unknown as FeedDocument;
-
-    return { follows: valid.follows, hides: valid.hides, labellers: valid.labellers, hideLabels: valid.hideLabels };
+    return read && { follows: read.follows, hides: read.hides, labellers: read.labellers, hideLabels: read.hideLabels };
 }
 
 // A published feed as the service reads it: the attributed version of its

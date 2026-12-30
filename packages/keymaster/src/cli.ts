@@ -2360,7 +2360,7 @@ program
     .description('Publish a Memeplex object from a JSON file of its fields')
     .option('--grant <grant>', 'publish under this grant to the current ID, for the grant\'s user')
     .option('-r, --registry <registry>', 'publish under the current ID\'s own key on this registry, such as BTC:mainnet')
-    .option('--body <file>', 'a Markdown file to store on the node as the body of a post or paper')
+    .option('--body <file>', 'a Markdown file for a post or paper, or the JSON document of a feed or collection, to store on the node as its body')
     .option('--identity <identity>', 'act as this identity of the wallet, by name or DID (default: the current ID)')
     .action(async (file, options) => {
         try {
@@ -2382,7 +2382,7 @@ program
 program
     .command('memeplex-edit <id> <file>')
     .description('Replace a Memeplex object the current ID holds with the fields in a JSON file')
-    .option('--body <file>', 'a Markdown file to store on the node as the body of a post or paper')
+    .option('--body <file>', 'a Markdown file for a post or paper, or the JSON document of a feed or collection, to store on the node as its body')
     .option('--identity <identity>', 'act as this identity of the wallet, by name or DID (default: the current ID)')
     .action(async (id, file, options) => {
         try {
@@ -2432,7 +2432,7 @@ program
     .description('Continue a Memeplex publication the current ID does not hold, with a new object; continue its head, which memeplex-status reports')
     .option('--grant <grant>', 'publish the continuation under this grant to the current ID from the author (default: the current ID\'s own key, as the author)')
     .option('--version-id <versionId>', 'the version to continue (default: the latest that is not a deletion)')
-    .option('--body <file>', 'a Markdown file to store on the node as the body of a post or paper')
+    .option('--body <file>', 'a Markdown file for a post or paper, or the JSON document of a feed or collection, to store on the node as its body')
     .option('--identity <identity>', 'act as this identity of the wallet, by name or DID (default: the current ID)')
     .action(async (id, file, options) => {
         try {

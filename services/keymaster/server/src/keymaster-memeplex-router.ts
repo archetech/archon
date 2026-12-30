@@ -89,9 +89,10 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
      *       Publishes an object under a grant to the current identity, for the grant's user on the grant's registry,
      *       or under the current identity's own key on a registry, with the current identity as the author. A
      *       response that names a `target` and no `targetVersion` is given the target's latest version on the node.
-     *       A `body` is stored on the node and the object's `content` refers to it. Refuses an object that is not
-     *       valid, a feed or a collection, a registry Memeplex does not permit, a grant that is not to the current identity, is
-     *       revoked or is not anchored yet, and a kind the grant's scope does not allow.
+     *       A `body` is stored on the node and the object's `content` refers to it: the Markdown text of a post or
+     *       paper, or the JSON document of a feed or collection. Refuses an object that is not valid, a document that
+     *       breaks a rule of its kind, a registry Memeplex does not permit, a grant that is not to the current identity,
+     *       is revoked or is not anchored yet, and a kind the grant's scope does not allow.
      *     requestBody:
      *       required: true
      *       content:
@@ -121,7 +122,7 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
      *                     description: A registry Memeplex permits, to publish under the current identity's own key.
      *                   body:
      *                     type: string
-     *                     description: The text of a post or a paper, in Markdown.
+     *                     description: The text of a post or a paper, in Markdown, or the JSON document of a feed or a collection.
      *     responses:
      *       200:
      *         description: The DID of the object.
@@ -183,7 +184,7 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
      *                       and naming one does not change it.
      *                   body:
      *                     type: string
-     *                     description: The text of a post or a paper, in Markdown.
+     *                     description: The text of a post or a paper, in Markdown, or the JSON document of a feed or a collection.
      *     responses:
      *       200:
      *         description: Whether the node accepted the edit.
@@ -350,7 +351,7 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
      *                     description: Fields that differ from the version continued; a field given as null is removed.
      *                   body:
      *                     type: string
-     *                     description: The text of a post or a paper, in Markdown, stored on the node as its `content`.
+     *                     description: The text of a post or a paper, in Markdown, or the JSON document of a feed or a collection, stored on the node as its `content`.
      *     responses:
      *       200:
      *         description: The DID of the continuation.
