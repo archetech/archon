@@ -3,10 +3,11 @@
 # $GITHUB_OUTPUT:
 #
 #   unit    the Jest suites, coverage and the Python tests: anything but
-#           Markdown and deploy/, except Markdown a test reads
+#           Markdown and deploy/, except Markdown a test reads and the book
 #   images  the Docker image builds: the paths the Dockerfiles copy from
 #   e2e     the CLI, parity and CLN smoke tests against those images: images,
-#           plus the tests and fixtures that drive them
+#           plus the tests and fixtures that drive them, and the book, whose
+#           examples also run against the test stack
 #
 # tests/ci/ci-affected.test.ts derives these inputs from the Dockerfiles, the
 # tests and the parity runner, so a new input fails CI rather than being
@@ -36,7 +37,7 @@ classify() {
         everything
         return
     fi
-    code=$( { grep -vE '(\.md$|^deploy/)' <<<"$paths"; grep -E '^docs/(scheme|plans/memeplex-reference-1436)\.md$' <<<"$paths"; } || true)
+    code=$( { grep -vE '(\.md$|^deploy/)' <<<"$paths"; grep -E '^(docs/(scheme|plans/memeplex-reference-1436)\.md|docs/book/.*)$' <<<"$paths"; } || true)
     local unit=false images=false e2e=false
     [ -n "$code" ] && unit=true
     # Root-level files (package.json, lockfiles, tsconfig, compose files,
@@ -44,7 +45,7 @@ classify() {
     if grep -qE '^(docker/|packages/|services/|apps/|scripts/|rust/|python/|[^/]+$)' <<<"$code"; then
         images=true
         e2e=true
-    elif grep -qE '^(tests/(cli|cli-tests|cln|gatekeeper|fixtures)/|tests/convergence/vectors\.json$)' <<<"$code"; then
+    elif grep -qE '^(tests/(cli|cli-tests|cln|gatekeeper|fixtures|book)/|tests/convergence/vectors\.json$|docs/book/)' <<<"$code"; then
         e2e=true
     fi
     printf 'unit=%s\nimages=%s\ne2e=%s\n' "$unit" "$images" "$e2e"

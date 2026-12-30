@@ -123,6 +123,7 @@
   },
   "include": [
     "tests/**/*.ts",
+    "docs/book/examples/**/*.ts",
     // Ambient declarations belonging to the services the tests import: module
     // shims for untyped packages, and the express-session augmentation herald
     // relies on. They are not reachable through an import, so without naming
