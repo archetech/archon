@@ -2361,16 +2361,20 @@ program
     .option('--grant <grant>', 'publish under this grant to the current ID, for the grant\'s user')
     .option('-r, --registry <registry>', 'publish under the current ID\'s own key on this registry, such as BTC:mainnet')
     .option('--body <file>', 'a Markdown file for a post or paper, or the JSON document of a feed or collection, to store on the node as its body')
+    .option('--pdf <file>', 'a paper\'s PDF, to store on the node as its pdf')
+    .option('--source <file>', 'a paper\'s source, LaTeX or a gzip archive, to store on the node as its source')
     .option('--identity <identity>', 'act as this identity of the wallet, by name or DID (default: the current ID)')
     .action(async (file, options) => {
         try {
-            const { grant, registry, body, identity } = options;
+            const { grant, registry, body, pdf, source, identity } = options;
             const object = JSON.parse(fs.readFileSync(file).toString());
             const did = await keymaster.memeplexPublish(object, {
                 identity,
                 grant,
                 registry,
                 body: body === undefined ? undefined : fs.readFileSync(body).toString(),
+                pdf: pdf === undefined ? undefined : fs.readFileSync(pdf).toString('base64'),
+                source: source === undefined ? undefined : fs.readFileSync(source).toString('base64'),
             });
             console.log(did);
         }
@@ -2383,14 +2387,18 @@ program
     .command('memeplex-edit <id> <file>')
     .description('Replace a Memeplex object the current ID holds with the fields in a JSON file')
     .option('--body <file>', 'a Markdown file for a post or paper, or the JSON document of a feed or collection, to store on the node as its body')
+    .option('--pdf <file>', 'a paper\'s PDF, to store on the node as its pdf')
+    .option('--source <file>', 'a paper\'s source, LaTeX or a gzip archive, to store on the node as its source')
     .option('--identity <identity>', 'act as this identity of the wallet, by name or DID (default: the current ID)')
     .action(async (id, file, options) => {
         try {
-            const { body, identity } = options;
+            const { body, pdf, source, identity } = options;
             const object = JSON.parse(fs.readFileSync(file).toString());
             const ok = await keymaster.memeplexEdit(id, object, {
                 identity,
                 body: body === undefined ? undefined : fs.readFileSync(body).toString(),
+                pdf: pdf === undefined ? undefined : fs.readFileSync(pdf).toString('base64'),
+                source: source === undefined ? undefined : fs.readFileSync(source).toString('base64'),
             });
             reportWrite(ok);
         }
@@ -2433,16 +2441,20 @@ program
     .option('--grant <grant>', 'publish the continuation under this grant to the current ID from the author (default: the current ID\'s own key, as the author)')
     .option('--version-id <versionId>', 'the version to continue (default: the latest that is not a deletion)')
     .option('--body <file>', 'a Markdown file for a post or paper, or the JSON document of a feed or collection, to store on the node as its body')
+    .option('--pdf <file>', 'a paper\'s PDF, to store on the node as its pdf')
+    .option('--source <file>', 'a paper\'s source, LaTeX or a gzip archive, to store on the node as its source')
     .option('--identity <identity>', 'act as this identity of the wallet, by name or DID (default: the current ID)')
     .action(async (id, file, options) => {
         try {
-            const { grant, versionId, body, identity } = options;
+            const { grant, versionId, body, pdf, source, identity } = options;
             const did = await keymaster.memeplexContinue(id, {
                 identity,
                 grant,
                 versionId,
                 changes: file === undefined ? undefined : JSON.parse(fs.readFileSync(file).toString()),
                 body: body === undefined ? undefined : fs.readFileSync(body).toString(),
+                pdf: pdf === undefined ? undefined : fs.readFileSync(pdf).toString('base64'),
+                source: source === undefined ? undefined : fs.readFileSync(source).toString('base64'),
             });
             console.log(did);
         }

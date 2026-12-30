@@ -11,7 +11,8 @@ import type {
     MemeplexPublishOptions,
     MemeplexWithdrawOptions,
 } from '@didcid/keymaster/types';
-import { PERMITTED_REGISTRIES, readCollectionOrWhy, readFeedOrWhy, validateGrant } from '@didcid/memeplex';
+import { PAPER_FILE_PROBLEM, PERMITTED_REGISTRIES, paperFileType, readCollectionOrWhy, readFeedOrWhy, validateGrant } from '@didcid/memeplex';
+import type { PaperFile } from '@didcid/memeplex';
 import { MemeplexClient, MemeplexClientError, allows } from '@didcid/memeplex/client';
 import type { ClientGatekeeper, ClientKeymaster, ObjectFields, UsableGrant } from '@didcid/memeplex/client';
 import { anchoredOn } from './grant.js';
@@ -41,8 +42,13 @@ const BODIES: Record<string, { type: string; problem?: (text: string) => string 
     feed: { type: 'application/json', problem: text => problemIn(readFeedOrWhy(text)) },
     collection: { type: 'application/json', problem: text => problemIn(readCollectionOrWhy(text)) },
 };
-// What stands for the reference to a body while the object is checked,
-// before the body is stored.
+// A paper's files, which options `pdf` and `source` carry as base64.
+const PAPER_FILES: PaperFile[] = ['pdf', 'source'];
+// Standard base64 with its padding, and nothing else, so that both ports
+// read the same bytes from the same text.
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+// What stands for the reference to a body or a file while the object is
+// checked, before it is stored.
 const UNSTORED = 'bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
 const isRecord = (value: unknown): value is Record<string, any> =>
@@ -213,40 +219,80 @@ export class Memeplex {
         return { ...fields, targetVersion: versionId };
     }
 
-    // The fields with `body` stored on the node and referred to as `content`:
-    // the Markdown text of a post or paper, or the JSON document of a feed or
-    // a collection, stored exactly as given. A document that breaks a rule
-    // of its kind is refused, since a reader ignores it. `check` refuses what
-    // the operation would refuse, so that nothing is stored for an object
-    // that would not be published: what is stored is pinned, and nothing
-    // unpins it.
-    private async withBody(fields: ObjectFields, body: unknown, check: (fields: ObjectFields) => Promise<unknown>): Promise<ObjectFields> {
-        if (body === undefined || body === null) {
+    // The fields with what the options carry stored on the node and referred
+    // to: `body` as `content`, the Markdown text of a post or paper or the
+    // JSON document of a feed or a collection, stored exactly as given; and a
+    // paper's `pdf` and `source`, given as base64, as `pdf` and `source`, with
+    // the type their bytes show. A document that breaks a rule of its kind is
+    // refused, since a reader ignores it, and so is a file that is not what
+    // its option names. `check` refuses what the operation would refuse, so
+    // that nothing is stored for an object that would not be published: what
+    // is stored is pinned, and nothing unpins it.
+    private async withStored(fields: ObjectFields, options: { body?: unknown; pdf?: unknown; source?: unknown }, check: (fields: ObjectFields) => Promise<unknown>): Promise<ObjectFields> {
+        const { body } = options;
+        const placeholders: Record<string, { cid: string; type: string; bytes: number }> = {};
+        const store: Array<{ field: string; type: string; bytes: number; add: () => Promise<string> }> = [];
+
+        if (body !== undefined && body !== null) {
+            if (typeof body !== 'string' || body.length === 0) {
+                throw new InvalidParameterError('options.body: the text of a post or paper, or the JSON document of a feed or collection, is needed');
+            }
+
+            const kind = BODIES[fields.kind];
+
+            if (!kind) {
+                throw new InvalidParameterError(`options.body: a ${fields.kind} has no body`);
+            }
+
+            const problem = kind.problem?.(body);
+
+            if (problem !== undefined) {
+                throw new InvalidParameterError(`options.body: ${problem}`);
+            }
+
+            store.push({ field: 'content', type: kind.type, bytes: new TextEncoder().encode(body).length, add: () => this.internals.gatekeeper.addText(body) });
+        }
+
+        for (const file of PAPER_FILES) {
+            const given = options[file];
+
+            if (given === undefined || given === null) {
+                continue;
+            }
+            if (typeof given !== 'string' || given === '' || !BASE64.test(given)) {
+                throw new InvalidParameterError(`options.${file}: the file's bytes in base64 are needed`);
+            }
+            if (fields.kind !== 'paper') {
+                throw new InvalidParameterError(`options.${file}: a ${fields.kind} has no ${file === 'pdf' ? 'PDF' : 'source'}`);
+            }
+
+            const data = Buffer.from(given, 'base64');
+            const type = paperFileType(file, data);
+
+            if (!type) {
+                throw new InvalidParameterError(`options.${file}: ${PAPER_FILE_PROBLEM[file]}`);
+            }
+
+            store.push({ field: file, type, bytes: data.length, add: () => this.internals.gatekeeper.addData(data) });
+        }
+
+        if (store.length === 0) {
             return fields;
         }
-        if (typeof body !== 'string' || body.length === 0) {
-            throw new InvalidParameterError('options.body: the text of a post or paper, or the JSON document of a feed or collection, is needed');
+
+        for (const each of store) {
+            placeholders[each.field] = { cid: UNSTORED, type: each.type, bytes: each.bytes };
         }
 
-        const kind = BODIES[fields.kind];
+        await this.run(() => check({ ...fields, ...placeholders }));
 
-        if (!kind) {
-            throw new InvalidParameterError(`options.body: a ${fields.kind} has no body`);
+        const stored: Record<string, { cid: string; type: string; bytes: number }> = {};
+
+        for (const each of store) {
+            stored[each.field] = { cid: await each.add(), type: each.type, bytes: each.bytes };
         }
 
-        const problem = kind.problem?.(body);
-
-        if (problem !== undefined) {
-            throw new InvalidParameterError(`options.body: ${problem}`);
-        }
-
-        const bytes = new TextEncoder().encode(body).length;
-
-        await this.run(() => check({ ...fields, content: { cid: UNSTORED, type: kind.type, bytes } }));
-
-        const cid = await this.internals.gatekeeper.addText(body);
-
-        return { ...fields, content: { cid, type: kind.type, bytes } };
+        return { ...fields, ...stored };
     }
 
     // Creates a grant request as the identity: an asset on
@@ -285,7 +331,7 @@ export class Memeplex {
     // own key on a registry. Returns the object's DID.
     async publish(object: MemeplexObjectFields, options: MemeplexPublishOptions = {}): Promise<string> {
         const fields = this.fields(object);
-        const { grant, registry, body } = options;
+        const { grant, registry } = options;
 
         if ((grant === undefined || grant === null) === (registry === undefined || registry === null)) {
             throw new InvalidParameterError('options: a grant or a registry is needed, and not both');
@@ -308,7 +354,7 @@ export class Memeplex {
                 throw new InvalidParameterError(`grant: ${read.did} does not allow a ${fields.kind}`);
             }
 
-            const stated = await this.withBody(await this.withTargetVersion(fields), body, checked => client.check(read, checked));
+            const stated = await this.withStored(await this.withTargetVersion(fields), options, checked => client.check(read, checked));
 
             published = await this.run(() => client.publish(read, stated));
         }
@@ -319,7 +365,7 @@ export class Memeplex {
 
             await this.supported(registry as string);
 
-            const stated = await this.withBody(await this.withTargetVersion(fields), body, checked => client.checkOwn(checked));
+            const stated = await this.withStored(await this.withTargetVersion(fields), options, checked => client.checkOwn(checked));
 
             published = await this.run(() => client.publishOwn(registry as string, stated));
         }
@@ -364,7 +410,7 @@ export class Memeplex {
         }
 
         const targeted = await this.withTargetVersion(fields, current?.memeplex);
-        const stated = await this.withBody(targeted, options.body, grant
+        const stated = await this.withStored(targeted, options, grant
             ? checked => client.check(grant, checked, did)
             : checked => client.checkOwn(checked, did));
         const edited = await this.run(() => grant ? client.edit(did, grant, stated) : client.editOwn(did, stated));
@@ -408,7 +454,7 @@ export class Memeplex {
     // `status` reports.
     async continue(id: string, options: MemeplexContinueOptions = {}): Promise<string> {
         const did = await this.lookup(id, 'did');
-        const { grant, versionId, changes, body } = options;
+        const { grant, versionId, changes } = options;
 
         if (versionId !== undefined && versionId !== null && (typeof versionId !== 'string' || versionId === '')) {
             throw new InvalidParameterError('options.versionId: a version ID is needed');
@@ -428,7 +474,7 @@ export class Memeplex {
         const read = grant === undefined || grant === null ? undefined : this.live(await this.grantToMe(grant, me));
         const at = { ...(versionId ? { version: versionId } : {}), ...(read ? { grant: read } : {}) };
         // The version as it is, under the grant or key, before any change:
-        // the registry is the object's, and a body is stored only for a
+        // the registry is the object's, and a body or a file is stored only for a
         // continuation that would be created.
         const unchanged = await this.run(() => client.checkContinuation(did, at));
 
@@ -439,9 +485,9 @@ export class Memeplex {
         await this.supported(unchanged.registry);
 
         // The version checked is the one continued, even if the object gains
-        // a version while a body is stored.
+        // a version while a body or a file is stored.
         const checked = { ...at, version: unchanged.memeplex.continuesVersion as string };
-        const stated = await this.withBody({ kind: unchanged.memeplex.kind as string, ...changed }, body,
+        const stated = await this.withStored({ kind: unchanged.memeplex.kind as string, ...changed }, options,
             fields => client.checkContinuation(did, checked, fields));
         const continued = await this.run(() => client.continueAt(did, checked, stated));
 

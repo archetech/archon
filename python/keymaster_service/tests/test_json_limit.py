@@ -188,3 +188,30 @@ def test_limits_binary_bodies_by_the_upload_limit():
     response = test_client.post("/echo", content=chunks(), headers={"content-type": "application/octet-stream"})
 
     assert response.status_code == 413
+
+
+def test_gives_the_memeplex_object_routes_room_for_two_files_of_the_upload_limit():
+    inner = FastAPI()
+
+    @inner.api_route("/api/v1/{rest:path}", methods=["POST", "PUT"])
+    async def anything(request: Request, rest: str):
+        return {"bytes": len(await request.body())}
+
+    # 1024 of JSON and two 3-byte files in base64 (4 bytes each).
+    test_client = TestClient(app_module.BodyLimit(inner, 1024, 3))
+    headers = {"content-type": "application/json"}
+    for method, path in [
+        ("post", "/api/v1/memeplex/objects"),
+        ("put", "/api/v1/memeplex/objects/did:cid:x"),
+        ("post", "/api/v1/memeplex/objects/did:cid:x/continue"),
+    ]:
+        send = getattr(test_client, method)
+        assert send(path, content=b"x" * 1032, headers=headers).status_code == 200
+        assert send(path, content=b"x" * 1033, headers=headers).status_code == 413
+    for method, path in [
+        ("post", "/api/v1/memeplex/objects/did:cid:x/hand-over"),
+        ("post", "/api/v1/memeplex/objects/did:cid:x"),
+        ("put", "/api/v1/memeplex/objects/did:cid:x/continue"),
+        ("post", "/api/v1/memeplex/grant-requests"),
+    ]:
+        assert getattr(test_client, method)(path, content=b"x" * 1025, headers=headers).status_code == 413

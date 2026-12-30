@@ -149,3 +149,31 @@ def read_feed_or_why(text: str) -> dict[str, Any]:
         "labellers": value["labellers"],
         "hideLabels": labels,
     }
+
+
+# What a paper's `pdf` or `source` file is, decided from its bytes alone, as
+# ``paperFileType`` in ``packages/memeplex/src/paper-file.ts`` decides it:
+# a PDF begins with ``%PDF-``; a source is a gzip archive (1f 8b) or LaTeX,
+# UTF-8 text with no NUL byte that does not begin as a PDF does. Both ports
+# run ``tests/fixtures/memeplex-paper-file-vectors.json``.
+PAPER_FILE_PROBLEM = {
+    "pdf": "not a PDF",
+    "source": "a source is LaTeX, or a gzip archive",
+}
+
+
+def paper_file_type(kind: str, data: bytes) -> str | None:
+    if kind == "pdf":
+        return "application/pdf" if data.startswith(b"%PDF-") else None
+    if kind != "source":
+        return None
+    if data[:2] == b"\x1f\x8b":
+        return "application/gzip"
+    # A PDF may be text throughout, and is no source for being so.
+    if data.startswith(b"%PDF-"):
+        return None
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return None if b"\x00" in data else "application/x-tex"

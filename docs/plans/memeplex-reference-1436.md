@@ -1175,8 +1175,9 @@ keymaster memeplex-publish post.json --grant did:cid:…grant
 ```
 
 These commands check the object against the schemas, the registry and the
-grant before they create anything, store a `--body` on the node, and fill in
-`v`, `author`, `grant` and a response's `targetVersion`. Building the asset
+grant before they create anything, store a `--body` and a paper's `--pdf`
+and `--source` on the node, and fill in `v`, `author`, `grant` and a
+response's `targetVersion`. Building the asset
 with `createAsset` instead skips all of that. `packages/keymaster/README.md`,
 "Memeplex", describes each command.
 

@@ -15,6 +15,8 @@ export { COLLECTION_DEPTH, COLLECTION_ENTRIES, COLLECTION_LIMIT, entryDids, read
 export type { CollectionDocument, CollectionEntry } from './collection.js';
 export { readFeed, readFeedOrWhy } from './feed.js';
 export type { FeedDocument, FeedLists } from './feed.js';
+export { PAPER_FILE_PROBLEM, paperFileType } from './paper-file.js';
+export type { PaperFile } from './paper-file.js';
 export { passageAgain, passageIn } from './passage.js';
 export type { Passage, PassageRange } from './passage.js';
 export type { AuthorResult } from './index-core.js';

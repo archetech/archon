@@ -1,0 +1,77 @@
+{
+    "description": "What a Memeplex paper's pdf or source file is, from its bytes (paperFileType in packages/memeplex/src/paper-file.ts, paper_file_type in python/keymaster/src/keymaster/memeplex_documents.py). type is null where the bytes are not that kind of file.",
+    "cases": [
+        {
+            "name": "a PDF",
+            "kind": "pdf",
+            "base64": "JVBERi0xLjcKJeLjz9MKMSAwIG9iago=",
+            "type": "application/pdf"
+        },
+        {
+            "name": "text is not a PDF",
+            "kind": "pdf",
+            "base64": "SGVsbG8sIHdvcmxk",
+            "type": null
+        },
+        {
+            "name": "a PDF header cut short",
+            "kind": "pdf",
+            "base64": "JVBERg==",
+            "type": null
+        },
+        {
+            "name": "a gzip archive is not a PDF",
+            "kind": "pdf",
+            "base64": "H4sIAAAkNWsC/6sAAIMW3IwBAAAA",
+            "type": null
+        },
+        {
+            "name": "a gzip archive as a source",
+            "kind": "source",
+            "base64": "H4sIAAAkNWsC/4tJyU8uzU3NK0nOSSwurk4sKslMzkmtBQBYCJ1lFwAAAA==",
+            "type": "application/gzip"
+        },
+        {
+            "name": "LaTeX as a source",
+            "kind": "source",
+            "base64": "XGRvY3VtZW50Y2xhc3N7YXJ0aWNsZX0KXGJlZ2lue2RvY3VtZW50fUNhZsOpXGVuZHtkb2N1bWVudH0K",
+            "type": "application/x-tex"
+        },
+        {
+            "name": "a PDF is not a source",
+            "kind": "source",
+            "base64": "JVBERi0xLjQKcGxhaW4gdGV4dAo=",
+            "type": null
+        },
+        {
+            "name": "invalid UTF-8 is not a source",
+            "kind": "source",
+            "base64": "XHNlY3Rpb257QX3//g==",
+            "type": null
+        },
+        {
+            "name": "a NUL byte is not a source",
+            "kind": "source",
+            "base64": "XHNlY3Rpb257QX0A",
+            "type": null
+        },
+        {
+            "name": "a truncated UTF-8 sequence is not a source",
+            "kind": "source",
+            "base64": "Y2Fmww==",
+            "type": null
+        },
+        {
+            "name": "an encoded surrogate is not a source",
+            "kind": "source",
+            "base64": "7aCA",
+            "type": null
+        },
+        {
+            "name": "one gzip byte alone is LaTeX only if it is UTF-8",
+            "kind": "source",
+            "base64": "Hw==",
+            "type": "application/x-tex"
+        }
+    ]
+}

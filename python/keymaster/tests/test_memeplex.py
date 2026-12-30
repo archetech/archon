@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 from datetime import datetime, timedelta, timezone
+import gzip
 import hashlib
 import json
 from typing import Any
@@ -52,6 +53,11 @@ class Node(FakeGatekeeper):
     async def add_text(self, text: str) -> str:
         self.texts_added.append(text)
         return "b" + base64.b32encode(hashlib.sha256(text.encode()).digest()).decode().lower().rstrip("=")
+
+    async def add_data(self, data: bytes) -> str:
+        cid = "b" + base64.b32encode(hashlib.sha256(data).digest()).decode().lower().rstrip("=")
+        self.data_blobs[cid] = bytes(data)
+        return cid
 
     def anchor(self, registry: str = REGISTRY) -> None:
         """Anchors in one block every version on a chain registry that is not
@@ -888,3 +894,64 @@ def test_an_edit_of_a_continuation_keeps_what_it_continues_and_refuses_a_change_
             run(keymaster.memeplex_edit(did, {"kind": "post", "text": "Moved.", "continues": first, "continuesVersion": other_version}))
         with refuses("an edit cannot change an object's continues$"):
             run(keymaster.memeplex_edit(did, {"kind": "post", "text": "Moved.", "continues": other, "continuesVersion": other_version}))
+
+
+PDF = b"%PDF-1.7\n1 0 obj\n<< >>\nendobj\n"
+LATEX = "\\documentclass{article}\n\\begin{document}Café\\end{document}\n".encode()
+
+
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode()
+
+
+def _paper(bed) -> dict:
+    return {"kind": "paper", "title": "A paper", "summary": "Its abstract.", "authors": [bed.agent_did]}
+
+
+def test_a_papers_pdf_and_source_are_stored_from_base64_and_replaced_by_an_edit_and_a_continuation(bed):
+    did = run(bed.agent.memeplex_publish(_paper(bed), {"registry": REGISTRY, "body": "The text.", "pdf": _b64(PDF), "source": _b64(LATEX)}))
+    stated = bed.memeplex_of(did)
+
+    assert {k: v for k, v in stated["pdf"].items() if k != "cid"} == {"type": "application/pdf", "bytes": len(PDF)}
+    assert {k: v for k, v in stated["source"].items() if k != "cid"} == {"type": "application/x-tex", "bytes": len(LATEX)}
+    assert run(bed.node.get_data(stated["pdf"]["cid"])) == PDF
+    assert run(bed.node.get_data(stated["source"]["cid"])) == LATEX
+    bed.node.anchor()
+
+    revised = b"%PDF-1.7\n% revised\n"
+    assert run(bed.agent.memeplex_edit(did, {**_paper(bed), "content": stated["content"], "source": stated["source"]}, {"pdf": _b64(revised)})) is True
+    edited = bed.memeplex_of(did)
+    assert run(bed.node.get_data(edited["pdf"]["cid"])) == revised
+    assert edited["source"] == stated["source"]
+    bed.node.anchor()
+
+    archive = gzip.compress(LATEX)
+    continued = run(bed.agent.memeplex_continue(did, {"source": _b64(archive)}))
+    its = bed.memeplex_of(continued)
+    assert {k: v for k, v in its["source"].items() if k != "cid"} == {"type": "application/gzip", "bytes": len(archive)}
+    assert its["pdf"] == edited["pdf"]
+
+
+def test_a_paper_file_that_is_not_what_it_is_given_as_is_refused_and_nothing_is_stored(bed):
+    def publish(options):
+        return run(bed.agent.memeplex_publish(_paper(bed), {"registry": REGISTRY, "body": "The text.", **options}))
+
+    with refuses("options.pdf: not a PDF$"):
+        publish({"pdf": _b64(LATEX)})
+    with refuses("options.source: a source is LaTeX, or a gzip archive$"):
+        publish({"source": _b64(PDF)})
+    with refuses("options.source: a source is LaTeX, or a gzip archive$"):
+        publish({"source": _b64(b"\\\x00")})
+    for bad in ["not base64!", "JVBERi0", ""]:
+        with refuses("options.pdf: the file's bytes in base64 are needed$"):
+            publish({"pdf": bad})
+    with refuses("options.pdf: a post has no PDF$"):
+        run(bed.agent.memeplex_publish({"kind": "post", "text": "A post."}, {"registry": REGISTRY, "pdf": _b64(PDF)}))
+    with refuses("options.source: a post has no source$"):
+        run(bed.agent.memeplex_publish({"kind": "post", "text": "A post."}, {"registry": REGISTRY, "source": _b64(LATEX)}))
+    with pytest.raises(Exception):
+        run(bed.agent.memeplex_publish({"kind": "paper", "title": "A paper", "summary": "Its abstract."}, {"registry": REGISTRY, "body": "The text.", "pdf": _b64(PDF)}))
+
+    assert bed.node.texts_added == []
+    assert bed.node.data_blobs == {}
+    assert run(bed.agent.list_assets()) == []

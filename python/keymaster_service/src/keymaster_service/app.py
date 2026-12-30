@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import deque
 from contextlib import asynccontextmanager
 import hmac
+import re
 import json
 import logging
 import time
@@ -1342,15 +1343,31 @@ class BodyLimit:
     (ARCHON_KEYMASTER_WALLET_LIMIT), because an exported wallet holds every
     owned list and can pass the JSON limit; the TypeScript service gives that
     route its own parser.
+
+    The routes that publish, edit and continue a Memeplex object can carry a
+    paper's PDF and source in base64, so their limit is the JSON limit plus
+    room for two files of the upload limit in base64, as the TypeScript
+    service's ``memeplexLimit``.
     """
 
     WALLET_PATH = "/api/v1/wallet"
+    MEMEPLEX_OBJECTS = re.compile(r"/api/v1/memeplex/objects(/[^/]+(/continue)?)?")
 
     def __init__(self, app: Any, json: int, upload: int, wallet: int | None = None):
         self.app = app
         self.json = json
         self.upload = upload
         self.wallet = wallet if wallet is not None else json
+        self.memeplex = json + 2 * (-(-upload // 3) * 4)
+
+    @classmethod
+    def is_memeplex_object_write(cls, method: str, path: str) -> bool:
+        match = cls.MEMEPLEX_OBJECTS.fullmatch(path)
+        if match is None:
+            return False
+        if match.group(1) is None:
+            return method == "POST"
+        return method == ("PUT" if match.group(2) is None else "POST")
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope["type"] != "http":
@@ -1361,6 +1378,8 @@ class BodyLimit:
             limit = self.upload
         elif scope.get("method") == "PUT" and scope.get("path") == self.WALLET_PATH:
             limit = self.wallet
+        elif self.is_memeplex_object_write(scope.get("method", ""), scope.get("path", "")):
+            limit = self.memeplex
         else:
             limit = self.json
         length = self._header(scope, b"content-length")

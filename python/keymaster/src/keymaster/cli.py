@@ -1454,6 +1454,9 @@ async def cmd_memeplex_publish(km: Keymaster, args: argparse.Namespace) -> None:
         opts["registry"] = args.registry
     if args.body is not None:
         opts["body"] = _read_text(args.body)
+    for name in ("pdf", "source"):
+        if getattr(args, name) is not None:
+            opts[name] = base64.b64encode(Path(getattr(args, name)).read_bytes()).decode("ascii")
     print(await km.memeplex_publish(fields, _with_identity(opts, args)))
 
 
@@ -1462,6 +1465,9 @@ async def cmd_memeplex_edit(km: Keymaster, args: argparse.Namespace) -> None:
     opts: dict[str, Any] = {}
     if args.body is not None:
         opts["body"] = _read_text(args.body)
+    for name in ("pdf", "source"):
+        if getattr(args, name) is not None:
+            opts[name] = base64.b64encode(Path(getattr(args, name)).read_bytes()).decode("ascii")
     ok = await km.memeplex_edit(args.id, fields, _with_identity(opts, args))
     _report_write(ok)
 
@@ -1486,6 +1492,9 @@ async def cmd_memeplex_continue(km: Keymaster, args: argparse.Namespace) -> None
         opts["changes"] = json.loads(_read_text(args.file))
     if args.body is not None:
         opts["body"] = _read_text(args.body)
+    for name in ("pdf", "source"):
+        if getattr(args, name) is not None:
+            opts[name] = base64.b64encode(Path(getattr(args, name)).read_bytes()).decode("ascii")
     print(await km.memeplex_continue(args.id, _with_identity(opts, args)))
 
 
@@ -2170,11 +2179,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--grant", help="publish under this grant to the current ID, for the grant's user")
     sp.add_argument("-r", "--registry", help="publish under the current ID's own key on this registry, such as BTC:mainnet")
     sp.add_argument("--body", metavar="FILE", help="a Markdown file for a post or paper, or the JSON document of a feed or collection, to store on the node as its body")
+    sp.add_argument("--pdf", metavar="FILE", help="a paper's PDF, to store on the node as its pdf")
+    sp.add_argument("--source", metavar="FILE", help="a paper's source, LaTeX or a gzip archive, to store on the node as its source")
     sp.add_argument("--identity", help="act as this identity of the wallet, by name or DID (default: the current ID)")
     sp = add("memeplex-edit", "Replace a Memeplex object the current ID holds with the fields in a JSON file", cmd_memeplex_edit)
     sp.add_argument("id")
     sp.add_argument("file")
     sp.add_argument("--body", metavar="FILE", help="a Markdown file for a post or paper, or the JSON document of a feed or collection, to store on the node as its body")
+    sp.add_argument("--pdf", metavar="FILE", help="a paper's PDF, to store on the node as its pdf")
+    sp.add_argument("--source", metavar="FILE", help="a paper's source, LaTeX or a gzip archive, to store on the node as its source")
     sp.add_argument("--identity", help="act as this identity of the wallet, by name or DID (default: the current ID)")
     sp = add("memeplex-withdraw", "Withdraw a Memeplex object the current ID holds", cmd_memeplex_withdraw)
     sp.add_argument("id")
@@ -2193,6 +2206,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.add_argument("--version-id", help="the version to continue (default: the latest that is not a deletion)")
     sp.add_argument("--body", metavar="FILE", help="a Markdown file for a post or paper, or the JSON document of a feed or collection, to store on the node as its body")
+    sp.add_argument("--pdf", metavar="FILE", help="a paper's PDF, to store on the node as its pdf")
+    sp.add_argument("--source", metavar="FILE", help="a paper's source, LaTeX or a gzip archive, to store on the node as its source")
     sp.add_argument("--identity", help="act as this identity of the wallet, by name or DID (default: the current ID)")
     sp = add("memeplex-status", "Show what the node's Memeplex indexer reports for an object", cmd_memeplex_status)
     sp.add_argument("id")
