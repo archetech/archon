@@ -28,7 +28,7 @@ import { createResponseRouter } from '../../services/keymaster/server/src/keymas
 import { createSchemaRouter } from '../../services/keymaster/server/src/keymaster-schema-router.ts';
 import { createSchemaTemplateRouter } from '../../services/keymaster/server/src/keymaster-schema-template-router.ts';
 import { createVaultRouter } from '../../services/keymaster/server/src/keymaster-vault-router.ts';
-import { jsonBodyParser, walletBodyParser } from '../../services/keymaster/server/src/keymaster-body-limit.ts';
+import { isMemeplexObjectWrite, jsonBodyParser, memeplexLimit, sizeOf, walletBodyParser } from '../../services/keymaster/server/src/keymaster-body-limit.ts';
 import { checkAdminApiKey, checkPassphrase, createRequireAdminKey, MIN_ADMIN_API_KEY_LENGTH } from '../../services/keymaster/server/src/keymaster-admin.ts';
 import defaultConfig from '../../services/keymaster/server/src/config.js';
 
@@ -1037,5 +1037,67 @@ describe('NIP-44 admin boundary', () => {
         await call().expect(404);
         nip44Decrypt.mockRejectedValueOnce(new Error('storage unavailable'));
         await call().expect(500);
+    });
+});
+
+describe('the JSON limit of the Memeplex object routes', () => {
+    function mount() {
+        const app = express();
+        app.use(jsonBodyParser(defaultConfig));
+        app.all('/api/v1/{*rest}', (req, res) => { res.json({ size: JSON.stringify(req.body ?? null).length }); });
+        return app;
+    }
+
+    function bodyOfSize(bytes: number) {
+        return { object: { kind: 'paper' }, options: { pdf: 'A'.repeat(bytes) } };
+    }
+
+    it('reads sizes as the settings write them', () => {
+        expect(sizeOf('4mb')).toBe(4 * 1024 * 1024);
+        expect(sizeOf(' 10 MB ')).toBe(10 * 1024 * 1024);
+        expect(sizeOf('512kb')).toBe(512 * 1024);
+        expect(sizeOf('100')).toBe(100);
+        expect(() => sizeOf('1.5mb')).toThrow('invalid size');
+    });
+
+    it('is the JSON limit plus two files of the upload limit in base64', () => {
+        expect(memeplexLimit({ jsonLimit: '4mb', uploadLimit: '10mb' })).toBe(4 * 1024 * 1024 + 2 * Math.ceil(10 * 1024 * 1024 / 3) * 4);
+        expect(memeplexLimit({ jsonLimit: '1kb', uploadLimit: '3b' })).toBe(1024 + 8);
+    });
+
+    it.each([
+        ['POST', '/api/v1/memeplex/objects', true],
+        ['PUT', '/api/v1/memeplex/objects/did:cid:x', true],
+        ['POST', '/api/v1/memeplex/objects/did:cid:x/continue', true],
+        ['PUT', '/api/v1/memeplex/objects', false],
+        ['POST', '/api/v1/memeplex/objects/did:cid:x', false],
+        ['POST', '/api/v1/memeplex/objects/did:cid:x/hand-over', false],
+        ['PUT', '/api/v1/memeplex/objects/did:cid:x/continue', false],
+        ['POST', '/api/v1/memeplex/grant-requests', false],
+    ])('%s %s is a Memeplex object write: %s', (method, path, expected) => {
+        expect(isMemeplexObjectWrite(method, path)).toBe(expected);
+    });
+
+    it('accepts a 20 MB body on the object routes', async () => {
+        const app = mount();
+
+        for (const [method, path] of [['post', '/api/v1/memeplex/objects'], ['put', '/api/v1/memeplex/objects/did:cid:x'], ['post', '/api/v1/memeplex/objects/did:cid:x/continue']] as const) {
+            const response = await request(app)[method](path).send(bodyOfSize(20 * 1024 * 1024));
+
+            expect(response.status).toBe(200);
+        }
+    });
+
+    it('keeps the JSON limit on every other route', async () => {
+        const app = mount();
+
+        expect((await request(app).post('/api/v1/memeplex/objects/did:cid:x/hand-over').send(bodyOfSize(5 * 1024 * 1024))).status).toBe(413);
+        expect((await request(app).post('/api/v1/memeplex/grant-requests').send(bodyOfSize(5 * 1024 * 1024))).status).toBe(413);
+    });
+
+    it('refuses a body past the object routes\' limit', async () => {
+        const response = await request(mount()).post('/api/v1/memeplex/objects').send(bodyOfSize(memeplexLimit(defaultConfig)));
+
+        expect(response.status).toBe(413);
     });
 });
