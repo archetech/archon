@@ -13,7 +13,7 @@ A book about building decentralized apps on Archon, for two readers:
 - human developers building an app on DIDs, credentials, vaults, dmail, DIDComm, Lightning, Cashu or Memeplex;
 - AI agents that build such apps, or that use Archon themselves through the MCP server (`packages/mcp-server`).
 
-It covers the outline in #2324: what a decentralized app is on Archon, setup, identity, sign-in, credentials, shared data, messaging, payments, publishing, agents, production, and worked examples. It is published in three places: as Markdown in this repository, on the docs site, and on Memeplex as a collection. Every example in it runs in CI, so a change to an API that breaks an example fails a check.
+It covers the outline in #2324: what a decentralized app is on Archon, setup, identity, sign-in, credentials, shared data, messaging, payments, publishing, agents, production, and worked examples. It is published in three places: as Markdown in this repository, on the docs site, and on Memeplex as a collection. Every example that CI can run is run there, so a change to an API that breaks one fails a check. An example that CI cannot run is listed with the reason, in a list that CI checks.
 
 ## Design
 
@@ -42,9 +42,9 @@ Code in the book is never typed into the Markdown. Each example is a file in `do
 Examples run in two ways, depending on what they need:
 
 - **In-process.** An example that needs only a Keymaster and a Gatekeeper runs against an in-memory Gatekeeper, an in-memory IPFS and an in-memory wallet, as `tests/keymaster/*` do today. This covers identity, credentials, groups, vaults, polls, dmail, names that need no Herald, and Memeplex objects written with the Keymaster commands. A Jest suite, `tests/book/examples.test.ts`, runs these with the unit tests.
-- **Against the test stack.** An example that needs a service (Herald for sign-in and addresses, the DIDComm relay, Drawbridge, the MCP server) runs against the Docker stack that `npm run test:cli` already starts in `docker-build-test.yml`, as a new Jest config run after the CLI tests.
+- **Against the test stack.** An example that needs a service runs against the Docker stack that `start-node-ci` starts for the CLI tests in `docker-build-test.yml`, as a new Jest config run after them. That stack runs the Gatekeeper, Keymaster, Drawbridge, the DIDComm relay and a Cashu mint. It does not run Herald, so the book's job also starts Herald, for sign-in and addresses. The MCP server is not a Compose service: an example that uses it starts the server over stdio against the stack's Keymaster, as `tests/mcp-server/stdio.test.ts` does.
 
-An example whose service is not in the test stack, such as paying a Lightning invoice or minting Cashu from a real mint, is listed in `tests/book/not-run.json` with the reason. The list is checked: an example on it that the stack can run, or a marker that names neither a run example nor a listed one, fails the suite. This works the same way as the allowlists in `tests/wallet/ui-capability-parity.test.ts`, which make a gap a written decision instead of one nobody noticed.
+An example whose service is not in that stack, such as paying a Lightning invoice, is listed in `tests/book/not-run.json` with the reason. The list is checked: an example on it that the stack can run, or a marker that names neither a run example nor a listed one, fails the suite. This works the same way as the allowlists in `tests/wallet/ui-capability-parity.test.ts`, which make a gap a written decision instead of one nobody noticed.
 
 Recorded output is compared after DIDs, CIDs, keys and times are replaced with stable placeholders (`did:cid:…1`), so an example's output in the book reads like a real run and does not change on every run.
 
@@ -58,6 +58,8 @@ Recorded output is compared after DIDs, CIDs, keys and times are replaced with s
 
 The outputs are committed, and CI checks that they match what the script writes (`node scripts/book.mjs --check`), as the Memeplex validators are checked against their schemas. Committing them means the docs site needs no build step of its own.
 
+`scripts/ci-affected.sh` treats a change to any `.md` file as documentation only and skips the unit tests, except for `docs/scheme.md` and the Memeplex reference. `docs/book/` is added to those exceptions, so a change to a chapter runs the example suite and the `--check`.
+
 ### Docs site
 
 The docs site is GitHub Pages from `docs/`, which renders Markdown. `docs/index.md` gets a "Building on Archon" section that links the book's table of contents, `archon-book.md` and `llms.txt`.
@@ -66,11 +68,11 @@ The docs site is GitHub Pages from `docs/`, which renders Markdown. `docs/index.
 
 The book is published as a Memeplex collection: each chapter is an article (a `post` with a title, whose body is the chapter's built Markdown), and the collection lists the chapters, with headings for its parts. Entries name chapters without a `version`, so the collection follows each chapter's latest version. Each chapter states `part-of` the collection, so the indexer shows each chapter as published in the book, with Previous and Next.
 
-The Keymaster commands publish and edit articles with a body (`memeplexPublish`, `memeplexEdit`), but not collections: a collection's document has to be built and stored first. `scripts/publish-book.mjs` therefore uses `@didcid/memeplex/client` with a Keymaster:
+`scripts/publish-book.mjs` does this with a Keymaster, as the author:
 
-1. it publishes or edits each chapter as an article, under the author's own key (`publishOwn`, `editOwn`), on a permitted registry;
-2. it builds the collection document from `docs/book/README.md`'s table of contents, stores it, and publishes or edits the collection;
-3. it adds `part-of` to each chapter that lacks it.
+1. it publishes or edits each chapter as an article with Keymaster's `memeplexPublish` and `memeplexEdit`, under the author's own key and with no grant, on a permitted registry; these store the chapter's Markdown as the article's body;
+2. it builds the collection document from `docs/book/README.md`'s table of contents, stores it on the node, and publishes or edits the collection with `publishOwn` and `editOwn` from `@didcid/memeplex/client`, giving the stored document as `content`, because neither Keymaster publishes a collection (#2350); once #2350 is fixed, this step uses `memeplexPublish` too;
+3. it adds `part-of` to each chapter that lacks it, with `memeplexEdit`.
 
 It keeps the DIDs it published in `docs/book/published.json`, so a later run edits the same objects instead of creating new ones. It runs by hand for a release, not in CI, because publishing anchors operations on a chain and is signed with the author's key.
 
@@ -78,8 +80,8 @@ It keeps the DIDs it published in `docs/book/published.json`, so a later run edi
 
 Each step is one pull request.
 
-1. **The structure.** `docs/book/` with the table of contents and empty chapter files, `scripts/book.mjs` with its markers, outputs and `--check`, the in-process example suite with `not-run.json`, and one complete chapter to prove the path: chapter 3, Identity. The "Building on Archon" section in `docs/index.md`.
-2. **Examples against the test stack.** The Jest config and the workflow step after the CLI tests, proved with chapter 4, Sign-in.
+1. **The structure.** `docs/book/` with the table of contents and empty chapter files, `scripts/book.mjs` with its markers, outputs and `--check`, the in-process example suite with `not-run.json`, the `ci-affected.sh` exception, and one complete chapter to prove the path: chapter 3, Identity. The "Building on Archon" section in `docs/index.md`.
+2. **Examples against the test stack.** The Jest config, the workflow step after the CLI tests, Herald in that job's stack, and starting the MCP server over stdio, proved with chapter 4, Sign-in.
 3. **Chapters 1 and 2:** what a decentralized app is, and setup.
 4. **Chapters 5 and 6:** credentials, and groups, vaults and polls.
 5. **Chapters 7 and 8:** messaging, and payments.
@@ -101,5 +103,5 @@ The four open questions in #2324, with a recommendation for each:
 
 ## Limits
 
-- An example that needs a service outside the test stack is in the book but not run in CI, and `not-run.json` says why.
+- An example that needs a service outside the test stack, such as a Lightning payment, is in the book but not run in CI, and `not-run.json` says why.
 - The Memeplex publication follows the repository only when someone runs `scripts/publish-book.mjs`.
