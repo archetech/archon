@@ -55,7 +55,7 @@ An identity is an agent DID: a DID with keys, created by a wallet. `createId(nam
 The registry is where the DID's operations are ordered:
 
 - `local` keeps the DID on this node alone. It is not shared with other nodes and not anchored, which suits tests and data that never leaves one node.
-- `hyperswarm` shares the DID with every node over the Hyperswarm network within seconds, at no cost. Nothing anchors it on a chain.
+- `hyperswarm` relays the DID's operations to the nodes connected over the Hyperswarm network, usually within seconds, at no cost. Delivery is best effort: a node that was not connected receives them when it next syncs with a peer. Nothing anchors it on a chain.
 - A chain registry, such as `BTC:mainnet`, shares the DID in the same way and also anchors each operation in a transaction on that chain. An operation there takes as long as the chain takes to include it, costs the node a fee, and gets a position on the chain that every node agrees on.
 
 Without a registry, `createId` uses the Keymaster's default registry, which is `hyperswarm` unless the Keymaster was created with another one (a Keymaster service reads it from `ARCHON_DEFAULT_REGISTRY`). The node must support the registry; the Keymaster library's `listRegistries()` lists the ones it does.
@@ -69,9 +69,9 @@ Without a registry, `createId` uses the Keymaster's default registry, which is `
 - `didDocumentRegistration`: the DID's type (`agent` or `asset`), its registry and the version of the method.
 - `didDocumentMetadata`: when the DID was created and last updated, the `versionId` and `versionSequence` of the version returned, and whether that version is `confirmed`.
 
-A version is confirmed when its operation has arrived from the DID's own registry, for example when a Hyperswarm node has shared it back, or a chain has anchored it. "Confirmed" means anchored on the registry, not final: a node can still find out about a competing operation and choose between the two by the rules every node applies.
+A creation is always confirmed. A later version is confirmed when it and every version before it arrived from the DID's registry, for example when a Hyperswarm peer has shared each one back, or a chain has anchored each one; one unconfirmed version leaves every version after it unconfirmed too. "Confirmed" means anchored on the registry, not final: a node can still find out about a competing operation and choose between the two by the rules every node applies.
 
-Every version stays readable. Each of these options to `resolveDID` selects one:
+Every version of the history the node has accepted stays readable. A version that the node replaced with a competing operation is no longer part of that history, and asking for it by `versionId` returns `notFound`. Each of these options to `resolveDID` selects one version:
 
 - `versionSequence`: the version with that number, counting the creation as 1;
 - `versionTime`: the version that was current at that time;

@@ -114,7 +114,7 @@ describe.each(run)('example %s', (example) => {
         const output = await runExample(example);
         const file = outputPath(example);
 
-        if (process.env.BOOK_WRITE) {
+        if (process.env.BOOK_WRITE === '1') {
             writeFileSync(file, output);
         }
         expect(output).toBe(readFileSync(file, 'utf-8'));

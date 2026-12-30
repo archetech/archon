@@ -117,7 +117,9 @@ export function build() {
 
     const whole = [index];
     for (const name of chapters()) {
-        const chapter = relink(expand(readFileSync(path.join(BOOK, name), 'utf-8'), skipped));
+        // Relinked before the examples go in, so the code and output shown are
+        // exactly what the test ran.
+        const chapter = expand(relink(readFileSync(path.join(BOOK, name), 'utf-8')), skipped);
         files.set(name, chapter.replace(/^(# .+\n)/, `$1\n${checked}\n`));
         whole.push(chapter);
     }
