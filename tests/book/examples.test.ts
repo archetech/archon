@@ -60,8 +60,10 @@ afterAll(async () => {
     await ipfs.stop();
 });
 
+// BTC:mainnet is there for chapter 9's examples, which anchor what they
+// publish on it themselves, as its mediator would (09-publishing/node.ts).
 function newNode() {
-    const gatekeeper = new BookNode({ db: new DbJsonMemory('book'), ipfs, registries: ['local', 'hyperswarm'] });
+    const gatekeeper = new BookNode({ db: new DbJsonMemory('book'), ipfs, registries: ['local', 'hyperswarm', 'BTC:mainnet'] });
     const cipher = new CipherNode();
     const newKeymaster = async () => {
         const keymaster = new Keymaster({ gatekeeper, wallet: new WalletJsonMemory(), cipher, passphrase: 'passphrase' });

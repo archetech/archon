@@ -1,0 +1,16 @@
+Offers: {
+  "archon_create_id": true,
+  "archon_resolve_id": true,
+  "archon_remove_id": true
+}
+Created: did:cid:…1
+Identities: [
+  "Research agent"
+]
+Removing without confirm: refused: MCP error -32602: Input validation error: Invalid arguments for tool archon_remove_id: Invalid input: expected true at confirm
+Read-only offers: {
+  "archon_create_id": false,
+  "archon_resolve_id": true,
+  "archon_remove_id": false
+}
+Resolved its own DID: true

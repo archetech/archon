@@ -95,6 +95,15 @@ jobs:
       - name: Start Herald for the book's examples
         run: tests/book/start-stack.sh ${{ matrix.gatekeeper }} ${{ matrix.keymaster }}
 
+      # The MCP server example (10-agents/mcp.ts) starts the server from its
+      # build, as an agent host does. npm links a package's command only when
+      # the file it names exists, which it did not at `npm ci`, so the
+      # server's command is linked again after the build.
+      - name: Build the packages for the book's examples
+        run: |
+          npm run build
+          npm rebuild --ignore-scripts -w @didcid/mcp-server
+
       - name: Run the book's examples against the stack
         run: npm run test:book-stack
 
