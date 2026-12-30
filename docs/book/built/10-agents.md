@@ -146,9 +146,12 @@ export default async function mcp({ stack, log }: Book) {
     // The agent's own wallet, a file on the machine the agent runs on.
     const directory = await mkdtemp(path.join(os.tmpdir(), 'agent-'));
 
+    // Each server is a child process, spawned as soon as connecting starts,
+    // so its transport is kept for cleanup before anything can fail.
+    const transports: StdioClientTransport[] = [];
     const start = async (readOnly: boolean) => {
         const client = new Client({ name: 'example-agent', version: '1.0.0' });
-        await client.connect(new StdioClientTransport({
+        const transport = new StdioClientTransport({
             command: 'npx',
             args: ['--no', 'archon-mcp-server'],
             env: {
@@ -158,7 +161,9 @@ export default async function mcp({ stack, log }: Book) {
                 ARCHON_DEFAULT_REGISTRY: 'local',
                 ARCHON_MCP_READ_ONLY: readOnly ? 'true' : 'false',
             },
-        }));
+        });
+        transports.push(transport);
+        await client.connect(transport);
         return client;
     };
 
@@ -173,15 +178,8 @@ export default async function mcp({ stack, log }: Book) {
         return Object.fromEntries(names.map(name => [name, tools.some(tool => tool.name === name)]));
     };
 
-    const clients: Client[] = [];
-    const open = async (readOnly: boolean) => {
-        const client = await start(readOnly);
-        clients.push(client);
-        return client;
-    };
-
     try {
-        const agent = await open(false);
+        const agent = await start(false);
         log('Offers:', await offers(agent, ['archon_create_id', 'archon_resolve_id', 'archon_remove_id']));
 
         const did = await call(agent, 'archon_create_id', { name: 'Research agent' });
@@ -194,14 +192,13 @@ export default async function mcp({ stack, log }: Book) {
         await agent.close();
 
         // Read-only, the server offers no tool that changes anything.
-        const reader = await open(true);
+        const reader = await start(true);
         log('Read-only offers:', await offers(reader, ['archon_create_id', 'archon_resolve_id', 'archon_remove_id']));
         const document = await call(reader, 'archon_resolve_id');
         log('Resolved its own DID:', document.didDocument.id === did);
     }
     finally {
-        // Each server is a child process; close it even when a call failed.
-        await Promise.allSettled(clients.map(client => client.close()));
+        await Promise.allSettled(transports.map(transport => transport.close()));
         await rm(directory, { recursive: true, force: true });
     }
 }
