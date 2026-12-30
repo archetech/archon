@@ -13,6 +13,10 @@ type Reply = { status?: number, body: unknown };
 
 const SCRIPT = path.resolve('scripts/archon-cli.js');
 const OBJECT = 'did:cid:object';
+// Files whose bytes are not text, so that reading them as text would change them.
+const PDF = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0x0a, 0xff, 0xfe, 0x00, 0x80]);
+const SOURCE = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0xff, 0x00, 0xc3, 0x28]);
+const FILES = { pdf: PDF.toString('base64'), source: SOURCE.toString('base64') };
 const PUBLICATION = { state: 'published', did: OBJECT, versions: [{ outcome: 'attributed', type: 'create' }], current: 0, memeplex: { v: 1, kind: 'post' } };
 
 let server: http.Server;
@@ -26,6 +30,8 @@ beforeAll(async () => {
     cwd = mkdtempSync(path.join(tmpdir(), 'memeplex-cli-'));
     writeFileSync(path.join(cwd, 'post.json'), JSON.stringify({ kind: 'post', title: 'An article' }));
     writeFileSync(path.join(cwd, 'body.txt'), '# An article\n\nIts text.\n');
+    writeFileSync(path.join(cwd, 'paper.pdf'), PDF);
+    writeFileSync(path.join(cwd, 'source.tar.gz'), SOURCE);
     server = http.createServer((req, res) => {
         let raw = '';
         req.on('data', chunk => { raw += chunk; });
@@ -110,6 +116,13 @@ describe('memeplex-publish', () => {
         }]);
     });
 
+    it('sends the bytes of the PDF and the source in base64', async () => {
+        const { status } = await run('memeplex-publish', 'post.json', '-r', 'BTC:mainnet', '--pdf', 'paper.pdf', '--source', 'source.tar.gz');
+
+        expect(status).toBe(0);
+        expect(requests[0].body).toEqual({ object: { kind: 'post', title: 'An article' }, options: { registry: 'BTC:mainnet', ...FILES } });
+    });
+
     it('sends the registry for an object under the current ID\'s own key', async () => {
         const { status } = await run('memeplex-publish', 'post.json', '-r', 'BTC:mainnet');
 
@@ -146,6 +159,13 @@ describe('memeplex-edit', () => {
             route: `PUT /memeplex/objects/${OBJECT}`,
             body: { object: { kind: 'post', title: 'An article' }, options: { body: '# An article\n\nIts text.\n' } },
         }]);
+    });
+
+    it('sends the bytes of the PDF and the source in base64', async () => {
+        const { status } = await run('memeplex-edit', OBJECT, 'post.json', '--pdf', 'paper.pdf', '--source', 'source.tar.gz');
+
+        expect(status).toBe(0);
+        expect(requests[0].body).toEqual({ object: { kind: 'post', title: 'An article' }, options: FILES });
     });
 
     it('fails when the node did not accept the edit', async () => {
@@ -202,6 +222,13 @@ describe('memeplex-continue', () => {
             route: `POST /memeplex/objects/${OBJECT}/continue`,
             body: { options: { grant: 'did:cid:grant', versionId: 'bagaaieraversion', changes: { kind: 'post', title: 'An article' }, body: '# An article\n\nIts text.\n' } },
         }]);
+    });
+
+    it('sends the bytes of the PDF and the source in base64', async () => {
+        const { status } = await run('memeplex-continue', OBJECT, '--pdf', 'paper.pdf', '--source', 'source.tar.gz');
+
+        expect(status).toBe(0);
+        expect(requests[0].body).toEqual({ options: FILES });
     });
 
     it('sends no changes, grant or version when none are given', async () => {

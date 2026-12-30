@@ -6,6 +6,7 @@ object.
 
 from __future__ import annotations
 
+import base64
 import json
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,11 @@ OBJECT = "did:cid:object"
 REQUEST = {"did": "did:cid:request", "link": "archon://auth?grant=did:cid:request", "request": {"v": 1, "name": "Agent", "registries": ["BTC:mainnet"]}}
 PUBLICATION = {"state": "published", "did": OBJECT, "versions": [{"outcome": "attributed", "type": "create"}], "current": 0, "memeplex": {"v": 1, "kind": "post"}}
 BODY = "# An article\r\n\r\nIts text: ünïcödé.\n"
+# Files whose bytes are not text, so that reading them as text would change them.
+PDF = bytes([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x37, 0x0A, 0xFF, 0xFE, 0x00, 0x80])
+SOURCE = bytes([0x1F, 0x8B, 0x08, 0x00, 0xFF, 0x00, 0xC3, 0x28])
+FILES = {"pdf": base64.b64encode(PDF).decode(), "source": base64.b64encode(SOURCE).decode()}
+FILE_ARGS = ["--pdf", "paper.pdf", "--source", "source.tar.gz"]
 
 
 class _Gatekeeper:
@@ -38,6 +44,8 @@ def _run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, argv: list[str], keyma
     wallet.write_text(json.dumps({"version": 2, "seed": {}}))
     (tmp_path / "post.json").write_text(json.dumps({"kind": "post", "title": "An article"}))
     (tmp_path / "body.md").write_bytes(BODY.encode("utf-8"))
+    (tmp_path / "paper.pdf").write_bytes(PDF)
+    (tmp_path / "source.tar.gz").write_bytes(SOURCE)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("ARCHON_PASSPHRASE", "passphrase")
     monkeypatch.setenv("ARCHON_WALLET_PATH", str(wallet))
@@ -155,6 +163,19 @@ def test_continue_passes_the_changes_the_grant_the_version_and_the_body_and_prin
     assert stub.calls == [("memeplex_continue", (OBJECT, {
         "grant": "did:cid:grant", "versionId": "bagaaieraversion", "changes": {"kind": "post", "title": "An article"}, "body": BODY,
     }))]
+
+
+def test_publish_edit_and_continue_pass_the_bytes_of_the_pdf_and_the_source_in_base64(monkeypatch, tmp_path, capsys):
+    stub = _keymaster(memeplex_publish=OBJECT, memeplex_edit=True, memeplex_continue="did:cid:continued")
+
+    assert _run(monkeypatch, tmp_path, ["memeplex-publish", "post.json", "-r", "BTC:mainnet", *FILE_ARGS], stub) == 0
+    assert _run(monkeypatch, tmp_path, ["memeplex-edit", OBJECT, "post.json", *FILE_ARGS], stub) == 0
+    assert _run(monkeypatch, tmp_path, ["memeplex-continue", OBJECT, *FILE_ARGS], stub) == 0
+    assert stub.calls == [
+        ("memeplex_publish", ({"kind": "post", "title": "An article"}, {"registry": "BTC:mainnet", **FILES})),
+        ("memeplex_edit", (OBJECT, {"kind": "post", "title": "An article"}, FILES)),
+        ("memeplex_continue", (OBJECT, FILES)),
+    ]
 
 
 def test_continue_passes_no_options_when_none_are_given(monkeypatch, tmp_path, capsys):
