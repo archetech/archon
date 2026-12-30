@@ -20,7 +20,7 @@ A member can be a group too. `testGroup(group, member)` says whether a DID is in
 
 ## Vaults
 
-A vault holds named items that only its members can read. `createVault()` creates one controlled by the current identity, `addVaultMember(vault, member)` and `removeVaultMember(vault, member)` change who can read it, and `addVaultItem(vault, name, bytes)`, `removeVaultItem(vault, name)`, `listVaultItems(vault)` and `getVaultItem(vault, name)` manage what it holds. Only the owner can add or remove members and items; a member can only read. A member is an identity: a group cannot be a member, so an app that shares a vault with a group adds the group's members one by one.
+A vault holds named items that only its owner and its members can read; the owner reads it with its own key and is not listed among the members. `createVault()` creates one controlled by the current identity, `addVaultMember(vault, member)` and `removeVaultMember(vault, member)` change who can read it, and `addVaultItem(vault, name, bytes)`, `removeVaultItem(vault, name)`, `listVaultItems(vault)` and `getVaultItem(vault, name)` manage what it holds. Only the owner can add or remove members and items; a member can only read. A member is an identity: a group cannot be a member, so an app that shares a vault with a group adds the group's members one by one.
 
 A vault has a key pair of its own. Its items are encrypted to the vault's public key, and the vault holds one copy of the vault's private key for each member and the owner, each encrypted to that identity's key. An item up to 8 KB of ciphertext is stored in the vault's data; a larger one is stored on the node's IPFS, encrypted, and the vault names its CID.
 
@@ -121,7 +121,7 @@ A poll is a vault whose members are its voters. `createPoll(config)` creates one
 
 A voter votes with `votePoll(poll, vote)`, where `vote` is the option's number counting from 1, or 0 to spoil the ballot. The ballot is an asset of the voter's, encrypted to the poll's owner and the voter, and `sendBallot(ballot, poll)` sends the owner a notice naming it. The owner's wallet records a ballot in the poll with `updatePoll(ballot)`, which checks that the voter may vote and the deadline has not passed; a wallet that checks its notices does this for every ballot it finds (chapter 7).
 
-`viewPoll(poll)` shows the poll to whoever asks. The owner sees the count, how many have voted, and every ballot with its voter. A poll is final when its deadline has passed or everyone eligible has voted, and the owner is eligible too. Once it is final, `publishPoll(poll)` writes the results into the poll for the voters to read, without who voted how unless `{ reveal: true }` is given; `unpublishPoll(poll)` takes them out.
+`viewPoll(poll)` shows the poll to its owner and its voters, the only identities that can decrypt it; anyone else, and any other node, sees only the encrypted record. The owner sees the count, how many have voted, and every ballot with its voter. A poll is final when its deadline has passed or everyone eligible has voted, and the owner is eligible too. Once it is final, `publishPoll(poll)` writes the results into the poll for the voters to read, without who voted how unless `{ reveal: true }` is given; `unpublishPoll(poll)` takes them out.
 
 Who sees what:
 

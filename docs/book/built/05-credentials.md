@@ -22,7 +22,7 @@ Keymaster checks only that a schema has `$schema` and `properties`. It does not 
 
 ## Issuing
 
-The issuer builds the credential with `bindCredential(subject, { schema, claims, validFrom, validUntil })`, which fills in the issuer (the current identity), the subject and the schema, and signs and stores it with `issueCredential(credential)`. The credential is an asset of the issuer's, encrypted to the subject and to the issuer, so the node holds only ciphertext. Its DID is written into the credential as its `id` before the issuer signs it, so a copy of the credential under another DID does not verify.
+The issuer builds the credential with `bindCredential(subject, { schema, claims, validFrom, validUntil })`, which fills in the issuer (the current identity), the subject and the schema, and signs and stores it with `issueCredential(credential)`. The credential is an asset of the issuer's, and the node holds only ciphertext. When the subject is a `did:cid` DID, it is encrypted to the subject and the issuer. When the subject is a DID of another method, it is encrypted to the issuer alone, so the subject cannot read the asset, and the credential reaches them as a signed DIDComm attachment instead (chapter 7). Its DID is written into the credential as its `id` before the issuer signs it, so a copy of the credential under another DID does not verify.
 
 `issueCredential` returns the credential's DID. The issuer gives it to the holder: `sendCredential(did)` creates a notice to the subject naming it, which the holder's wallet finds when it checks its notices (chapter 7), or the app can hand the DID over itself. `listIssued()` lists what the current identity has issued.
 
