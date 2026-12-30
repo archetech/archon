@@ -1,8 +1,11 @@
+import { execFile } from 'node:child_process';
+import path from 'node:path';
+import { promisify } from 'node:util';
 import Keymaster from '@didcid/keymaster';
 import GatekeeperClient from '@didcid/clients/gatekeeper';
 import CipherNode from '@didcid/cipher/node';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
-import { notRun, stackExamples } from '../../scripts/book.mjs';
+import { EXAMPLES, notRun, placeholders, stackExamples } from '../../scripts/book.mjs';
 import { expectRecorded, runExample } from './harness.ts';
 import type { Stack } from '../../docs/book/examples/book.js';
 
@@ -11,11 +14,18 @@ import type { Stack } from '../../docs/book/examples/book.js';
 // and compares what each prints with the output recorded beside it.
 // BOOK_WRITE=1 records the output instead. Each example's wallets are new and
 // in memory, as a user's wallet in a browser or a phone is, and create their
-// identities on `local`, the stack's only registry.
+// identities on `local`, the stack's only registry. A Python example is run
+// with BOOK_PYTHON (python3 by default), which must be able to import
+// keymaster_sdk, and what it prints is its output.
 
 const gatekeeperUrl = process.env.ARCHON_BOOK_GATEKEEPER_URL || 'http://localhost:4224';
 const drawbridge = process.env.ARCHON_BOOK_DRAWBRIDGE_URL || 'http://localhost:4222';
 const adminKey = process.env.ARCHON_ADMIN_API_KEY || '0'.repeat(64);
+
+// The settings an app that uses the stack's Keymaster service reads from its
+// configuration (02-setup/service.ts and service.py).
+process.env.ARCHON_KEYMASTER_URL ||= 'http://localhost:4226';
+process.env.ARCHON_ADMIN_API_KEY ||= adminKey;
 let stack: Stack;
 
 const skipped: Record<string, string> = notRun();
@@ -58,8 +68,16 @@ it('has stack examples to run', () => {
     expect(examples.length).toBeGreaterThan(0);
 });
 
+async function runPython(example: string): Promise<string> {
+    const { stdout } = await promisify(execFile)(process.env.BOOK_PYTHON || 'python3', [path.join(EXAMPLES, example)], { env: process.env });
+    return placeholders(stdout);
+}
+
 describe.each(examples)('example %s', (example) => {
     it('prints the recorded output', async () => {
-        expectRecorded(example, await runExample(example, newKeymaster, stack));
+        const output = example.endsWith('.py')
+            ? await runPython(example)
+            : await runExample(example, newKeymaster, gatekeeper, stack);
+        expectRecorded(example, output);
     });
 });

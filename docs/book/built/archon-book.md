@@ -23,7 +23,7 @@ This book walks a developer from an empty project to a working app on Archon. Ea
 
 ## Reading the examples
 
-An example is a TypeScript module whose default export is an async function. The function is given a Keymaster with a new, empty wallet, a way to make another one on the same node (a second user, or a second device), and a `log` function; `examples/book.ts` describes them. Under each example is the output it printed when the book was built, with DIDs, content identifiers, times and keys replaced by numbered placeholders such as `did:cid:…1`.
+An example is a TypeScript module whose default export is an async function. The function is given a Keymaster with a new, empty wallet, a way to make another one on the same node (a second user, or a second device), the node itself, and a `log` function; `examples/book.ts` describes them. A Python example is a script that reads its settings from the environment and prints what it shows. Under each example is the output it printed when the book was built, with DIDs, content identifiers, times and keys replaced by numbered placeholders such as `did:cid:…1`.
 
 ## License
 
@@ -32,12 +32,304 @@ The text of this book is licensed under [CC BY 4.0](https://creativecommons.org/
 
 # 1. What a decentralized app is on Archon
 
-This chapter has not been written yet.
+**At the end of this chapter** you know the model the rest of the book relies on: what a DID is, what a node and a registry do, the difference between an agent and an asset, what an app keeps and what it never keeps, and which chapter covers each part an app may need.
+
+**It needs** nothing. The chapter has no code.
+
+## A DID is an account the user owns
+
+On Archon, a user's account is a DID (decentralized identifier), such as `did:cid:bagaaiera…`. The user creates it with their wallet, which holds its private keys. A wallet is a browser extension, an app on a phone, or a web wallet, and most users' keys are in one of those, not on a server. An app never holds them.
+
+The DID's document is public. It holds the identity's public keys, and anyone who reads it can check a signature made with them. Only the holder of the private keys can change the document, and every change is an operation signed with those keys.
+
+So an app does not create accounts or store passwords. It proves who a user is by asking their wallet: the app creates a challenge, the wallet signs an answer with the user's keys, and the app checks it (chapter 4). The user can take the same DID to every other app, and no app can take it away from them.
+
+## Nodes and registries
+
+A node stores DIDs and their operations, and resolves a DID: it returns the document as the DID's history of operations leaves it. Its Gatekeeper service does this, and an app talks to it over HTTP, usually through the node's Drawbridge, which serves the node's public routes. An app can use a public node or run its own (chapter 2).
+
+Each DID names a registry, where its operations are ordered:
+
+- `local` keeps the DID on one node. Nothing is shared with other nodes or anchored.
+- `hyperswarm` relays the DID's operations to the other nodes connected over the Hyperswarm network, at no cost, with best-effort delivery.
+- A chain registry, such as `BTC:mainnet`, shares the operations the same way and also anchors each one in a transaction on that chain, which gives it a position every node agrees on. It costs a fee and takes as long as the chain takes.
+
+A version of a DID is *confirmed* when it and every version before it arrived from the DID's registry: on `hyperswarm`, when a peer has shared them back; on a chain, when the chain has anchored them. Only a chain registry anchors. Confirmed is not final. A node that later learns of a competing operation chooses between the two by rules every node applies, and its answer can change. [One History, Everywhere](../../presentations/convergence.html) explains how nodes agree.
+
+## Agents and assets
+
+There are two kinds of DID:
+
+- An **agent** has keys of its own and controls itself. A user's identity is an agent, and so is an app's own identity.
+- An **asset** has no keys of its own. An agent controls it and signs its changes. A credential, a group, a vault, a poll, a file, an image, a challenge and a Memeplex publication are all assets.
+
+An agent can transfer an asset to another agent, which then controls it.
+
+## What an app keeps
+
+An app may have its own DID and its own wallet, for what it signs itself: issuing credentials (chapter 5), creating sign-in challenges (chapter 4), or publishing for users who granted it permission (chapter 9). That wallet's keys are the app's, and it keeps them as carefully as any secret.
+
+An app does not keep:
+
+- **Users' keys.** They stay in the users' wallets. Anything the app does as a user, it does by asking the user's wallet or under a grant the user made.
+- **Copies of what the node already does.** The node stores DIDs, resolves them, keeps their history and serves stored files. An app reads these from the node rather than keeping its own version, which would drift from it.
+
+What an app does keep is its own state: sessions, its users' settings, and whatever else is about the app rather than about the network. Data that users should control can go in a vault on the node, encrypted to the users who may read it (chapter 6).
+
+## Choosing the parts
+
+| An app that needs to | uses | chapter |
+| --- | --- | --- |
+| sign users in | challenges and responses, or Herald's OpenID Connect provider | 4 |
+| prove facts about a user, or let users prove them | credentials | 5 |
+| keep data that a group of users, or one user, may read | groups, vaults and encryption | 6 |
+| run a vote | polls | 6 |
+| send messages | dmail or DIDComm | 7 |
+| take or make payments | Lightning, L402 or Cashu | 8 |
+| publish, or publish for its users | Memeplex | 9 |
+| give an AI agent an identity, or let one use Archon | an agent's own DID and the MCP server | 10 |
+
+Every app also needs chapter 2, to connect to a node, and chapter 3, to create and read identities.
 
 
 # 2. Setup
 
-This chapter has not been written yet.
+**At the end of this chapter** you have a Keymaster connected to a node, with a wallet, and an identity in it: either a Keymaster library in your app's own process, or a Keymaster service that your app calls, from TypeScript or Python.
+
+**It needs** chapter 1, and Node.js 22.13 or later, or Python for the Python examples. The first example is given a node; the others need a running node with a Keymaster service.
+
+**Examples:** `library.ts`, run in-process, and `service.ts` and `service.py`, run against a node, all in `examples/02-setup/`.
+
+## Which node
+
+An app needs a node to create and resolve DIDs. It can use a public node, such as `https://archon.technology`, or run its own.
+
+A public node is the quickest start, and it is enough for an app whose users bring their own wallets. Its operator decides its limits: how many requests it answers from one address, how large a file it stores, and whether it charges for its API with L402 (chapter 8).
+
+An app runs its own node when it needs what a public node does not give it: its own Keymaster service, Herald for names and OpenID Connect sign-in, a Cashu mint, a Memepool site, higher limits, or no dependence on another operator. To try one, the deployment guide's minimal stack (`docker/compose/minimal.yml`, [Trying It Out](../../deployment.md#trying-it-out-the-minimal-stack)) starts six services: IPFS, Redis, the Gatekeeper, a Keymaster service, the Hyperswarm mediator and a CLI container. Chapter 11 covers running a node for real.
+
+## Which Keymaster
+
+The Keymaster holds a wallet and does everything that needs its keys: creating identities, signing operations, encrypting and decrypting. Every example in this book calls Keymaster methods. An app can have one in two ways, and both have the same methods, those of `KeymasterInterface` in `@didcid/clients`.
+
+**A Keymaster library**, in the app's own process. The app constructs it with:
+
+- `gatekeeper`: a client of its node, `GatekeeperClient.create({ url })` from `@didcid/clients/gatekeeper`;
+- `wallet`: a wallet store (below);
+- `cipher`: `CipherNode` from `@didcid/cipher/node` in Node.js, or `CipherWeb` from `@didcid/cipher/web` in a browser;
+- `passphrase`: the passphrase that encrypts the wallet;
+- optionally `defaultRegistry`, the registry used when a call names none (`hyperswarm` unless set).
+
+`loadOrCreateWallet()` loads the wallet in the store, or creates a new one, with a new recovery phrase, when the store is empty. `newWallet(phrase)` creates one from a phrase the app was given.
+
+```ts
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import Keymaster from '@didcid/keymaster';
+import WalletJson from '@didcid/keymaster/wallet/json';
+import CipherNode from '@didcid/cipher/node';
+import type { Book } from '../book.js';
+
+// A Keymaster library in the app's own process, with its wallet in a JSON file.
+export default async function library({ gatekeeper, log }: Book) {
+    // The passphrase encrypts the wallet. The app reads it from its
+    // configuration and never writes it into its code.
+    const passphrase = process.env.ARCHON_PASSPHRASE;
+    if (!passphrase) {
+        throw new Error('ARCHON_PASSPHRASE is not set');
+    }
+
+    const folder = mkdtempSync(path.join(tmpdir(), 'app-'));
+    try {
+        const open = () => new Keymaster({
+            gatekeeper,
+            wallet: new WalletJson('wallet.json', folder),
+            cipher: new CipherNode(),
+            passphrase,
+        });
+        const keymaster = open();
+
+        // The first start creates a wallet with a new recovery phrase; every
+        // start after it loads the one in the file.
+        await keymaster.loadOrCreateWallet();
+        const did = await keymaster.createId('Example app');
+        log('Created', did);
+        log('Identities:', await keymaster.listIds());
+        log('Current identity:', await keymaster.getCurrentId());
+
+        // The phrase is the key to every identity in the wallet. Show it to
+        // whoever owns the wallet, once; never log it.
+        const phrase = await keymaster.decryptMnemonic();
+        log('The recovery phrase has', phrase.split(' ').length, 'words');
+
+        // The file holds the wallet encrypted with the passphrase.
+        const file = readFileSync(path.join(folder, 'wallet.json'), 'utf-8');
+        log('The file holds the phrase in clear:', file.includes(phrase));
+
+        // The app restarts: a new Keymaster opens the same file.
+        const restarted = open();
+        await restarted.loadOrCreateWallet();
+        log('After a restart:', await restarted.listIds());
+    }
+    finally {
+        rmSync(folder, { recursive: true, force: true });
+    }
+}
+```
+
+*`02-setup/library.ts`*
+
+Output:
+
+```text
+Created did:cid:…1
+Identities: [
+  "Example app"
+]
+Current identity: Example app
+The recovery phrase has 12 words
+The file holds the phrase in clear: false
+After a restart: [
+  "Example app"
+]
+```
+
+**A Keymaster service**, which the app calls over HTTP with `KeymasterClient` from `@didcid/clients/keymaster`, or with `keymaster_sdk` from Python. The service holds the wallet, and the app authenticates with the service's admin key (`ARCHON_ADMIN_API_KEY`), sent as `X-Archon-Admin-Key`. That key gives full control of the wallet, so the service is only for the app that runs beside it: a node's Compose file binds the service's port to localhost, and the admin key stays in the app's configuration, never in a browser or in code.
+
+```ts
+import KeymasterClient from '@didcid/clients/keymaster';
+import type { Book } from '../book.js';
+
+// The same through a Keymaster service. The service holds the wallet; the app
+// calls it with the service's admin key, which it reads from its
+// configuration. Only the app reaches the service: it is not on the public
+// internet, and its port is bound to localhost unless the operator says
+// otherwise.
+export default async function service({ log }: Book) {
+    const url = process.env.ARCHON_KEYMASTER_URL;
+    const apiKey = process.env.ARCHON_ADMIN_API_KEY;
+    if (!url || !apiKey) {
+        throw new Error('ARCHON_KEYMASTER_URL and ARCHON_ADMIN_API_KEY must be set');
+    }
+
+    const keymaster = await KeymasterClient.create({ url, apiKey, waitUntilReady: true, intervalSeconds: 1, maxRetries: 30 });
+    log('Registries:', await keymaster.listRegistries());
+
+    // The service has one wallet and one current identity, which every caller
+    // shares: creating an identity makes it current for all of them. Putting
+    // the old one back afterwards is not atomic: another caller can act in
+    // between. So this runs only on a service nothing else is using at the
+    // time, such as one of the app's own while it is set up.
+    const before = await keymaster.getCurrentId();
+    const did = await keymaster.createId('Example app');
+    log('Created', did);
+    log('Listed:', (await keymaster.listIds()).includes('Example app'));
+    log('Current identity:', await keymaster.getCurrentId());
+
+    if (before) {
+        await keymaster.setCurrentId(before);
+    }
+    await keymaster.removeId('Example app');
+    log('Current identity put back:', await keymaster.getCurrentId() === before);
+}
+```
+
+*`02-setup/service.ts`*
+
+Output:
+
+```text
+Registries: [
+  "local"
+]
+Created did:cid:…1
+Listed: true
+Current identity: Example app
+Current identity put back: true
+```
+
+```py
+# The same through a Keymaster service, from Python. keymaster_sdk is a client
+# of the service, configured once for the whole process.
+import os
+
+import keymaster_sdk as keymaster
+
+keymaster.connect({
+    "url": os.environ["ARCHON_KEYMASTER_URL"],
+    "apiKey": os.environ["ARCHON_ADMIN_API_KEY"],
+    "waitUntilReady": True,
+    "intervalSeconds": 1,
+    "maxRetries": 30,
+})
+print("Registries:", keymaster.list_registries())
+
+# One wallet and one current identity, shared by every caller of the service.
+# Putting the old one back is not atomic, so this runs only on a service
+# nothing else is using at the time.
+before = keymaster.get_current_id()
+did = keymaster.create_id("Example app")
+print("Created", did)
+print("Listed:", "Example app" in keymaster.list_ids())
+print("Current identity:", keymaster.get_current_id())
+
+if before:
+    keymaster.set_current_id(before)
+keymaster.remove_id("Example app")
+print("Current identity put back:", keymaster.get_current_id() == before)
+```
+
+*`02-setup/service.py`*
+
+Output:
+
+```text
+Registries: ['local']
+Created did:cid:…1
+Listed: True
+Current identity: Example app
+Current identity put back: True
+```
+
+The trade-off:
+
+- A library keeps the wallet in the app. The app has the wallet to itself, chooses where it is stored, and needs no service beside it. It must keep the wallet file and the passphrase safe.
+- A service is shared. It has one wallet with **one current identity, which every caller shares**: when one caller creates an identity or calls `setCurrentId`, the identity changes for every other caller too, including other apps on the same node, such as Herald, which signs its sign-in challenges as the current identity. An app on a shared service names the identity it acts as where a method takes one, and does not change the current identity. Changing it and putting it back, as the examples below do, is two requests, and another caller can act in between, so it is safe only on a service that nothing else is using at the time. Apps that each need their own current identity each use a service of their own, or the library.
+
+A user's wallet in a browser or a phone is a Keymaster library too, with a browser store. That is where users' keys live; an app's Keymaster holds only the app's own.
+
+## Wallet storage
+
+A wallet store keeps the wallet, which the Keymaster encrypts with the passphrase before it is stored. The stores in `@didcid/keymaster`:
+
+| Store | Import | Keeps the wallet in |
+| --- | --- | --- |
+| `WalletJson` | `@didcid/keymaster/wallet/json` | a JSON file, `data/wallet.json` by default |
+| `WalletSQLite` | `@didcid/keymaster/wallet/sqlite` | an SQLite file |
+| `WalletRedis` | `@didcid/keymaster/wallet/redis` | Redis, at `ARCHON_REDIS_URL` |
+| `WalletMongo` | `@didcid/keymaster/wallet/mongo` | MongoDB, at `ARCHON_MONGODB_URL` |
+| `WalletWeb` | `@didcid/keymaster/wallet/web` | a browser's `localStorage` |
+| `WalletChrome` | `@didcid/keymaster/wallet/chrome` | a browser extension's `chrome.storage.local` |
+| `WalletJsonMemory` | `@didcid/keymaster/wallet/json-memory` | memory only, for tests |
+
+`WalletCache` (`@didcid/keymaster/wallet/cache`) wraps another store and keeps the wallet in memory between reads. A Keymaster service chooses its store with `ARCHON_KEYMASTER_DB`.
+
+Every identity's keys are derived from the wallet's recovery phrase, which `decryptMnemonic()` returns. Anyone with the phrase can sign as every identity in the wallet, so show it once to whoever owns the wallet, and never log it or store it unencrypted. The passphrase decrypts the stored wallet; without it, the wallet cannot be opened, and changing the configured passphrase does not re-encrypt a stored wallet (`changePassphrase` does). Chapter 3 covers backups and recovery.
+
+## Packages
+
+- `@didcid/keymaster`: the Keymaster library and its wallet stores, and the `keymaster` command line tool.
+- `@didcid/clients`: HTTP clients for a node's Gatekeeper (`/gatekeeper`), Drawbridge (`/drawbridge`) and a Keymaster service (`/keymaster`), and the types they share. It does not depend on the other packages, so a browser app that only reads from a node needs only this one.
+- `@didcid/cipher`: the cryptography a Keymaster library uses, for Node.js (`/node`) and browsers (`/web`).
+- `@didcid/memeplex`: the Memeplex verifier and client (chapter 9), with no runtime dependencies.
+
+For Python:
+
+- `archon-keymaster` (import `keymaster`): the Keymaster library, a port of the TypeScript one that runs the same shared test vectors.
+- `keymaster-sdk` (import `keymaster_sdk`): a client of a Keymaster service. It keeps one connection for the whole process, configured with `connect` or with `ARCHON_KEYMASTER_URL` and `ARCHON_ADMIN_API_KEY`.
+
+A Keymaster service runs as either port, the TypeScript one or the Python one, and an app cannot tell them apart.
 
 
 # 3. Identity
@@ -69,7 +361,7 @@ Without a registry, `createId` uses the Keymaster's default registry, which is `
 - `didDocumentRegistration`: the DID's type (`agent` or `asset`), its registry and the version of the method.
 - `didDocumentMetadata`: when the DID was created and last updated, the `versionId` and `versionSequence` of the version returned, and whether that version is `confirmed`.
 
-A creation is always confirmed. A later version is confirmed when it and every version before it arrived from the DID's registry, for example when a Hyperswarm peer has shared each one back, or a chain has anchored each one; one unconfirmed version leaves every version after it unconfirmed too. "Confirmed" means anchored on the registry, not final: a node can still find out about a competing operation and choose between the two by the rules every node applies.
+A creation is always confirmed. A later version is confirmed when it and every version before it arrived from the DID's registry, for example when a Hyperswarm peer has shared each one back, or a chain has anchored each one; one unconfirmed version leaves every version after it unconfirmed too. "Confirmed" means received from the registry, which on a chain means anchored, and it is not final: a node can still find out about a competing operation and choose between the two by the rules every node applies.
 
 Every version of the history the node has accepted stays readable. A version that the node replaced with a competing operation is no longer part of that history, and asking for it by `versionId` returns `notFound`. Each of these options to `resolveDID` selects one version:
 

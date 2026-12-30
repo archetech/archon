@@ -82,8 +82,16 @@ jobs:
           CLI_TEST_CLEANUP: redis
         run: npm run test:cli
 
-      # After the CLI tests, which reset the node and the Keymaster's wallet,
-      # where Herald keeps its identity.
+      - name: Set up Python for the book's examples
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+
+      - name: Install the Python Keymaster client for the book's examples
+        run: python -m pip install ./python/keymaster_sdk
+
+      # After the CLI tests, so that they run on the stack as start-node-ci
+      # left it.
       - name: Start Herald for the book's examples
         run: tests/book/start-stack.sh ${{ matrix.gatekeeper }} ${{ matrix.keymaster }}
 

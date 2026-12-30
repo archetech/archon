@@ -1,4 +1,5 @@
 import type Keymaster from '@didcid/keymaster';
+import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
 
 // What an example of the book is given when it runs. An example is a module
 // whose default export is an async function that takes this object.
@@ -8,6 +9,10 @@ export interface Book {
     // Another Keymaster with a new, empty wallet, connected to the same node:
     // a second user, or a second device of the same user.
     newKeymaster(): Promise<Keymaster>;
+    // The node the Keymasters above are connected to. An app builds its own
+    // Keymaster on a client of its node: `GatekeeperClient.create({ url })`
+    // from `@didcid/clients/gatekeeper`.
+    gatekeeper: GatekeeperInterface;
     // Prints what the example shows. Strings are printed as they are, and
     // anything else as indented JSON.
     log(...values: unknown[]): void;
