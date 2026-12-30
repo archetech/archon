@@ -1,0 +1,26 @@
+Tally: [
+  {
+    "vote": 0,
+    "option": "spoil",
+    "count": 0
+  },
+  {
+    "vote": 1,
+    "option": "north",
+    "count": 2
+  },
+  {
+    "vote": 2,
+    "option": "south",
+    "count": 1
+  }
+]
+Votes: {
+  "eligible": 4,
+  "received": 3,
+  "pending": 1
+} final: false
+After the owner spoils a ballot, final: true
+Alice sees the tally: spoil: 1, north: 2, south: 1
+Alice sees who voted how: false
+Alice reads Bob's vote: false
