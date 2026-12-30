@@ -1553,7 +1553,7 @@ Alice reads Bob's vote: false
 
 The bytes are stored as they are, not encrypted: anyone with the CID can read them. Encrypt private data before storing it, or keep it in a vault.
 
-A node limits the size of what it stores and serves through its buffered routes. The Gatekeeper accepts a buffered upload (`addData`, `addText`) up to `ARCHON_GATEKEEPER_UPLOAD_LIMIT` and serves a buffered read (`getData`, `getText`) up to `ARCHON_GATEKEEPER_DOWNLOAD_LIMIT`, both 10 MB unless its operator sets them, and a Keymaster service accepts a binary upload, such as an image, up to `ARCHON_KEYMASTER_UPLOAD_LIMIT`, also 10 MB. Streamed files are not bound by these settings: `createFileStream` stores through the Gatekeeper's `/ipfs/stream` upload, and a file is read back through the streamed `/ipfs/stream/:cid` route, neither of which has a size limit.
+A node limits the size of what it stores and serves through its buffered routes. The Gatekeeper accepts a buffered upload (`addData`, `addText`) up to `ARCHON_GATEKEEPER_UPLOAD_LIMIT` and serves a buffered read (`getData`, `getText`) up to `ARCHON_GATEKEEPER_DOWNLOAD_LIMIT`, both 10 MB unless its operator sets them, and a Keymaster service accepts a binary upload, such as an image, up to `ARCHON_KEYMASTER_UPLOAD_LIMIT`, also 10 MB. A streamed file is stored without these limits: `createFileStream`, and a Keymaster service's `/files` route that calls it, store through the Gatekeeper's `/ipfs/stream` upload, which has no size limit. Reading a file back with `getFile` is a buffered read, so the download limit still applies; only a direct read of the Gatekeeper's `/ipfs/stream/:cid` route has no limit.
 
 ```ts
 import type { Book } from '../book.js';
