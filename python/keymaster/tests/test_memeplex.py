@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 from datetime import datetime, timedelta, timezone
 import hashlib
+import json
 from typing import Any
 
 import pytest
@@ -258,9 +259,9 @@ def test_refuses_what_would_never_be_published_and_stores_no_body_for_it(bed):
         run(publish({"kind": "post", "text": "Empty."}, {"grant": ""}))
     with refuses("options.body: a rating has no body$"):
         run(publish({"kind": "rating", "target": scoped, "rating": 1, "min": 1, "max": 5}, {"registry": REGISTRY, "body": "Text."}))
-    with refuses("options.body: the text of the post or paper is needed$"):
+    with refuses("options.body: the text of a post or paper, or the JSON document of a feed or collection, is needed$"):
         run(publish({"kind": "post", "title": "Empty"}, {"registry": REGISTRY, "body": ""}))
-    with refuses("object: a feed is not published this way"):
+    with refuses("not a valid feed: schema"):
         run(publish({"kind": "feed", "title": "Mine"}, {"registry": REGISTRY}))
     with refuses("object: an object with a kind is needed$"):
         run(publish("a post", {"registry": REGISTRY}))
@@ -418,8 +419,6 @@ def test_refuses_an_object_it_does_not_hold_one_held_under_a_grant_to_another_cl
         run(agent.memeplex_edit(mine, {"kind": "reply", "target": hers, "text": "A reply instead."}))
     with refuses("an edit cannot change an object's target$"):
         run(agent.memeplex_edit(reply, {"kind": "reply", "target": hers, "text": "Moved."}))
-    with refuses("object: a feed is not published this way"):
-        run(agent.memeplex_edit(mine, {"kind": "feed", "title": "A feed instead."}))
     with refuses(f"{theirs} is not a published object$"):
         run(agent.memeplex_edit(theirs, {"kind": "post", "text": "A grant."}))
     with refuses("not a valid post: schema$"):
@@ -643,10 +642,6 @@ def test_continuing_refuses_a_version_that_cannot_be_continued_a_change_to_what_
     off_chain = run(bed.alice.create_asset(
         {"memeplex": {"v": 1, "kind": "post", "author": bed.alice_did, "text": "Off chain."}}, {"registry": "hyperswarm"},
     ))
-    feed = run(bed.alice.create_asset({"memeplex": {
-        "v": 1, "kind": "feed", "author": bed.alice_did, "title": "A feed",
-        "content": {"cid": "bagaaierafeeddocumentaaaaaaaaaa", "type": "application/json", "bytes": 2},
-    }}, {"registry": REGISTRY}))
     gone = run(bed.alice.memeplex_publish({"kind": "post", "text": "Gone."}, {"registry": REGISTRY}))
     bed.node.anchor()
     assert run(bed.alice.memeplex_withdraw(gone)) is True
@@ -673,8 +668,6 @@ def test_continuing_refuses_a_version_that_cannot_be_continued_a_change_to_what_
         run(alice.memeplex_continue(post, {"body": "And a body."}))
     with refuses("hyperswarm is not a registry an object may be published on$"):
         run(alice.memeplex_continue(off_chain))
-    with refuses("object: a feed is not published this way, since its document has to be built and stored first$"):
-        run(alice.memeplex_continue(feed))
     with refuses(f"{post} is not a publication of this identity's$"):
         run(bed.agent.memeplex_continue(post))
     with refuses("options.versionId: a version ID is needed$"):
@@ -686,7 +679,7 @@ def test_continuing_refuses_a_version_that_cannot_be_continued_a_change_to_what_
 
     assert bed.node.texts_added == []
     assert run(bed.agent.list_assets()) == []
-    assert len(run(bed.alice.list_assets())) == 4
+    assert len(run(bed.alice.list_assets())) == 3
 
 
 def test_continuing_refuses_a_grant_not_to_the_identity_not_from_the_author_revoked_not_anchored_elsewhere_or_too_narrow(bed):
@@ -773,32 +766,70 @@ def test_status_reports_the_chain_of_a_continued_publication_and_why_a_continuat
     assert run(bed.agent.memeplex_status(other)) == {"state": "none", "did": other, "continuation": "not-successor"}
 
 
-def test_a_collection_is_not_published_edited_or_continued_and_its_status_is_what_the_indexer_reports(bed):
-    refusal = "object: a collection is not published this way, since its document has to be built and stored first$"
-    contents = {"cid": "bagaaieracollectiondocumentaaaaaaaa", "type": "application/json", "bytes": 2}
-    mine = run(bed.agent.memeplex_publish({"kind": "post", "text": "Mine."}, {"registry": REGISTRY}))
+CHAPTER = "did:cid:bagaaierachapteroneaaaaaaaaaaaaaaaaaaaaaaaaa"
+FOLLOWED = "did:cid:bagaaierafollowedaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-    with refuses(refusal):
-        run(bed.agent.memeplex_publish({"kind": "collection", "title": "A book", "content": contents}, {"registry": REGISTRY}))
-    with refuses(refusal):
-        run(bed.agent.memeplex_publish({"kind": "collection", "title": "A book"}, {"registry": REGISTRY, "body": "Chapters."}))
-    with refuses(refusal):
-        run(bed.agent.memeplex_edit(mine, {"kind": "collection", "title": "A book instead.", "content": contents}))
-    assert bed.node.texts_added == []
 
-    book = run(bed.alice.create_asset(
-        {"memeplex": {"v": 1, "kind": "collection", "author": bed.alice_did, "title": "A book", "content": contents}},
-        {"registry": REGISTRY},
-    ))
+def compact(value: Any) -> str:
+    return json.dumps(value, separators=(",", ":"))
+
+
+def test_a_collection_is_published_edited_and_continued_with_its_json_document_as_the_body(bed):
+    document = compact({"collection": 1, "entries": [{"title": "Part 1", "entries": [{"did": CHAPTER}]}]})
+    book = run(bed.agent.memeplex_publish({"kind": "collection", "title": "A book"}, {"registry": REGISTRY, "body": document}))
+    content = bed.memeplex_of(book)["content"]
+
+    assert content["type"] == "application/json"
+    assert content["bytes"] == len(document.encode("utf-8"))
+    assert bed.node.texts_added == [document]
     bed.node.anchor()
-    with refuses(refusal):
-        run(bed.alice.memeplex_continue(book))
-    with refuses(refusal):
-        run(bed.alice.memeplex_edit(book, {"kind": "collection", "title": "A book, renamed.", "content": contents}))
 
-    shown = {**PUBLICATION, "did": book, "memeplex": {"kind": "collection", "title": "A book"}, "related": [], "publishedIn": []}
+    renamed = compact({"collection": 1, "entries": [{"did": CHAPTER, "title": "Chapter 1"}], "text": "# A book"})
+    assert run(bed.agent.memeplex_edit(book, {"kind": "collection", "title": "A book, renamed"}, {"body": renamed})) is True
+    assert bed.memeplex_of(book)["title"] == "A book, renamed"
+    assert bed.node.texts_added[-1] == renamed
+
+    hers = run(bed.alice.memeplex_publish({"kind": "collection", "title": "Her book"}, {"registry": REGISTRY, "body": document}))
+    bed.node.anchor()
+    kept = run(bed.alice.memeplex_continue(hers))
+    replaced = run(bed.alice.memeplex_continue(hers, {"body": renamed}))
+
+    assert bed.memeplex_of(kept)["content"] == bed.memeplex_of(hers)["content"]
+    assert bed.memeplex_of(replaced)["content"]["cid"] != bed.memeplex_of(hers)["content"]["cid"]
+    assert bed.node.texts_added[-1] == renamed
+
+    shown = {**PUBLICATION, "did": book, "memeplex": {"kind": "collection", "title": "A book, renamed"}, "related": [], "publishedIn": []}
     bed.node.indexer[book] = {"status": 200, "body": shown}
     assert run(bed.agent.memeplex_status(book)) == shown
+
+
+def test_a_feed_is_published_with_its_document_as_the_body(bed):
+    document = compact({"feed": 1, "title": "Reading", "follows": [FOLLOWED], "hides": [], "labellers": [], "hideLabels": ["spam"]})
+    feed = run(bed.agent.memeplex_publish({"kind": "feed", "title": "Reading"}, {"registry": REGISTRY, "body": document}))
+
+    assert bed.memeplex_of(feed)["content"]["type"] == "application/json"
+    assert bed.node.texts_added == [document]
+
+
+def test_a_document_that_breaks_a_rule_of_its_kind_is_refused_and_nothing_is_stored(bed):
+    publish = bed.agent.memeplex_publish
+
+    with refuses("options.body: a collection's document is JSON$"):
+        run(publish({"kind": "collection", "title": "A book"}, {"registry": REGISTRY, "body": "Chapters."}))
+    with refuses("options.body: a heading, an entry without a `did`, has a `title` and entries under it$"):
+        run(publish({"kind": "collection", "title": "A book"}, {"registry": REGISTRY, "body": compact({"collection": 1, "entries": [{"title": "Empty"}]})}))
+    with refuses("options.body: `feed` is the version of the document, 1$"):
+        run(publish({"kind": "feed", "title": "Reading"}, {"registry": REGISTRY, "body": compact({"feed": True})}))
+    with refuses("options.body: `follows` is a list of DIDs$"):
+        run(publish({"kind": "feed", "title": "Reading"}, {"registry": REGISTRY, "body": compact(
+            {"feed": 1, "title": "Reading", "follows": ["alice"], "hides": [], "labellers": [], "hideLabels": []})}))
+    with refuses("options.body: a tag has no body$"):
+        run(publish({"kind": "tag", "target": CHAPTER, "targetVersion": "bagaaieraversionaaaaaaaaaaaaaa", "tag": "x"}, {"registry": REGISTRY, "body": "{}"}))
+    with refuses("options.body: the text of a post or paper, or the JSON document of a feed or collection, is needed$"):
+        run(publish({"kind": "collection", "title": "A book"}, {"registry": REGISTRY, "body": 7}))
+
+    assert bed.node.texts_added == []
+    assert run(bed.agent.list_assets()) == []
 
 
 @pytest.mark.parametrize("answer, error", [

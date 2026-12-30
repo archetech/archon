@@ -13,6 +13,8 @@ export { ACTIVITY_KINDS, FIND_RESULTS, MemeplexIndex, PINNABLE_KINDS, PINNED, TI
 export type { Activity, ContentsEntry, Hidden, Label, Pinned, PublishedIn, RatingSummary, Related, Reply, Stated } from './index-core.js';
 export { COLLECTION_DEPTH, COLLECTION_ENTRIES, COLLECTION_LIMIT, entryDids, readCollection, readCollectionOrWhy } from './collection.js';
 export type { CollectionDocument, CollectionEntry } from './collection.js';
+export { readFeed, readFeedOrWhy } from './feed.js';
+export type { FeedDocument, FeedLists } from './feed.js';
 export { passageAgain, passageIn } from './passage.js';
 export type { Passage, PassageRange } from './passage.js';
 export type { AuthorResult } from './index-core.js';

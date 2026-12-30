@@ -11,7 +11,7 @@ import type {
     MemeplexPublishOptions,
     MemeplexWithdrawOptions,
 } from '@didcid/keymaster/types';
-import { PERMITTED_REGISTRIES, validateGrant } from '@didcid/memeplex';
+import { PERMITTED_REGISTRIES, readCollectionOrWhy, readFeedOrWhy, validateGrant } from '@didcid/memeplex';
 import { MemeplexClient, MemeplexClientError, allows } from '@didcid/memeplex/client';
 import type { ClientGatekeeper, ClientKeymaster, ObjectFields, UsableGrant } from '@didcid/memeplex/client';
 import { anchoredOn } from './grant.js';
@@ -31,10 +31,18 @@ import type Keymaster from './keymaster.js';
 // the client library's `head`, `continue` and `continueOwn`, which find a
 // publication's head by them).
 
-// The kinds that have a body, and what stands for the reference to a body
-// while the object is checked, before the body is stored.
-const BODY_KINDS = ['post', 'paper'];
-const BODY_TYPE = 'text/markdown';
+// The kinds that refer to a body as their `content`, and the type of each
+// body. A feed's or a collection's body is a JSON document with rules of its
+// own, which return the rule it breaks.
+const problemIn = (read: { problem: string } | object): string | undefined => ('problem' in read ? read.problem : undefined);
+const BODIES: Record<string, { type: string; problem?: (text: string) => string | undefined }> = {
+    post: { type: 'text/markdown' },
+    paper: { type: 'text/markdown' },
+    feed: { type: 'application/json', problem: text => problemIn(readFeedOrWhy(text)) },
+    collection: { type: 'application/json', problem: text => problemIn(readCollectionOrWhy(text)) },
+};
+// What stands for the reference to a body while the object is checked,
+// before the body is stored.
 const UNSTORED = 'bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
 const isRecord = (value: unknown): value is Record<string, any> =>
@@ -98,12 +106,6 @@ export class Memeplex {
         if (!isRecord(object) || typeof object.kind !== 'string') {
             throw new InvalidParameterError('object: an object with a kind is needed');
         }
-        // A feed's lists and a collection's contents are in a document that
-        // the object refers to, which has to be built and stored first.
-        if (object.kind === 'feed' || object.kind === 'collection') {
-            throw new InvalidParameterError(`object: a ${object.kind} is not published this way, since its document has to be built and stored first`);
-        }
-
         return object as ObjectFields;
     }
 
@@ -211,28 +213,40 @@ export class Memeplex {
         return { ...fields, targetVersion: versionId };
     }
 
-    // The fields with `body` stored on the node and referred to as `content`.
-    // `check` refuses what the operation would refuse, so that nothing is
-    // stored for an object that would not be published: what is stored is
-    // pinned, and nothing unpins it.
+    // The fields with `body` stored on the node and referred to as `content`:
+    // the Markdown text of a post or paper, or the JSON document of a feed or
+    // a collection, stored exactly as given. A document that breaks a rule
+    // of its kind is refused, since a reader ignores it. `check` refuses what
+    // the operation would refuse, so that nothing is stored for an object
+    // that would not be published: what is stored is pinned, and nothing
+    // unpins it.
     private async withBody(fields: ObjectFields, body: unknown, check: (fields: ObjectFields) => Promise<unknown>): Promise<ObjectFields> {
         if (body === undefined || body === null) {
             return fields;
         }
         if (typeof body !== 'string' || body.length === 0) {
-            throw new InvalidParameterError('options.body: the text of the post or paper is needed');
+            throw new InvalidParameterError('options.body: the text of a post or paper, or the JSON document of a feed or collection, is needed');
         }
-        if (!BODY_KINDS.includes(fields.kind)) {
+
+        const kind = BODIES[fields.kind];
+
+        if (!kind) {
             throw new InvalidParameterError(`options.body: a ${fields.kind} has no body`);
+        }
+
+        const problem = kind.problem?.(body);
+
+        if (problem !== undefined) {
+            throw new InvalidParameterError(`options.body: ${problem}`);
         }
 
         const bytes = new TextEncoder().encode(body).length;
 
-        await this.run(() => check({ ...fields, content: { cid: UNSTORED, type: BODY_TYPE, bytes } }));
+        await this.run(() => check({ ...fields, content: { cid: UNSTORED, type: kind.type, bytes } }));
 
         const cid = await this.internals.gatekeeper.addText(body);
 
-        return { ...fields, content: { cid, type: BODY_TYPE, bytes } };
+        return { ...fields, content: { cid, type: kind.type, bytes } };
     }
 
     // Creates a grant request as the identity: an asset on
@@ -422,8 +436,6 @@ export class Memeplex {
             throw new KeymasterError('the node did not accept the object');
         }
 
-        // A feed or a collection is refused as the other commands refuse it.
-        this.fields(unchanged.memeplex);
         await this.supported(unchanged.registry);
 
         // The version checked is the one continued, even if the object gains
