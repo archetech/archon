@@ -1,0 +1,12 @@
+Sent: 20 to Bob: true delivered: true
+Carol: Cashu token locked: locked until <time 1>, and to a key this identity does not hold
+Waiting: 20 For the seeds from Alice: true redeemable: true
+Redeemed: [
+  20
+] failed: 0
+Waiting now: 0
+Bob: 20
+Alice: {
+  "spendable": 30,
+  "outstanding": 0
+}
