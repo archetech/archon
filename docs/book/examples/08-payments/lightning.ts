@@ -42,10 +42,9 @@ export default async function lightning({ keymaster, newKeymaster, log }: Book) 
     // Publishing adds a Lightning service to Bob's DID document, through
     // which anyone can ask his node for an invoice.
     await bobsWallet.publishLightning();
-    // A zap is not capped at its amount: the node pays whatever invoice Bob's
-    // endpoint returns. Alice agrees to zap Bob because she trusts him, not
-    // because of the 100.
-    if (await aliceTrusts(bob)) {
+    // Alice's node asks Bob's endpoint for an invoice, and pays it only if it
+    // is for exactly 100 sats and has not expired.
+    if (await aliceAgrees(100)) {
         await alicesWallet.zapLightning(bob, 100, 'Thanks for the seeds');
     }
     log('Alice\'s balance:', (await alicesWallet.getLightningBalance()).balance);
@@ -54,10 +53,4 @@ export default async function lightning({ keymaster, newKeymaster, log }: Book) 
 // In an app, this is where the user confirms the payment.
 async function aliceAgrees(amount: number) {
     return amount <= 1000;
-}
-
-// In an app, this is where the user confirms that they trust the recipient
-// with their wallet, since the recipient decides what a zap pays.
-async function aliceTrusts(recipient: string) {
-    return recipient.startsWith('did:cid:');
 }
