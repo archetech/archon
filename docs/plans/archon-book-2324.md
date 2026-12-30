@@ -27,7 +27,7 @@ Each chapter starts with a short header:
 - what it needs: earlier chapters, a node, a service;
 - which examples it runs, by file name.
 
-The Archon version a chapter was checked against is not written by hand. Every build of the book runs every example, so the build states the version in the root `package.json` as the version it was checked against.
+The Archon version a chapter was checked against is not written by hand. Every build of the book runs every example that CI can run, so the build states the version in the root `package.json` as the version those examples were checked against. A chapter with an example on the not-run list says so beside that example.
 
 ### Examples
 
@@ -42,7 +42,7 @@ Code in the book is never typed into the Markdown. Each example is a file in `do
 Examples run in two ways, depending on what they need:
 
 - **In-process.** An example that needs only a Keymaster and a Gatekeeper runs against an in-memory Gatekeeper, an in-memory IPFS and an in-memory wallet, as `tests/keymaster/*` do today. This covers identity, credentials, groups, vaults, polls, dmail, names that need no Herald, and Memeplex objects written with the Keymaster commands. A Jest suite, `tests/book/examples.test.ts`, runs these with the unit tests.
-- **Against the test stack.** An example that needs a service runs against the Docker stack that `start-node-ci` starts for the CLI tests in `docker-build-test.yml`, as a new Jest config run after them. That stack runs the Gatekeeper, Keymaster, Drawbridge, the DIDComm relay and a Cashu mint. It does not run Herald or the Memeplex indexer, so the book's job also starts Herald, for sign-in and addresses, and the indexer, for `memeplexStatus` and the reads in chapter 9. The MCP server is not a Compose service: an example that uses it starts the server over stdio against the stack's Keymaster, as `tests/mcp-server/stdio.test.ts` does.
+- **Against the test stack.** An example that needs a service runs against the Docker stack that `start-node-ci` starts for the CLI tests in `docker-build-test.yml`, as a new Jest config run after them. That stack runs the Gatekeeper, Keymaster, Drawbridge, the DIDComm relay and a Cashu mint. It does not run Herald, so the book's job also starts Herald, for sign-in and addresses. The MCP server is not a Compose service: an example that uses it starts the server over stdio against the stack's Keymaster, as `tests/mcp-server/stdio.test.ts` does.
 
 An example whose service is not in that stack, such as paying a Lightning invoice, is listed in `tests/book/not-run.json` with the reason. The list is checked: an example on it that the stack can run, or a marker that names neither a run example nor a listed one, fails the suite. This works the same way as the allowlists in `tests/wallet/ui-capability-parity.test.ts`, which make a gap a written decision instead of one nobody noticed.
 
@@ -105,7 +105,7 @@ Examples:
 
 - **Creating an identity:** `createId` with a registry, and what the registry choice costs and gives: `hyperswarm` is fast and free, a chain is slower, costs a fee and orders operations for good.
 - **Resolving:** `resolveDID`, the document, its data and its metadata, `confirm`, `versionTime`, `versionSequence` and `versionId`.
-- **Names in the wallet:** `addAlias`, `listAliases`, and the rule that a name has no slash.
+- **Names in the wallet:** `addAlias`, `listAliases`, and the rules that a name contains no slash and does not consist only of dots, because a name is used in a path and a path's `.` and `..` segments are removed.
 - **Public data on the DID:** `mergeData` and `updateDID`, and publishing a site (`publishSite`) as the identity's own claim.
 - **Keys:** what rotating a key does, `backupId` and `recoverId`, `backupWallet` and `recoverWallet`, and `checkDID` and `repairDID`.
 - **Several identities in one wallet:** `setCurrentId`, and passing an identity to the commands that take one.
@@ -184,14 +184,17 @@ Examples:
 - **The model:** a publication is a DID whose data is a Memeplex object; who publishes it, the author, and the registries Memeplex permits; attribution, and why an object counts only once its registry anchors it.
 - **Publishing as yourself:** `memeplexPublish` with a registry, `memeplexEdit`, `memeplexWithdraw`, and a body stored on the node.
 - **Publishing for users, as a client:** grant requests (`memeplexRequestGrant`), the user's wallet creating the grant, publishing under it, and handing an object over (`memeplexHandOver`) and continuing one (`memeplexContinue`).
-- **Kinds:** posts, articles (a post with a title), papers, replies, tags, reactions, pins, relations, mentions, passages, feeds and collections.
+- **Object kinds:** `post` (an article is a post with a title; a boost or quote is a post with a target), `paper`, `reply`, `rating`, `tag`, `feed` and `collection`.
+- **Conventions and fields:** a reaction is a tag whose value is an emoji, and a pin is a tag whose value is `pinned`; `relations`, `mentions` and `passage` are fields of an object.
 - **Reading:** an indexer, its reads, and `memeplexStatus`.
 - **Running a site:** Memepool on a node, or on a host of its own with `docker/memepool-host`.
 
 Examples:
 - `09-publishing/own-post.ts`: publish, edit and withdraw an article under one's own key, anchored by the example itself, as `tests/memeplex/client.test.ts` anchors. In-process.
 - `09-publishing/client-grant.ts`: a client requesting a grant, a user granting it, the client publishing for the user. In-process.
-- `09-publishing/status.ts`: `memeplexStatus` through the stack's indexer. Stack.
+- `09-publishing/status.ts`: `memeplexStatus` read from an indexer started in the example's own process, as `tests/keymaster/memeplex.test.ts` does. In-process.
+
+Memeplex permits only mainnet registries, and the test stack anchors on none, so no Memeplex example runs against the stack. The in-process examples anchor what they publish themselves. A test registry that would make grants valid elsewhere is not added.
 
 ### 10. Agents
 
@@ -222,7 +225,7 @@ Three complete apps, each built from earlier chapters' code, each a directory un
 
 - **A credential-gated community** (`12-community/`): sign-in with a DID (chapter 4), a membership credential issued by the community (5), a group of members and a vault they share (6), and dmail to members (7). Its test signs in a member and a non-member and checks what each can read. In-process.
 - **A paid API** (`12-paid-api/`): sign-in with a DID, a Cashu payment request for each call, received and checked by the app (8), and the answer encrypted to the caller (6). Its test pays from a second wallet with the stack's mint. Stack.
-- **A publishing site** (`12-publishing/`): a small Memeplex client with its own DID that requests grants, publishes for its users and lists their publications from an indexer (9). Its test grants it from a second wallet and publishes. Stack.
+- **A publishing site** (`12-publishing/`): a small Memeplex client with its own DID that requests grants, publishes for its users and lists their publications from an indexer (9). Its test grants it from a second wallet, publishes, anchors what it published, and reads it back from an indexer in the same process. In-process.
 
 ## Steps
 
