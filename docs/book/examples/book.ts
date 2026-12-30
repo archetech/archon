@@ -11,4 +11,23 @@ export interface Book {
     // Prints what the example shows. Strings are printed as they are, and
     // anything else as indented JSON.
     log(...values: unknown[]): void;
+    // The node's services, for an example that runs against a running node
+    // rather than in its own process.
+    stack?: Stack;
+}
+
+export interface Stack {
+    // The node's Drawbridge, which serves its public routes and Herald's at
+    // /names.
+    drawbridge: string;
+    // An app registered with Herald's OpenID Connect provider by the node's
+    // operator, as the app is given it: its client ID, its secret and the
+    // redirect address it registered.
+    heraldClient: HeraldClient;
+}
+
+export interface HeraldClient {
+    clientId: string;
+    clientSecret: string;
+    redirectUri: string;
 }

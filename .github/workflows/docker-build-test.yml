@@ -82,10 +82,19 @@ jobs:
           CLI_TEST_CLEANUP: redis
         run: npm run test:cli
 
+      # After the CLI tests, which reset the node and the Keymaster's wallet,
+      # where Herald keeps its identity.
+      - name: Start Herald for the book's examples
+        run: tests/book/start-stack.sh ${{ matrix.gatekeeper }} ${{ matrix.keymaster }}
+
+      - name: Run the book's examples against the stack
+        run: npm run test:book-stack
+
       - name: Grab logs
         if: always()
         run: |
           docker compose logs --no-color keymaster cli gatekeeper redis drawbridge cashu-mint didcomm > docker-compose-logs.txt
+          docker compose --profile herald logs --no-color herald >> docker-compose-logs.txt 2>&1 || true
           cat docker-compose-logs.txt
 
       - name: Teardown Docker

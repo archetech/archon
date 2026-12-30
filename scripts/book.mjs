@@ -9,8 +9,10 @@
 //     <!-- example: 03-identity/create-and-resolve.ts -->
 //
 // It names a file under docs/book/examples. tests/book/examples.test.ts runs
-// the examples and records the output of each beside it, as <file>.output; an
-// example listed in tests/book/not-run.json is shown with the reason instead.
+// the examples in-process, and tests/book/stack.test.ts those listed in
+// tests/book/stack.json against the test stack; each records the output of an
+// example beside it, as <file>.output. An example listed in
+// tests/book/not-run.json is shown with the reason instead.
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -21,6 +23,7 @@ export const BOOK = path.join(ROOT, 'docs/book');
 export const EXAMPLES = path.join(BOOK, 'examples');
 export const BUILT = path.join(BOOK, 'built');
 export const NOT_RUN = path.join(ROOT, 'tests/book/not-run.json');
+export const STACK = path.join(ROOT, 'tests/book/stack.json');
 
 const MARKER = /^<!-- example: (\S+) -->$/gm;
 const CHAPTER = /^\d\d-[a-z0-9-]+\.md$/;
@@ -40,6 +43,11 @@ export function allExamples() {
 
 export function notRun() {
     return JSON.parse(readFileSync(NOT_RUN, 'utf-8'));
+}
+
+// The examples that run against the test stack rather than in-process.
+export function stackExamples() {
+    return JSON.parse(readFileSync(STACK, 'utf-8'));
 }
 
 export function outputPath(example) {

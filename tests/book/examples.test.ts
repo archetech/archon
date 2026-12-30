@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import Gatekeeper from '@didcid/gatekeeper';
 import Keymaster from '@didcid/keymaster';
@@ -8,16 +8,18 @@ import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import MemoryClient from '@didcid/ipfs/memory';
 import type { Operation } from '@didcid/clients/gatekeeper-types';
 import { createEvents } from '../../services/mediators/hyperswarm/src/events.ts';
-import { allExamples, build, BUILT, EXAMPLES, notRun, outputPath, placeholders } from '../../scripts/book.mjs';
-import type { Book } from '../../docs/book/examples/book.js';
+import { allExamples, build, BUILT, EXAMPLES, notRun, stackExamples } from '../../scripts/book.mjs';
+import { expectRecorded, runExample } from './harness.ts';
 
 // Runs the book's examples in-process, each against a new in-memory node, and
 // compares what each prints with the output recorded beside it, which
 // scripts/book.mjs puts in the book. BOOK_WRITE=1 records the output instead.
+// The examples listed in tests/book/stack.json run in tests/book/stack.test.ts.
 
 const examples: string[] = allExamples();
 const skipped: Record<string, string> = notRun();
-const run = examples.filter(example => !(example in skipped));
+const onStack: string[] = stackExamples();
+const run = examples.filter(example => !(example in skipped) && !onStack.includes(example));
 
 let ipfs: MemoryClient;
 
@@ -56,27 +58,14 @@ afterAll(async () => {
     await ipfs.stop();
 });
 
-function format(value: unknown): string {
-    return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-}
-
-async function runExample(example: string): Promise<string> {
+function newNode() {
     const gatekeeper = new BookNode({ db: new DbJsonMemory('book'), ipfs, registries: ['local', 'hyperswarm'] });
     const cipher = new CipherNode();
-    const newKeymaster = async () => {
+    return async () => {
         const keymaster = new Keymaster({ gatekeeper, wallet: new WalletJsonMemory(), cipher, passphrase: 'passphrase' });
         await keymaster.loadOrCreateWallet();
         return keymaster;
     };
-    const lines: string[] = [];
-    const book: Book = {
-        keymaster: await newKeymaster(),
-        newKeymaster,
-        log: (...values) => lines.push(values.map(format).join(' ')),
-    };
-    const module = await import(path.join(EXAMPLES, example));
-    await module.default(book);
-    return placeholders(`${lines.join('\n')}\n`);
 }
 
 describe('the book', () => {
@@ -92,6 +81,14 @@ describe('the book', () => {
             expect(examples).toContain(example);
             expect(typeof reason === 'string' && reason.length > 0).toBe(true);
         }
+    });
+
+    it('runs each stack example a chapter names, and none it lists as not run', () => {
+        for (const example of onStack) {
+            expect(examples).toContain(example);
+            expect(skipped[example]).toBeUndefined();
+        }
+        expect(new Set(onStack).size).toBe(onStack.length);
     });
 
     it('names each example once', () => {
@@ -111,12 +108,6 @@ describe('the book', () => {
 
 describe.each(run)('example %s', (example) => {
     it('prints the recorded output', async () => {
-        const output = await runExample(example);
-        const file = outputPath(example);
-
-        if (process.env.BOOK_WRITE === '1') {
-            writeFileSync(file, output);
-        }
-        expect(output).toBe(readFileSync(file, 'utf-8'));
+        expectRecorded(example, await runExample(example, newNode()));
     });
 });

@@ -18,6 +18,7 @@
     "test:ci:unit": "node --no-compilation-cache --experimental-vm-modules node_modules/.bin/jest --config jest.config.ci-unit.js --runInBand --verbose --coverage",
     "test:ci:convergence": "node --experimental-vm-modules node_modules/.bin/jest --config jest.config.ci-convergence.js --runInBand --verbose --coverage",
     "test:cli": "node --experimental-vm-modules node_modules/.bin/jest --config jest.config.cli.js --runInBand --verbose",
+    "test:book-stack": "node --experimental-vm-modules node_modules/.bin/jest --config jest.config.book-stack.js --runInBand --verbose",
     "test:didcomm-e2e": "node --experimental-vm-modules node_modules/.bin/jest --config jest.config.didcomm-e2e.js --runInBand --forceExit",
     "generate-openapi": "node swaggerConf.js",
     "lint": "eslint . --max-warnings 0",

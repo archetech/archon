@@ -1,0 +1,8 @@
+# Herald as the book's examples reach it: through the node's Drawbridge on
+# localhost, the address its challenges name as their callback. The test
+# stack's public host is a placeholder for the Cashu mint, which no wallet
+# could post to.
+services:
+  herald:
+    environment:
+      - ARCHON_DRAWBRIDGE_PUBLIC_HOST=http://localhost:4222
