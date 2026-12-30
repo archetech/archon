@@ -323,6 +323,7 @@ const ROUTES: Array<[Method, string, number]> = [
     ['POST', '/vaults/test-id/members', 400],
     ['DELETE', '/vaults/test-id/members/did:cid:member', 400],
     ['GET', '/vaults/test-id/members', 400],
+    ['POST', '/vaults/test-id/key', 400],
     ['POST', '/vaults/test-id/items', 400],
     ['DELETE', '/vaults/test-id/items/item', 400],
     ['GET', '/vaults/test-id/items', 400],
