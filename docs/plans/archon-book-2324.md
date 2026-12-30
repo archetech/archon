@@ -185,7 +185,7 @@ Examples:
 - **Publishing as yourself:** `memeplexPublish` with a registry, `memeplexEdit`, `memeplexWithdraw`, and a body stored on the node.
 - **Publishing for users, as a client:** grant requests (`memeplexRequestGrant`), the user's wallet creating the grant, publishing under it, and handing an object over (`memeplexHandOver`) and continuing one (`memeplexContinue`).
 - **Object kinds:** `post` (an article is a post with a title; a boost or quote is a post with a target), `paper`, `reply`, `rating`, `tag`, `feed` and `collection`.
-- **Conventions and fields:** a reaction is a tag whose value is an emoji, and a pin is a tag whose value is `pinned`; `relations`, `mentions` and `passage` are fields of an object.
+- **Conventions and fields:** a reaction is a tag whose value is a single emoji or that has an image (a custom emoji), and a pin is a tag whose value is `pinned`; `relations`, `mentions` and `passage` are fields of an object.
 - **Reading:** an indexer, its reads, and `memeplexStatus`.
 - **Running a site:** Memepool on a node, or on a host of its own with `docker/memepool-host`.
 
