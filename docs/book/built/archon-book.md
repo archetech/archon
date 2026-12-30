@@ -1869,7 +1869,7 @@ A node's Drawbridge can offer Lightning wallets, kept by the node's Lightning se
 - `checkLightningPayment(paymentHash)` says whether a payment completed, with its preimage, which proves it.
 - `getLightningBalance()` and `getLightningPayments()` read the wallet. `removeLightning()` deletes an empty, unpublished wallet; with `force` it forgets every wallet the identity holds, whatever they hold.
 - `publishLightning()` registers the identity's invoice key with the node, with a proof signed by the DID's key, and adds a `Lightning` service to the DID document, `<public address>/invoice/<DID suffix>`, where anyone can ask for an invoice to pay the identity. `unpublishLightning()` takes both out.
-- `zapLightning(recipient, amount, memo)` pays a DID that has published a Lightning service, or a Lightning address (`name@domain`). The node fetches an invoice from the recipient's endpoint and pays it. It does not compare the invoice's amount with the zap's, so the recipient's endpoint decides what is paid: zap only recipients you trust, from a wallet that holds little.
+- `zapLightning(recipient, amount, memo)` pays a DID that has published a Lightning service, or a Lightning address (`name@domain`). The node fetches an invoice from the recipient's endpoint and pays it only if it is for exactly the zap's amount and has not expired, and, for a Lightning address, commits to the address's metadata as LUD-06 requires; otherwise the zap fails and nothing is paid.
 
 ```ts
 import type { Book } from '../book.js';
@@ -1916,10 +1916,9 @@ export default async function lightning({ keymaster, newKeymaster, log }: Book) 
     // Publishing adds a Lightning service to Bob's DID document, through
     // which anyone can ask his node for an invoice.
     await bobsWallet.publishLightning();
-    // A zap is not capped at its amount: the node pays whatever invoice Bob's
-    // endpoint returns. Alice agrees to zap Bob because she trusts him, not
-    // because of the 100.
-    if (await aliceTrusts(bob)) {
+    // Alice's node asks Bob's endpoint for an invoice, and pays it only if it
+    // is for exactly 100 sats and has not expired.
+    if (await aliceAgrees(100)) {
         await alicesWallet.zapLightning(bob, 100, 'Thanks for the seeds');
     }
     log('Alice\'s balance:', (await alicesWallet.getLightningBalance()).balance);
@@ -1928,12 +1927,6 @@ export default async function lightning({ keymaster, newKeymaster, log }: Book) 
 // In an app, this is where the user confirms the payment.
 async function aliceAgrees(amount: number) {
     return amount <= 1000;
-}
-
-// In an app, this is where the user confirms that they trust the recipient
-// with their wallet, since the recipient decides what a zap pays.
-async function aliceTrusts(recipient: string) {
-    return recipient.startsWith('did:cid:');
 }
 ```
 
