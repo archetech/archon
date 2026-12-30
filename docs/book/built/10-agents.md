@@ -173,8 +173,15 @@ export default async function mcp({ stack, log }: Book) {
         return Object.fromEntries(names.map(name => [name, tools.some(tool => tool.name === name)]));
     };
 
+    const clients: Client[] = [];
+    const open = async (readOnly: boolean) => {
+        const client = await start(readOnly);
+        clients.push(client);
+        return client;
+    };
+
     try {
-        const agent = await start(false);
+        const agent = await open(false);
         log('Offers:', await offers(agent, ['archon_create_id', 'archon_resolve_id', 'archon_remove_id']));
 
         const did = await call(agent, 'archon_create_id', { name: 'Research agent' });
@@ -187,13 +194,14 @@ export default async function mcp({ stack, log }: Book) {
         await agent.close();
 
         // Read-only, the server offers no tool that changes anything.
-        const reader = await start(true);
+        const reader = await open(true);
         log('Read-only offers:', await offers(reader, ['archon_create_id', 'archon_resolve_id', 'archon_remove_id']));
         const document = await call(reader, 'archon_resolve_id');
         log('Resolved its own DID:', document.didDocument.id === did);
-        await reader.close();
     }
     finally {
+        // Each server is a child process; close it even when a call failed.
+        await Promise.allSettled(clients.map(client => client.close()));
         await rm(directory, { recursive: true, force: true });
     }
 }
