@@ -14,6 +14,8 @@ keymaster.connect({
 print("Registries:", keymaster.list_registries())
 
 # One wallet and one current identity, shared by every caller of the service.
+# Putting the old one back is not atomic, so this runs only on a service
+# nothing else is using at the time.
 before = keymaster.get_current_id()
 did = keymaster.create_id("Example app")
 print("Created", did)

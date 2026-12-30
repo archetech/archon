@@ -17,9 +17,10 @@ export default async function service({ log }: Book) {
     log('Registries:', await keymaster.listRegistries());
 
     // The service has one wallet and one current identity, which every caller
-    // shares: creating an identity makes it current for all of them. Another
-    // app on this service may sign as the current identity, so this one puts
-    // it back.
+    // shares: creating an identity makes it current for all of them. Putting
+    // the old one back afterwards is not atomic: another caller can act in
+    // between. So this runs only on a service nothing else is using at the
+    // time, such as one of the app's own while it is set up.
     const before = await keymaster.getCurrentId();
     const did = await keymaster.createId('Example app');
     log('Created', did);
