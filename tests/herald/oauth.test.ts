@@ -243,6 +243,8 @@ describe('authorize endpoint', () => {
         expect(Object.keys(contents)).toEqual(['callback']);
         expect(JSON.stringify(contents)).not.toContain('xyz');
         expect(Date.parse(options.validUntil) - Date.now()).toBeLessThanOrEqual(10 * 60 * 1000);
+        // Herald creates the challenge as itself, whatever identity is current.
+        expect(options.controller).toBe(process.env.ARCHON_HERALD_NAME || 'herald');
     });
 
     it('refuses a state longer than 1024 characters without creating a challenge', async () => {

@@ -256,6 +256,10 @@ export interface VerifyResponseOptions {
     // Version of the response DID to verify. Requires versionTime, which
     // still selects the context of the DIDs the response references.
     versionSequence?: number;
+    // The wallet identity that created the challenge, by name or DID, which
+    // decrypts the response. Defaults to the current identity, which every
+    // user of a shared wallet shares.
+    identity?: string;
 }
 
 export interface PollResults {
@@ -1110,7 +1114,7 @@ export interface KeymasterInterface {
     unpublishCredential(did: string): Promise<string | boolean>;
 
     // Challenges
-    createChallenge(challenge?: Challenge, options?: { registry?: string; validUntil?: string }): Promise<string>;
+    createChallenge(challenge?: Challenge, options?: CreateAssetOptions): Promise<string>;
     createResponse(challengeDid: string, options?: CreateResponseOptions): Promise<string>;
     verifyResponse(responseDid: string, options?: VerifyResponseOptions): Promise<ChallengeResponse>;
 

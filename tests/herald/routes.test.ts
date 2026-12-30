@@ -240,6 +240,8 @@ describe('herald name validation', () => {
             .send({ name });
 
         expect(response.status).toBe(expected);
+        // Herald verifies the response as itself, whatever identity is current.
+        expect(keymaster.verifyResponse).toHaveBeenCalledWith('valid-response', { identity: 'name-service', retries: 10 });
     });
 
     it('rejects a name already taken by someone else', async () => {
@@ -1533,8 +1535,10 @@ describe('herald login challenge', () => {
         expect(response.status).toBe(200);
         expect(response.body.challenge).toBe('did:cid:challenge');
         expect(response.body.challengeURL).toContain('challenge=did:cid:challenge');
+        // Herald creates the challenge as itself, whatever identity is current.
         expect(keymaster.createChallenge).toHaveBeenCalledWith(
             expect.objectContaining({ callback: expect.stringContaining('/api/login') }),
+            { controller: 'name-service' },
         );
     });
 

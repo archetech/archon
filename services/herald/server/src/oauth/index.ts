@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'fs/promises';
 import path from 'path';
 import { SignJWT, exportJWK, generateKeyPair, importJWK } from 'jose';
 import QRCode from 'qrcode';
-import { WALLET_URL } from '../config.js';
+import { SERVICE_NAME, WALLET_URL } from '../config.js';
 import { escapeHtml, scriptJson } from '../poppy/pages.js';
 
 const DATA_DIR = process.env.ARCHON_HERALD_DATA_DIR || '/app/server/data';
@@ -309,7 +309,7 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
             const publicUrl = `${drawbridgePublicHost.replace(/\/$/, '')}/names`;
             const challenge = await keymaster().createChallenge(
                 { callback: `${publicUrl}/oauth/callback` },
-                { validUntil: new Date(now + PENDING_AUTH_LIFETIME_MS).toISOString() }
+                { controller: SERVICE_NAME, validUntil: new Date(now + PENDING_AUTH_LIFETIME_MS).toISOString() }
             );
 
             // Store pending authorization
@@ -455,7 +455,7 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
             }
 
             // Verify the response
-            const verify = await keymaster().verifyResponse(response, { retries: 10 });
+            const verify = await keymaster().verifyResponse(response, { identity: SERVICE_NAME, retries: 10 });
 
             if (!verify.match) {
                 return res.status(401).json({ error: 'invalid_response' });

@@ -48,6 +48,49 @@ def test_create_response_rejects_invalid_or_non_challenge_dids(testbed):
         run(testbed.keymaster.create_response(alice))
 
 
+def test_verify_response_as_the_identity_named(testbed):
+    run(testbed.keymaster.create_id("Alice"))
+    carol = run(testbed.keymaster.create_id("Carol"))
+    victor = run(testbed.keymaster.create_id("Victor"))
+    run(testbed.keymaster.create_id("Bob"))
+
+    run(testbed.keymaster.set_current_id("Alice"))
+    schema_did = run(testbed.keymaster.create_schema(MOCK_SCHEMA))
+    vc_did = run(testbed.keymaster.issue_credential(run(testbed.keymaster.bind_credential(carol, {"schema": schema_did}))))
+    run(testbed.keymaster.set_current_id("Carol"))
+    assert run(testbed.keymaster.accept_credential(vc_did)) is True
+
+    # Bob stays current while Victor creates the challenge and verifies it.
+    run(testbed.keymaster.set_current_id("Bob"))
+    challenge_did = run(testbed.keymaster.create_challenge({"credentials": [{"schema": schema_did}]}, {"controller": "Victor"}))
+    assert run(testbed.keymaster.resolve_did(challenge_did))["didDocument"]["controller"] == victor
+
+    run(testbed.keymaster.set_current_id("Carol"))
+    response_did = run(testbed.keymaster.create_response(challenge_did))
+
+    run(testbed.keymaster.set_current_id("Bob"))
+    verify = run(testbed.keymaster.verify_response(response_did, {"identity": "Victor"}))
+
+    assert verify["match"] is True
+    assert verify["responder"] == carol
+    assert len(verify["vps"]) == 1
+    assert run(testbed.keymaster.get_current_id()) == "Bob"
+
+    # Bob cannot read a response encrypted to Victor.
+    with pytest.raises(Exception):
+        run(testbed.keymaster.verify_response(response_did))
+
+
+def test_verify_response_rejects_an_identity_that_is_not_a_non_empty_string(testbed):
+    run(testbed.keymaster.create_id("Alice"))
+    challenge_did = run(testbed.keymaster.create_challenge())
+    response_did = run(testbed.keymaster.create_response(challenge_did))
+
+    for identity in ["", 7, {}]:
+        with pytest.raises(KeymasterError, match="Invalid parameter: identity"):
+            run(testbed.keymaster.verify_response(response_did, {"identity": identity}))
+
+
 def test_verify_response_handles_empty_and_unmatched_challenges(testbed):
     run(testbed.keymaster.create_id("Alice"))
     bob = run(testbed.keymaster.create_id("Bob"))

@@ -5374,6 +5374,10 @@
                       "validUntil": {
                         "type": "string",
                         "format": "date-time"
+                      },
+                      "controller": {
+                        "type": "string",
+                        "description": "The wallet identity, by name or DID, that creates the challenge. Defaults to the current identity.\n"
                       }
                     }
                   }
@@ -5576,6 +5580,10 @@
                         "type": "integer",
                         "minimum": 1,
                         "description": "Verify this version of the response DID. Requires `versionTime`, which must not precede the selected version and still selects the context of the DIDs the response references. A version the response does not have is an error.\n"
+                      },
+                      "identity": {
+                        "type": "string",
+                        "description": "The wallet identity, by name or DID, that created the challenge and decrypts the response. Defaults to the current identity, which every caller of a shared Keymaster shares.\n"
                       }
                     }
                   }

@@ -181,7 +181,8 @@ describe('Herald accounts behind the Personal Agent Protocol', () => {
             expect(keymaster.createChallenge).toHaveBeenCalledWith({
                 callback: `${ISSUER}/signin/response`,
                 description: expect.stringContaining('Connect the agent “Example Agent” from agent.example'),
-            });
+            }, { controller: 'name-service' });
+            expect(keymaster.verifyResponse).toHaveBeenCalledWith(expect.any(String), { identity: 'name-service', retries: 10 });
         });
 
         it('creates a Herald account for a DID signing in for the first time', async () => {

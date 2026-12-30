@@ -191,6 +191,48 @@ describe('verifyResponse', () => {
         expect(verify1.vps!.length).toBe(1);
     });
 
+    it('verifies as the identity named, without changing the current identity', async () => {
+        await keymaster.createId('Alice');
+        const carol = await keymaster.createId('Carol');
+        const victor = await keymaster.createId('Victor');
+        await keymaster.createId('Bob');
+
+        await keymaster.setCurrentId('Alice');
+        const schema = await keymaster.createSchema(mockSchema);
+        const vc = await keymaster.issueCredential(await keymaster.bindCredential(carol, { schema }));
+        await keymaster.setCurrentId('Carol');
+        await keymaster.acceptCredential(vc);
+
+        // Bob stays current while Victor creates the challenge and verifies it.
+        await keymaster.setCurrentId('Bob');
+        const challengeDID = await keymaster.createChallenge({ credentials: [{ schema }] }, { controller: 'Victor' });
+        expect((await keymaster.resolveDID(challengeDID)).didDocument?.controller).toBe(victor);
+
+        await keymaster.setCurrentId('Carol');
+        const responseDID = await keymaster.createResponse(challengeDID);
+
+        await keymaster.setCurrentId('Bob');
+        const verify = await keymaster.verifyResponse(responseDID, { identity: 'Victor' });
+
+        expect(verify.match).toBe(true);
+        expect(verify.responder).toBe(carol);
+        expect(verify.vps!.length).toBe(1);
+        expect(await keymaster.getCurrentId()).toBe('Bob');
+
+        // Bob cannot read a response encrypted to Victor.
+        await expect(keymaster.verifyResponse(responseDID)).rejects.toThrow();
+    });
+
+    it('rejects an identity that is not a non-empty string', async () => {
+        await keymaster.createId('Alice');
+        const challengeDID = await keymaster.createChallenge();
+        const responseDID = await keymaster.createResponse(challengeDID);
+
+        for (const identity of ['', 7, {}]) {
+            await expect(keymaster.verifyResponse(responseDID, { identity } as any)).rejects.toThrow('Invalid parameter: identity');
+        }
+    });
+
     it('should not verify a invalid response to a single credential challenge', async () => {
         await keymaster.createId('Alice');
         await keymaster.createId('Carol');
