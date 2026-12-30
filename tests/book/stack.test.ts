@@ -3,6 +3,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import Keymaster from '@didcid/keymaster';
 import GatekeeperClient from '@didcid/clients/gatekeeper';
+import DrawbridgeClient from '@didcid/clients/drawbridge';
 import CipherNode from '@didcid/cipher/node';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import { EXAMPLES, notRun, placeholders, stackExamples } from '../../scripts/book.mjs';
@@ -13,8 +14,10 @@ import type { Stack } from '../../docs/book/examples/book.js';
 // that start-node-ci starts, with Herald started by tests/book/start-stack.sh,
 // and compares what each prints with the output recorded beside it.
 // BOOK_WRITE=1 records the output instead. Each example's wallets are new and
-// in memory, as a user's wallet in a browser or a phone is, and create their
-// identities on `local`, the stack's only registry. A Python example is run
+// in memory, as a user's wallet in a browser or a phone is, connect to the
+// node through its Drawbridge, which also serves the node's DIDComm relay and
+// Cashu mint, and create their identities on `local`, the stack's only
+// registry. A Python example is run
 // with BOOK_PYTHON (python3 by default), which must be able to import
 // keymaster_sdk, and what it prints is its output.
 
@@ -31,11 +34,12 @@ let stack: Stack;
 const skipped: Record<string, string> = notRun();
 const examples: string[] = stackExamples().filter((example: string) => !(example in skipped));
 
-let gatekeeper: GatekeeperClient;
+let node: DrawbridgeClient;
 
 beforeAll(async () => {
-    gatekeeper = new GatekeeperClient();
+    const gatekeeper = new GatekeeperClient();
     await gatekeeper.connect({ url: gatekeeperUrl, waitUntilReady: true, intervalSeconds: 1, maxRetries: 30 });
+    node = await DrawbridgeClient.create({ url: drawbridge, waitUntilReady: true, intervalSeconds: 1, maxRetries: 30 });
 
     // The operator's step: registering the examples' app with Herald, with the
     // node's admin key. The examples are given only the client it returns.
@@ -54,7 +58,7 @@ beforeAll(async () => {
 
 async function newKeymaster() {
     const keymaster = new Keymaster({
-        gatekeeper,
+        gatekeeper: node,
         wallet: new WalletJsonMemory(),
         cipher: new CipherNode(),
         passphrase: 'passphrase',
@@ -77,7 +81,7 @@ describe.each(examples)('example %s', (example) => {
     it('prints the recorded output', async () => {
         const output = example.endsWith('.py')
             ? await runPython(example)
-            : await runExample(example, newKeymaster, gatekeeper, stack);
+            : await runExample(example, newKeymaster, node, stack);
         expectRecorded(example, output);
     });
 });

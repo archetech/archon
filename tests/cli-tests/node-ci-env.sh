@@ -35,3 +35,8 @@ export ARCHON_KEYMASTER_GATEKEEPER_URL=http://drawbridge:4222
 # this node, so nothing leaves it and no Tor proxy is needed.
 export ARCHON_DIDCOMM_URL=http://didcomm:4236
 export ARCHON_DIDCOMM_TOR_PROXY=
+
+# The book's stack examples (tests/book/stack.test.ts) use the node mint from
+# in-process wallets, without the admin key, as a user's wallet does, and
+# several of them in one minute.
+export ARCHON_DRAWBRIDGE_CASHU_PER_SOURCE=1200

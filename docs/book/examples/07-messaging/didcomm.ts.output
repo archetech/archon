@@ -1,0 +1,15 @@
+Bob receives DIDComm at: {
+  "uri": "https://mint.invalid/didcomm",
+  "accept": [
+    "didcomm/v2"
+  ],
+  "routingKeys": []
+}
+Type: https://didcomm.org/basicmessage/2.0/message
+Content: The seed swap starts at ten.
+Authenticated: true
+From Alice: true
+Removed from the mailbox: 1
+Left in the mailbox: 0
+Unpacked: Packed by hand.
+Carol cannot unpack it: Keymaster: Message is not addressed to this identity

@@ -2,4 +2,416 @@
 
 *The examples in this book were checked against Archon 0.17.0.*
 
-This chapter has not been written yet.
+**At the end of this chapter** you can receive and make Lightning payments from an identity, pay a node that charges for its API, charge for your own, and hold, send and receive ecash with Cashu, including to a DID.
+
+**It needs** chapter 3, and chapter 7 for payments to a DID. Every example needs a node with Drawbridge: Lightning needs the node's Lightning service, and Cashu its mint, or another mint.
+
+**Examples:** `cashu.ts` and `cashu-to-did.ts`, run against a node, and `lightning.ts` and `l402.ts`, which the book's tests do not run, in `examples/08-payments/`.
+
+## Lightning
+
+A node's Drawbridge can offer Lightning wallets, kept by the node's Lightning service. Keymaster reaches them only when its node is a Drawbridge client (`DrawbridgeClient` from `@didcid/clients/drawbridge`).
+
+- `addLightning()` creates a wallet for the current identity on the node, and keeps its keys in the Archon wallet under the node's address: an admin key, which spends, and an invoice key, which creates invoices and checks them. The node holds the funds, so its operator can spend or lose them; keep in such a wallet only what you would leave with that operator.
+- `createLightningInvoice(amount, memo)` returns a BOLT11 invoice, `paymentRequest`, and its `paymentHash`.
+- `decodeLightningInvoice(invoice)` reads an invoice without paying it: its amount, description, network, creation and expiry times, and payment hash.
+- `payLightningInvoice(invoice)` pays any invoice it is given, for whatever amount the invoice names. An app decodes it first and checks it.
+- `checkLightningPayment(paymentHash)` says whether a payment completed, with its preimage, which proves it.
+- `getLightningBalance()` and `getLightningPayments()` read the wallet. `removeLightning()` deletes an empty, unpublished wallet; with `force` it forgets every wallet the identity holds, whatever they hold.
+- `publishLightning()` registers the identity's invoice key with the node, with a proof signed by the DID's key, and adds a `Lightning` service to the DID document, `<public address>/invoice/<DID suffix>`, where anyone can ask for an invoice to pay the identity. `unpublishLightning()` takes both out.
+- `zapLightning(recipient, amount, memo)` pays a DID that has published a Lightning service, or a Lightning address (`name@domain`). The node fetches an invoice from the recipient's endpoint and pays it. It does not compare the invoice's amount with the zap's, so the recipient's endpoint decides what is paid: zap only recipients you trust, from a wallet that holds little.
+
+```ts
+import type { Book } from '../book.js';
+
+// Bob invoices Alice, Alice checks the invoice and pays it, and Bob publishes
+// his Lightning endpoint so that anyone can zap his DID.
+export default async function lightning({ keymaster, newKeymaster, log }: Book) {
+    const alicesWallet = keymaster;
+    await alicesWallet.createId('Alice');
+    const bobsWallet = await newKeymaster();
+    const bob = await bobsWallet.createId('Bob');
+
+    // Each identity gets a wallet on its node's Lightning service. The node
+    // holds the funds; the Archon wallet keeps the keys that spend and
+    // receive them, which an app never logs or sends anywhere else.
+    await alicesWallet.addLightning();
+    await bobsWallet.addLightning();
+
+    const invoice = await bobsWallet.createLightningInvoice(500, 'Seeds');
+
+    // An invoice is the payee's claim. Alice's app reads it and checks it
+    // against what she expects before asking her to pay.
+    const decoded = await alicesWallet.decodeLightningInvoice(invoice.paymentRequest);
+    if (decoded.network !== 'bc') {
+        throw new Error('Refusing the invoice: not a mainnet invoice');
+    }
+    if (decoded.amount !== '500 sats') {
+        throw new Error(`Refusing the invoice: for ${decoded.amount}, not 500 sats`);
+    }
+    if (!decoded.expires || Date.parse(decoded.expires) <= Date.now()) {
+        throw new Error('Refusing the invoice: expired, or no expiry');
+    }
+    log('Pay', decoded.amount, 'for', decoded.description, '?');
+    if (!await aliceAgrees(500)) {
+        return;
+    }
+    await alicesWallet.payLightningInvoice(invoice.paymentRequest);
+
+    // Bob checks that his invoice was paid. The status includes the preimage,
+    // which proves payment; it is a secret too.
+    const { paid } = await bobsWallet.checkLightningPayment(invoice.paymentHash);
+    log('Bob was paid:', paid);
+
+    // Publishing adds a Lightning service to Bob's DID document, through
+    // which anyone can ask his node for an invoice.
+    await bobsWallet.publishLightning();
+    if (await aliceAgrees(100)) {
+        await alicesWallet.zapLightning(bob, 100, 'Thanks for the seeds');
+    }
+    log('Alice\'s balance:', (await alicesWallet.getLightningBalance()).balance);
+}
+
+// In an app, this is where the user confirms the payment.
+async function aliceAgrees(amount: number) {
+    return amount <= 1000;
+}
+```
+
+*`08-payments/lightning.ts`*
+
+This example is not run by the book's tests: the test stack runs no Lightning node, so it cannot create or pay an invoice.
+
+## L402
+
+A node's Drawbridge can charge for its API (`ARCHON_DRAWBRIDGE_L402_ENABLED=true`). It then answers a request it charges for with `402 Payment Required`. Reading a DID, an IPFS object or a block (`GET` under `/api/v1/did/`, `/api/v1/ipfs/` and `/api/v1/block/`) is free, and so are `/ready`, `/version`, `/status`, `/capabilities` and the payment routes; creating and updating DIDs, searching, and the rest are charged. A request with the node's admin key is never charged.
+
+The `402` answer names the price, `amountSat`, and the ways it can be paid, `acceptedMethods`:
+
+- **Lightning:** an `invoice` and a `macaroon`, also in the `WWW-Authenticate: L402 macaroon="…", invoice="…"` header. The client pays the invoice, and sends the request again with `Authorization: L402 <macaroon>:<preimage>`. A macaroon bought at the default price is good for the node's default scopes and the request it was bought for, until it expires; one bought for an operation with a price of its own is good for one use. Requests with a macaroon are rate limited per macaroon.
+- **Cashu:** a NUT-18 payment request in `cashu`, also in the `X-Cashu` header, payable only at the node's own mint. The client sends the request again with a token for the price in `X-Cashu`. The node redeems the token before it answers, so a token pays for that one request, and one worth less than the price after fees is refused. A node offers Cashu only when its mint is paid by a real Lightning node.
+
+The Keymaster's Gatekeeper client does not pay a `402` itself. An app that pays a node does it around its own requests, as below, and stops at a budget. An `X-DID` header only labels the payment in the node's records; it authenticates nothing.
+
+```ts
+import type { Book } from '../book.js';
+
+// Alice's app makes a request to a node whose Drawbridge charges for its API,
+// and pays the price with Cashu if the node takes it, or with Lightning.
+// Alice's wallet has a Lightning wallet and the paid node's mint, added with
+// addCashuMint and funded.
+export default async function l402({ keymaster, stack, log }: Book) {
+    const wallet = keymaster;
+    const most = 10;
+    const url = `${stack!.drawbridge}/api/v1/query`;
+    const request = {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ where: { 'didDocumentData.name': { $in: ['Garden Club'] } } }),
+    };
+
+    const first = await fetch(url, request);
+    if (first.status !== 402) {
+        log('No payment needed:', first.status);
+        return;
+    }
+    const challenge = await first.json() as {
+        amountSat: number;
+        acceptedMethods: string[];
+        cashu?: string;
+        invoice?: string;
+        macaroon?: string;
+    };
+    log('The node asks for', challenge.amountSat, 'sats by', challenge.acceptedMethods);
+    if (challenge.amountSat > most) {
+        throw new Error(`The price is more than ${most} sats`);
+    }
+
+    let paid: Response;
+    const terms = challenge.cashu ? await wallet.decodeCashuRequest(challenge.cashu) : undefined;
+    if (terms?.mint) {
+        // A Cashu token pays for this one request. The node redeems it before
+        // it answers.
+        const { token } = await wallet.payCashuRequest(challenge.cashu!, { max: most });
+        paid = await fetch(url, { ...request, headers: { ...request.headers, 'x-cashu': token } });
+    }
+    else {
+        // The invoice must be for the price, and the price within what Alice
+        // allows, before anything is paid.
+        const decoded = await wallet.decodeLightningInvoice(challenge.invoice!);
+        if (decoded.network !== 'bc' || decoded.amount !== `${challenge.amountSat} sats`) {
+            throw new Error('The invoice does not match the price');
+        }
+        const { paymentHash } = await wallet.payLightningInvoice(challenge.invoice!);
+        const status = await wallet.checkLightningPayment(paymentHash);
+        if (!status.paid || !status.preimage) {
+            throw new Error('The payment did not complete');
+        }
+        // The macaroon and the preimage together are the credential. The app
+        // keeps them to reuse until the macaroon expires, and never logs them.
+        paid = await fetch(url, {
+            ...request,
+            headers: { ...request.headers, authorization: `L402 ${challenge.macaroon}:${status.preimage}` },
+        });
+    }
+    log('Answer:', paid.status, await paid.json());
+}
+```
+
+*`08-payments/l402.ts`*
+
+This example is not run by the book's tests: the test stack's Drawbridge does not charge for its API, and paying it needs Lightning or a funded mint on a node that does.
+
+An app charges for its own API the same way, with its own identity's wallet: for Lightning, it creates an invoice with `createLightningInvoice`, ties it to the request, and serves the request once `checkLightningPayment` says it was paid. For Cashu, it hands out a NUT-18 payment request for a mint it trusts (`PaymentRequest` from `@cashu/cashu-ts`), takes a token with the request, and redeems it with `receiveCashu` before serving it, comparing what `receiveCashu` reports received with the price. Chapter 12's paid API does this.
+
+## Cashu
+
+A Cashu mint issues ecash: tokens worth sats, paid for over Lightning and redeemable at the same mint. The mint signs them blindly, so it cannot tell which token it issued to whom when they come back. A token is a bearer instrument: whoever holds it can redeem it, once.
+
+Holding ecash means trusting its mint. The mint holds the sats behind every token, and it can refuse to redeem them or go away. A node's own mint is run by the node's operator. Keymaster refuses a mint that does not support NUT-07, NUT-08 and NUT-09, and does not spend at a mint whose fees are above one sat per input, or whose fee reserve for paying an invoice is above 5% or 10 sats, whichever is more.
+
+### Mints
+
+- `addCashu()` adds the node's own mint, which Drawbridge serves at `<public address>/cashu`. Keymaster reaches it through the node, as for every other node request.
+- `addCashuMint(url)` adds another mint by its address. Keymaster reaches it only over HTTPS to a public address.
+- `listCashuMints()`, `removeCashuMint(url)`, and `removeCashu()` for the node's mint, which refuse to discard ecash or open operations unless `force` is given.
+
+Keymaster never contacts a mint the identity has not added: it refuses a token from any other mint before making a request.
+
+### Holding ecash
+
+- `createCashuMintQuote(amount)` asks the mint for an invoice for `amount` sats and checks that it is for that amount. The user pays the invoice from any Lightning wallet. The quote's ID can claim the ecash unless the mint supports NUT-20, in which case Keymaster locks the quote with a key of its own; treat it as a secret in either case.
+- `claimCashuMintQuote(quote)` takes the ecash once the invoice is paid, and fails with `Cashu quote not paid` until then.
+- `sendCashu(amount)` returns a token, its fee and an `operationId`. Until the token is redeemed, `reclaimCashu(operationId)` takes it back, and `listCashuSends()` lists what is waiting.
+- `receiveCashu(token)` redeems a token at its mint and reports the amount received, after the mint's fee and any part already spent.
+- `meltCashu(invoice)` pays a Lightning invoice from ecash.
+- `getCashuBalance()` reports what is `spendable`, what is `inFlight` in an operation the mint has not finished, and what is `outstanding`: sent and not yet seen redeemed. The wallet learns that a token was redeemed at its next operation at that mint, or from `checkCashu()`, which settles every open operation.
+- `restoreCashu()` finds ecash again from the wallet's seed. Ecash is derived from the seed (NUT-13), and the mint answers which of it exists and is unspent (NUT-09), so a wallet recovered from its recovery phrase restores its ecash. That includes a token sent and not yet redeemed.
+
+### Payment requests
+
+A NUT-18 payment request (`creqA…`, or `creqB…`) names an amount and the mints it accepts. `decodeCashuRequest(request)` reports the amount, the mints, and which of them the identity holds, without paying. `payCashuRequest(request, { max })` sends a token for the amount from that mint and returns it for the app to hand over; it refuses a request for more than `max`.
+
+```ts
+import { PaymentRequest } from '@cashu/cashu-ts';
+import type Keymaster from '@didcid/keymaster';
+import type { Book } from '../book.js';
+
+// Alice buys ecash from her node's mint, gives some to Bob, pays Bob's
+// payment request, and recovers her ecash from her recovery phrase.
+export default async function cashu({ keymaster, newKeymaster, log }: Book) {
+    const alicesWallet = keymaster;
+    await alicesWallet.createId('Alice');
+    const bobsWallet = await newKeymaster();
+    await bobsWallet.createId('Bob');
+
+    // Each wallet joins the mint its node runs. The mint is listed under the
+    // node's public address.
+    const mint = await alicesWallet.addCashu();
+    await bobsWallet.addCashu();
+    log('Mint:', mint.url, mint.isNodeMint ? '(the node\'s own)' : '');
+
+    // Minting: the mint gives a Lightning invoice, and once it is paid the
+    // wallet claims ecash for it. Keymaster has already checked that the
+    // invoice is for the amount asked; the app shows it to the user, who pays
+    // it from a Lightning wallet. This test node's mint pays its own invoices.
+    const quote = await alicesWallet.createCashuMintQuote(100);
+    log('Invoice for:', (await alicesWallet.decodeLightningInvoice(quote.request)).amount);
+    const claimed = await claimWhenPaid(alicesWallet, quote.quote);
+    log('Claimed:', claimed.amount);
+
+    // A token is a bearer instrument: whoever holds it can redeem it. Send it
+    // privately and never log it.
+    const sent = await alicesWallet.sendCashu(30);
+    log('Sent:', sent.amount, 'fee:', sent.fee);
+    log('Alice:', await balance(alicesWallet));
+    const received = await bobsWallet.receiveCashu(sent.token);
+    log('Bob received:', received.amount);
+    try {
+        await bobsWallet.receiveCashu(sent.token);
+    }
+    catch (error) {
+        log('Redeeming it again:', (error as Error).message);
+    }
+
+    // A payment request (NUT-18) names an amount and the mints it accepts.
+    // Bob's app makes one; Alice's reads it, asks her, and pays at most what
+    // she agreed to.
+    const request = new PaymentRequest(undefined, undefined, 20, 'sat', [mint.url], 'Seeds', true).toEncodedCreqA();
+    const terms = await alicesWallet.decodeCashuRequest(request);
+    log('The request asks for:', terms);
+    if (await aliceAgrees(terms.amount)) {
+        const paid = await alicesWallet.payCashuRequest(request, { max: terms.amount });
+        log('Bob received:', (await bobsWallet.receiveCashu(paid.token)).amount);
+    }
+    log('Alice:', await balance(alicesWallet));
+
+    // Ecash is derived from the wallet's seed, so a wallet that lost its
+    // record of it finds it again at the mint.
+    await alicesWallet.removeCashu(true);
+    await alicesWallet.addCashu();
+    log('After losing it:', await balance(alicesWallet));
+    log('Restored:', (await alicesWallet.restoreCashu()).amount);
+    log('Alice:', await balance(alicesWallet));
+}
+
+// The mint answers that a quote is not paid until the invoice is settled.
+async function claimWhenPaid(wallet: Keymaster, quote: string) {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await wallet.claimCashuMintQuote(quote);
+        }
+        catch (error) {
+            if (!(error as Error).message.startsWith('Cashu quote not paid') || attempt >= 30) {
+                throw error;
+            }
+            await new Promise(resolve => setTimeout(resolve, 2000));
+        }
+    }
+}
+
+async function balance(wallet: Keymaster) {
+    const { spendable, outstanding } = await wallet.getCashuBalance();
+    return { spendable, outstanding };
+}
+
+// In an app, this is where the user confirms the payment.
+async function aliceAgrees(amount: number) {
+    return amount <= 25;
+}
+```
+
+*`08-payments/cashu.ts`*
+
+Output:
+
+```text
+Mint: https://mint.invalid/cashu (the node's own)
+Invoice for: 100 sats
+Claimed: 100
+Sent: 30 fee: 0
+Alice: {
+  "spendable": 70,
+  "outstanding": 30
+}
+Bob received: 30
+Redeeming it again: Cashu token already spent
+The request asks for: {
+  "amount": 20,
+  "mints": [
+    "https://mint.invalid/cashu"
+  ],
+  "mint": "https://mint.invalid/cashu"
+}
+Bob received: 20
+Alice: {
+  "spendable": 50,
+  "outstanding": 20
+}
+After losing it: {
+  "spendable": 0,
+  "outstanding": 0
+}
+Restored: 50
+Alice: {
+  "spendable": 50,
+  "outstanding": 0
+}
+```
+
+### Paying a DID
+
+`sendCashuTo(recipient, amount, { memo, locktime })` sends ecash that only the recipient can redeem. The token is locked (NUT-11) to the key in the recipient's confirmed DID document, and the sender can take it back with `reclaimCashu` once the locktime has passed: three days unless given, at most seven, which is how long a relay keeps a message. The token goes to the recipient's DIDComm mailbox in a message, so the recipient must have published a DIDComm endpoint (chapter 7), and the mint must support NUT-11. If the message cannot be delivered, the result says so in `delivered` and `error`, and `checkCashu()` sends it again.
+
+The recipient's `listCashuMessages()` lists the payments in the mailbox, with the sender when the message is authenticated, and whether this identity can redeem each; `receiveCashuMessages()` redeems them. A token message stays in the mailbox until it is redeemed, so `receiveDidComm` leaves it there for these.
+
+```ts
+import type Keymaster from '@didcid/keymaster';
+import type { Book } from '../book.js';
+
+// Alice pays Bob by his DID: ecash locked to Bob's key, delivered to his
+// DIDComm mailbox.
+export default async function cashuToDid({ keymaster, newKeymaster, log }: Book) {
+    const alicesWallet = keymaster;
+    const alice = await alicesWallet.createId('Alice');
+    const bobsWallet = await newKeymaster();
+    const bob = await bobsWallet.createId('Bob');
+    const carolsWallet = await newKeymaster();
+    await carolsWallet.createId('Carol');
+
+    // The recipient needs a DIDComm endpoint, and both need the mint.
+    for (const wallet of [alicesWallet, bobsWallet, carolsWallet]) {
+        await wallet.publishDidComm();
+        await wallet.addCashu();
+    }
+    await fund(alicesWallet, 50);
+
+    // The token is locked to the key in Bob's DID document, with Alice's key
+    // able to take it back after the locktime (three days unless given).
+    const sent = await alicesWallet.sendCashuTo(bob, 20, { memo: 'For the seeds' });
+    log('Sent:', sent.amount, 'to Bob:', sent.recipient === bob, 'delivered:', sent.delivered);
+
+    // Anyone who copies the token cannot redeem it without Bob's key.
+    try {
+        await carolsWallet.receiveCashu(sent.token);
+    }
+    catch (error) {
+        log('Carol:', (error as Error).message);
+    }
+
+    // Bob's wallet lists the payments waiting in his mailbox, then redeems
+    // them. A token message stays in the mailbox until it is redeemed.
+    for (const message of await bobsWallet.listCashuMessages()) {
+        log('Waiting:', message.amount, message.memo, 'from Alice:', message.sender === alice, 'redeemable:', message.redeemable);
+    }
+    const accepted = await bobsWallet.receiveCashuMessages();
+    log('Redeemed:', accepted.redeemed.map(item => item.amount), 'failed:', accepted.failed.length);
+    log('Waiting now:', (await bobsWallet.listCashuMessages()).length);
+    log('Bob:', (await bobsWallet.getCashuBalance()).spendable);
+
+    // Alice's wallet learns that the token was redeemed when it checks.
+    await alicesWallet.checkCashu();
+    const { spendable, outstanding } = await alicesWallet.getCashuBalance();
+    log('Alice:', { spendable, outstanding });
+}
+
+async function fund(wallet: Keymaster, amount: number) {
+    const quote = await wallet.createCashuMintQuote(amount);
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await wallet.claimCashuMintQuote(quote.quote);
+        }
+        catch (error) {
+            if (!(error as Error).message.startsWith('Cashu quote not paid') || attempt >= 30) {
+                throw error;
+            }
+            await new Promise(resolve => setTimeout(resolve, 2000));
+        }
+    }
+}
+```
+
+*`08-payments/cashu-to-did.ts`*
+
+Output:
+
+```text
+Sent: 20 to Bob: true delivered: true
+Carol: Cashu token locked: locked until <time 1>, and to a key this identity does not hold
+Waiting: 20 For the seeds from Alice: true redeemable: true
+Redeemed: [
+  20
+] failed: 0
+Waiting now: 0
+Bob: 20
+Alice: {
+  "spendable": 30,
+  "outstanding": 0
+}
+```
+
+## Secrets and money in an app
+
+- Never log or send anywhere a Cashu token, a mint quote's ID, a Lightning admin or invoice key, a preimage, or an L402 macaroon. Each of them is money, or proof of payment, for whoever holds it.
+- Ask the user before paying, and show what is paid: the amount and description of an invoice, the amount of a payment request. Check an invoice's amount, network and expiry before paying it, and give `payCashuRequest` a `max`.
+- Expect payments to fail and to take time: an invoice can expire, a mint can be unreachable, and a message can wait in a mailbox. `checkCashu()` settles what was left open.

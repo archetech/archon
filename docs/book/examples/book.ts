@@ -11,7 +11,10 @@ export interface Book {
     newKeymaster(): Promise<Keymaster>;
     // The node the Keymasters above are connected to. An app builds its own
     // Keymaster on a client of its node: `GatekeeperClient.create({ url })`
-    // from `@didcid/clients/gatekeeper`.
+    // from `@didcid/clients/gatekeeper`, or, for a node's Drawbridge, which
+    // also serves the node's DIDComm relay, Cashu mint and Lightning wallets,
+    // `DrawbridgeClient.create({ url })` from `@didcid/clients/drawbridge`.
+    // An example that runs against the stack is given a Drawbridge client.
     gatekeeper: GatekeeperInterface;
     // Prints what the example shows. Strings are printed as they are, and
     // anything else as indented JSON.

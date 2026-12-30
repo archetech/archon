@@ -1,1 +1,4 @@
-{}
+{
+    "08-payments/lightning.ts": "the test stack runs no Lightning node, so it cannot create or pay an invoice.",
+    "08-payments/l402.ts": "the test stack's Drawbridge does not charge for its API, and paying it needs Lightning or a funded mint on a node that does."
+}

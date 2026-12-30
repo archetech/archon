@@ -1,0 +1,31 @@
+Mint: https://mint.invalid/cashu (the node's own)
+Invoice for: 100 sats
+Claimed: 100
+Sent: 30 fee: 0
+Alice: {
+  "spendable": 70,
+  "outstanding": 30
+}
+Bob received: 30
+Redeeming it again: Cashu token already spent
+The request asks for: {
+  "amount": 20,
+  "mints": [
+    "https://mint.invalid/cashu"
+  ],
+  "mint": "https://mint.invalid/cashu"
+}
+Bob received: 20
+Alice: {
+  "spendable": 50,
+  "outstanding": 20
+}
+After losing it: {
+  "spendable": 0,
+  "outstanding": 0
+}
+Restored: 50
+Alice: {
+  "spendable": 50,
+  "outstanding": 0
+}
