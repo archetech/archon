@@ -25,7 +25,7 @@ The node's users are not tied to it. A user's identity lives in their wallet, an
 
 ## Drawbridge, the public front door
 
-Drawbridge (`drawbridge` profile, port 4222, `ARCHON_DRAWBRIDGE_PORT`) is the one HTTP service a node exposes to the internet; the others it exposes are peer-to-peer ports, such as IPFS's and Lightning's. It forwards the Gatekeeper's API under `/api/v1`, and each optional service under a path of its own: the DIDComm relay at `/didcomm`, Herald at `/names` and `/.well-known`, the Memeplex indexer at `/memeplex`, Memepool at `/memepool`, the explorer at `/explorer`, the Cashu mint at `/cashu`, Lightning at `/api/v1/lightning`, and standard DID resolution at `/1.0/identifiers`. A service whose profile is not running answers `501`, and `/api/v1/capabilities` reports it as `false`.
+Drawbridge (`drawbridge` profile, port 4222, `ARCHON_DRAWBRIDGE_PORT`) is the one HTTP service a node exposes to the internet; the others it exposes are peer-to-peer ports, such as IPFS's and Lightning's. It forwards the Gatekeeper's API under `/api/v1`, and each optional service under a path of its own: the DIDComm relay at `/didcomm`, Herald at `/names` and `/.well-known`, the Memeplex indexer at `/memeplex`, Memepool at `/memepool`, the explorer at `/explorer`, the Cashu mint at `/cashu`, Lightning at `/api/v1/lightning`, and standard DID resolution at `/1.0/identifiers`. Drawbridge offers a service when it has an address for it: Compose fills in each address (`ARCHON_DIDCOMM_URL`, `ARCHON_EXPLORER_URL` and the rest) from the profiles listed in `COMPOSE_PROFILES`, and an operator can set one to a service running elsewhere instead. A service with no address answers `501`, and `/api/v1/capabilities` reports it as `false`.
 
 The Keymaster service does not go behind Drawbridge. Apart from `/ready`, `/version` and `/login`, its routes act on the wallet and need the admin key, and Compose publishes its port on the host's loopback only (`ARCHON_KEYMASTER_HOST_BIND=127.0.0.1`). The same goes for the admin interfaces: Grafana (`ARCHON_GRAFANA_BIND`), LNbits, RTL and node-runner listen on loopback by default. Docker publishes ports ahead of the host's firewall, so keep them there and reach them over SSH or a VPN.
 
@@ -100,14 +100,14 @@ node-runner (`./setup-node`) is a web app for running the full stack: it edits `
 
 The Keymaster service has one wallet, which holds the node's identity (`ARCHON_NODE_ID`) among others, and that wallet has one current identity, which every caller of the service shares and any caller can change. A service that signs as an identity of its own, and an app that runs one, should not change the shared current identity, because another caller can change it back in between. Memepool keeps its key in a wallet of its own (`data/memepool/wallet.json`) for this reason.
 
-Herald uses the node's Keymaster service by default (`ARCHON_HERALD_KEYMASTER_URL`), and creates and verifies its sign-in challenges as that service's current identity, not as its own ([#2360](https://github.com/archetech/archon/issues/2360)). To give Herald a wallet of its own, set the URL empty and give it a passphrase; it then keeps its wallet in `data/herald/wallet.json`:
+Herald uses the node's Keymaster service by default (`ARCHON_HERALD_KEYMASTER_URL`): its identity, `ARCHON_HERALD_NAME`, is one of the identities in the node's wallet, and Herald names it when it creates and verifies sign-in challenges and issues name credentials. Herald can have a wallet of its own instead: set the URL empty and give it a passphrase, and it keeps its wallet in `data/herald/wallet.json`:
 
 ```env
 ARCHON_HERALD_KEYMASTER_URL=
 ARCHON_HERALD_WALLET_PASSPHRASE=a long passphrase
 ```
 
-Herald issues its name credentials from its identity, so moving an existing Herald to its own wallet means copying its wallet there first, as `sample.env` describes; a new wallet would replace the identity that issued every credential so far.
+Switching an existing Herald to a wallet of its own gives it a new identity, and the name credentials it issued before stay issued by the old one. Do not copy the node's wallet to Herald to keep the identity: that wallet holds every identity of the node and their keys. The note in `sample.env` about copying `wallet.json` into `data/herald/` is for a Herald that already ran with a wallet of its own.
 
 ## Backups
 
