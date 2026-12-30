@@ -58,7 +58,7 @@ Recorded output is compared after DIDs, CIDs, keys and times are replaced with s
 
 The outputs are committed, and CI checks that they match what the script writes (`node scripts/book.mjs --check`), as the Memeplex validators are checked against their schemas. Committing them means the docs site needs no build step of its own.
 
-`scripts/ci-affected.sh` treats a change to any `.md` file as documentation only and skips the unit tests, except for `docs/scheme.md` and the Memeplex reference. `docs/book/` is added to those exceptions, so a change to a chapter runs the example suite and the `--check`.
+`scripts/ci-affected.sh` decides which jobs a change runs. It treats a change to any `.md` file as documentation only and skips the unit tests, except for `docs/scheme.md` and the Memeplex reference, and it runs the jobs against the test stack (`e2e`) only for changes to the images or to the tests that drive them, such as `tests/cli/`. A change to `docs/book/` or `tests/book/` sets both `unit` and `e2e`, so a change to a chapter or an example runs both example suites and the `--check`. `tests/ci/ci-affected.test.ts` gets cases for both.
 
 ### Docs site
 
