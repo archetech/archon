@@ -1080,7 +1080,7 @@ The issuer builds the credential with `bindCredential(subject, { schema, claims,
 
 The holder's wallet takes the credential with `acceptCredential(did)`, which refuses a credential whose subject is not the current identity. `listCredentials()` lists the credentials the identity holds and `getCredential(did)` decrypts one. `removeCredential(did)` takes one out of the list; the credential itself stays on the node.
 
-A holder can also list a credential on their own DID with `publishCredential(did)`, so that anyone resolving the DID sees it. Without `{ reveal: true }` the claims are left out, but the rest of the credential, including its issuer and schema, is public. `unpublishCredential(did)` takes it off again.
+A holder can also list a credential on their own DID with `publishCredential(did)`, so that anyone resolving the DID sees it. Without `{ reveal: true }` the claims are left out, but the rest of the credential, including its issuer and schema, is public. That entry keeps the original proof, which was made over the claims, so it no longer verifies: it is a public listing of the subject, issuer and schema, not a credential anyone can check. A verifier who needs proof asks for the credential with a challenge. `unpublishCredential(did)` takes it off again.
 
 ```ts
 import type { Book } from '../book.js';
@@ -1553,7 +1553,7 @@ Alice reads Bob's vote: false
 
 The bytes are stored as they are, not encrypted: anyone with the CID can read them. Encrypt private data before storing it, or keep it in a vault.
 
-A node limits the size of what it stores and serves. The Gatekeeper accepts uploads up to `ARCHON_GATEKEEPER_UPLOAD_LIMIT` and serves content up to `ARCHON_GATEKEEPER_DOWNLOAD_LIMIT`, both 10 MB unless its operator sets them, and a Keymaster service accepts uploads up to `ARCHON_KEYMASTER_UPLOAD_LIMIT`, also 10 MB.
+A node limits the size of what it stores and serves through its buffered routes. The Gatekeeper accepts a buffered upload (`addData`, `addText`) up to `ARCHON_GATEKEEPER_UPLOAD_LIMIT` and serves a buffered read (`getData`, `getText`) up to `ARCHON_GATEKEEPER_DOWNLOAD_LIMIT`, both 10 MB unless its operator sets them, and a Keymaster service accepts a binary upload, such as an image, up to `ARCHON_KEYMASTER_UPLOAD_LIMIT`, also 10 MB. Streamed files are not bound by these settings: `createFileStream` stores through the Gatekeeper's `/ipfs/stream` upload, and a file is read back through the streamed `/ipfs/stream/:cid` route, neither of which has a size limit.
 
 ```ts
 import type { Book } from '../book.js';
