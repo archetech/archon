@@ -20,6 +20,14 @@ export interface Stack {
     // The node's Drawbridge, which serves its public routes and Herald's at
     // /names.
     drawbridge: string;
-    // The node's admin key, for the operator's own requests.
-    adminKey: string;
+    // An app registered with Herald's OpenID Connect provider by the node's
+    // operator, as the app is given it: its client ID, its secret and the
+    // redirect address it registered.
+    heraldClient: HeraldClient;
+}
+
+export interface HeraldClient {
+    clientId: string;
+    clientSecret: string;
+    redirectUri: string;
 }

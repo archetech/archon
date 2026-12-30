@@ -14,10 +14,9 @@ import type { Stack } from '../../docs/book/examples/book.js';
 // identities on `local`, the stack's only registry.
 
 const gatekeeperUrl = process.env.ARCHON_BOOK_GATEKEEPER_URL || 'http://localhost:4224';
-const stack: Stack = {
-    drawbridge: process.env.ARCHON_BOOK_DRAWBRIDGE_URL || 'http://localhost:4222',
-    adminKey: process.env.ARCHON_ADMIN_API_KEY || '0'.repeat(64),
-};
+const drawbridge = process.env.ARCHON_BOOK_DRAWBRIDGE_URL || 'http://localhost:4222';
+const adminKey = process.env.ARCHON_ADMIN_API_KEY || '0'.repeat(64);
+let stack: Stack;
 
 const skipped: Record<string, string> = notRun();
 const examples: string[] = stackExamples().filter((example: string) => !(example in skipped));
@@ -27,6 +26,20 @@ let gatekeeper: GatekeeperClient;
 beforeAll(async () => {
     gatekeeper = new GatekeeperClient();
     await gatekeeper.connect({ url: gatekeeperUrl, waitUntilReady: true, intervalSeconds: 1, maxRetries: 30 });
+
+    // The operator's step: registering the examples' app with Herald, with the
+    // node's admin key. The examples are given only the client it returns.
+    const redirectUri = 'https://app.example/signed-in';
+    const registered = await fetch(`${drawbridge}/names/oauth/clients`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-archon-admin-key': adminKey },
+        body: JSON.stringify({ name: 'Example app', redirect_uris: [redirectUri] }),
+    });
+    if (!registered.ok) {
+        throw new Error(`Herald did not register the examples' app: ${registered.status}`);
+    }
+    const client = await registered.json() as { client_id: string, client_secret: string };
+    stack = { drawbridge, heraldClient: { clientId: client.client_id, clientSecret: client.client_secret, redirectUri } };
 });
 
 async function newKeymaster() {

@@ -297,12 +297,11 @@ import type { Book } from '../book.js';
 // the app an ID token whose subject is the user's DID.
 export default async function heraldOidc({ keymaster, log, stack }: Book) {
     const herald = `${stack!.drawbridge}/names`;
-    const redirectUri = 'https://app.example/signed-in';
 
-    // Herald's operator registers the app once, with the node's admin key,
-    // and gives the app only the client ID and secret. The app never holds
-    // the admin key.
-    const client = await registerApp(herald, stack!.adminKey, redirectUri);
+    // Herald's operator registered the app once, with the node's admin key,
+    // and gave it only its client ID and secret. The app never holds the
+    // admin key.
+    const { clientId, clientSecret, redirectUri } = stack!.heraldClient;
 
     // The app reads where Herald's endpoints are.
     const config = await (await fetch(`${herald}/oauth/.well-known/openid-configuration`)).json();
@@ -314,7 +313,7 @@ export default async function heraldOidc({ keymaster, log, stack }: Book) {
     const verifier = randomBytes(32).toString('base64url');
     const authorize = new URL(config.authorization_endpoint);
     authorize.search = new URLSearchParams({
-        client_id: client.client_id,
+        client_id: clientId,
         redirect_uri: redirectUri,
         response_type: 'code',
         scope: 'openid profile',
@@ -350,7 +349,7 @@ export default async function heraldOidc({ keymaster, log, stack }: Book) {
     log('Back at the app with the same state');
 
     // The app exchanges the code for tokens.
-    const credentials = Buffer.from(`${client.client_id}:${client.client_secret}`).toString('base64');
+    const credentials = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
     const tokens = await (await fetch(config.token_endpoint, {
         method: 'POST',
         headers: {
@@ -377,7 +376,7 @@ export default async function heraldOidc({ keymaster, log, stack }: Book) {
         Buffer.from(signature, 'base64url'), Buffer.from(`${header}.${payload}`),
     );
     const claims = JSON.parse(Buffer.from(payload, 'base64url').toString());
-    if (!valid || claims.iss !== config.issuer || claims.aud !== client.client_id || claims.exp * 1000 <= Date.now()) {
+    if (!valid || claims.iss !== config.issuer || claims.aud !== clientId || !Number.isFinite(claims.exp) || claims.exp * 1000 <= Date.now()) {
         throw new Error('the ID token is not valid');
     }
     log('ID token valid: signature, issuer, audience and expiry checked');
@@ -388,16 +387,6 @@ export default async function heraldOidc({ keymaster, log, stack }: Book) {
         headers: { authorization: `Bearer ${tokens.access_token}` },
     })).json();
     log('userinfo sub is Alice:', profile.sub === alice);
-}
-
-// The operator's step, run once and apart from the app.
-async function registerApp(herald: string, adminKey: string, redirectUri: string) {
-    const registered = await fetch(`${herald}/oauth/clients`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-archon-admin-key': adminKey },
-        body: JSON.stringify({ name: 'Example app', redirect_uris: [redirectUri] }),
-    });
-    return await registered.json() as { client_id: string, client_secret: string };
 }
 ```
 
