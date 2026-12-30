@@ -52,7 +52,8 @@ describe('chapter 11', () => {
     it('names only settings that sample.env or a Compose file defines', () => {
         const names = [...new Set(chapter.match(/\b(?:ARCHON|GRAFANA)_[A-Z0-9_]+\b/g) ?? [])];
         expect(names.length).toBeGreaterThan(20);
-        const unknown = names.filter(name => !envText.includes(name) && !composeText.includes(name));
+        const defined = new Set([...`${envText}\n${composeText}`.matchAll(/\b(?:ARCHON|GRAFANA)_[A-Z0-9_]+\b/g)].map(match => match[0]));
+        const unknown = names.filter(name => !defined.has(name));
         expect(unknown).toStrictEqual([]);
     });
 
@@ -62,7 +63,7 @@ describe('chapter 11', () => {
         for (const block of blocks) {
             for (const line of block.split('\n').filter(Boolean)) {
                 const name = line.split('=')[0];
-                expect(envText.includes(name) || composeText.includes(name)).toBe(true);
+                expect(new RegExp(`\\b${name}\\b`).test(`${envText}\n${composeText}`)).toBe(true);
             }
         }
     });

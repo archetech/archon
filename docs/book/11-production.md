@@ -23,11 +23,11 @@ The node's users are not tied to it. A user's identity lives in their wallet, an
 
 ## Drawbridge, the public front door
 
-Drawbridge (`drawbridge` profile, port 4222, `ARCHON_DRAWBRIDGE_PORT`) is the one HTTP service a node exposes to the internet; the others it exposes are peer-to-peer ports, such as IPFS's and Lightning's. It forwards the Gatekeeper's API under `/api/v1`, and each optional service under a path of its own: the DIDComm relay at `/didcomm`, Herald at `/names` and `/.well-known`, the Memeplex indexer at `/memeplex`, Memepool at `/memepool`, the Cashu mint at `/cashu`, Lightning at `/api/v1/lightning`, and standard DID resolution at `/1.0/identifiers`. A service whose profile is not running answers `501`, and `/api/v1/capabilities` reports it as `false`.
+Drawbridge (`drawbridge` profile, port 4222, `ARCHON_DRAWBRIDGE_PORT`) is the one HTTP service a node exposes to the internet; the others it exposes are peer-to-peer ports, such as IPFS's and Lightning's. It forwards the Gatekeeper's API under `/api/v1`, and each optional service under a path of its own: the DIDComm relay at `/didcomm`, Herald at `/names` and `/.well-known`, the Memeplex indexer at `/memeplex`, Memepool at `/memepool`, the explorer at `/explorer`, the Cashu mint at `/cashu`, Lightning at `/api/v1/lightning`, and standard DID resolution at `/1.0/identifiers`. A service whose profile is not running answers `501`, and `/api/v1/capabilities` reports it as `false`.
 
 The Keymaster service does not go behind Drawbridge. Apart from `/ready`, `/version` and `/login`, its routes act on the wallet and need the admin key, and Compose publishes its port on the host's loopback only (`ARCHON_KEYMASTER_HOST_BIND=127.0.0.1`). The same goes for the admin interfaces: Grafana (`ARCHON_GRAFANA_BIND`), LNbits, RTL and node-runner listen on loopback by default. Docker publishes ports ahead of the host's firewall, so keep them there and reach them over SSH or a VPN.
 
-Put a reverse proxy with TLS (nginx, Caddy) in front of Drawbridge, and bind the services' ports to loopback with `ARCHON_BIND_ADDRESS=127.0.0.1`. `docs/nginx-proxy.conf.example` is a starting point.
+Put a reverse proxy with TLS (nginx, Caddy) in front of Drawbridge; `docs/nginx-proxy.conf.example` is a starting point. Leave `ARCHON_BIND_ADDRESS` at `0.0.0.0`: it is the address each service listens on inside its container, where the other services reach it over the Docker network, so `127.0.0.1` there cuts them off from each other. What reaches the host is set per published port. The services with a `*_HOST_BIND` setting (`ARCHON_KEYMASTER_HOST_BIND`, `ARCHON_DIDCOMM_HOST_BIND`, `ARCHON_MEMEPLEX_INDEXER_HOST_BIND`, `ARCHON_MEMEPOOL_HOST_BIND`, `ARCHON_LIGHTNING_MEDIATOR_HOST_BIND`, `ARCHON_NODE_RUNNER_HOST_BIND`) default to loopback. Drawbridge (4222), the Gatekeeper (4224) and the explorer (4000) are published on every interface and have no such setting, so a request to the Gatekeeper's port goes around Drawbridge's limits and payments. Since Docker's rules come before the host firewall's, close those ports in the `DOCKER-USER` chain, or by a firewall in front of the host, leaving open only what the reverse proxy needs.
 
 ### Rate limits
 
@@ -40,6 +40,7 @@ Drawbridge limits each public surface per client address and in total, over a 60
 | `/memeplex` | 1,200 | `ARCHON_DRAWBRIDGE_MEMEPLEX_READ_PER_SOURCE` |
 | Memepool's pages | 300 | `ARCHON_DRAWBRIDGE_MEMEPOOL_PAGE_PER_SOURCE` |
 | Lightning without the admin key | 120 | `ARCHON_DRAWBRIDGE_LIGHTNING_PER_SOURCE` |
+| `/explorer` | 600 | `ARCHON_DRAWBRIDGE_EXPLORER_READ_PER_SOURCE` |
 
 Each has a `_GLOBAL` setting beside it for the total, and the [Drawbridge reference](../services/drawbridge/README.md#211-rate-limiting-on-the-public-routes) lists the rest. A request over a limit gets `429` with `Retry-After`.
 
@@ -77,6 +78,7 @@ The repository's `docker-compose.yml` starts the core services (IPFS, Redis, the
 | `btc-mainnet`, `zcash-mainnet`, `eth-mainnet`, `sol-mainnet` | a chain's mediator and wallet | anchoring on that chain; Memeplex grants and objects are valid only on these mainnets (chapter 9) |
 | `memeplex` | the Memeplex indexer | reading publications back (chapter 9) |
 | `memepool` | Memepool | a Memepool site |
+| `explorer` | the explorer | a public view of the node's DIDs and events |
 | `observability` | Prometheus and Grafana | monitoring |
 
 A chain's profile needs more than the profile: the Bitcoin profiles connect to a Bitcoin node of your own (`ARCHON_BTC_HOST`), and each chain's wallet needs funds. `sample.env` lists every profile, with the settings each needs.
