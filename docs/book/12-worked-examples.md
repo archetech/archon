@@ -12,9 +12,9 @@ Each app runs on a wallet of its own, so its current identity is its own. It sti
 
 The community issues each member a credential (chapter 5), keeps a public list of members in a group and shares a vault with them (chapter 6), and sends them announcements by dmail (chapter 7). Members sign in by answering a challenge that asks for the credential (chapter 4). Anyone can answer it; only a member's answer matches, so a visitor signs in and reads nothing.
 
-Two things keep a visitor out, and the app needs both. The app refuses to read the vault for anyone who did not sign in as a member, and the vault's encryption refuses anyone the community did not add, so a visitor who reads the vault from the node directly gets nothing either.
+Two things keep a visitor out, and the app needs both. The app reads the vault only for a signed-in user who is on the list at the moment of the read, and the vault's encryption refuses anyone the community did not add, so a visitor who reads the vault from the node directly gets nothing either.
 
-Ending a membership revokes the credential, so it no longer matches at sign-in, and takes the member off the list and the vault. `removeVaultMember` does not change the vault's key ([#2361](https://github.com/archetech/archon/issues/2361)), so a former member who kept it can still read items added afterwards; a community that shares something after expelling someone puts it in a new vault for the members who remain.
+Ending a membership revokes the credential, so it no longer matches at sign-in, and takes the member off the list, which ends the sessions they already had, since each read checks the list. `removeVaultMember` does not change the vault's key ([#2361](https://github.com/archetech/archon/issues/2361)), and a former member may have kept it, so the community moves to a new vault: it adds the remaining members, copies the items shared so far, and shares everything after that there.
 
 <!-- example: 12-community/community.ts -->
 

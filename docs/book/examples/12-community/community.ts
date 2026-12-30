@@ -16,7 +16,7 @@ export class Community {
         readonly did: string,
         private readonly schema: string,
         private readonly members: string,
-        private readonly vault: string,
+        private vault: string,
     ) {}
 
     static async create(keymaster: Keymaster, name: string): Promise<Community> {
@@ -59,7 +59,8 @@ export class Community {
     }
 
     // Signs in whoever answered a challenge of the community's, once. A member
-    // is someone who presented the credential and is still on the list.
+    // is someone who presented the credential and is still on the list; the
+    // session records who signed in, and reads check the list again.
     async signIn(response: string): Promise<{ did: string, member: boolean }> {
         const verified = await this.keymaster.verifyResponse(response, { identity: this.name, retries: 10 });
         if (!verified.responder || !this.asked.delete(verified.challenge)) {
@@ -73,10 +74,11 @@ export class Community {
         await this.keymaster.addVaultItem(this.vault, name, Buffer.from(text));
     }
 
-    // What a signed-in user may read. The community checks membership itself;
+    // What a signed-in user may read. The community checks the list at each
+    // read, so ending a membership also ends the sessions already signed in;
     // the vault's encryption is what keeps everyone else out of the content.
-    async read(user: { member: boolean }, name: string): Promise<string> {
-        if (!user.member) {
+    async read(user: { did: string }, name: string): Promise<string> {
+        if (!await this.keymaster.testGroup(this.members, user.did)) {
             throw new Error('members only');
         }
         const item = await this.keymaster.getVaultItem(this.vault, name);
@@ -90,12 +92,22 @@ export class Community {
     }
 
     // Ends a membership: revokes the credential and takes the member off the
-    // list and the vault. The vault keeps its key (#2361), so content shared
-    // after this goes in a new vault for the remaining members.
+    // list. Removing a member from a vault keeps the vault's key (#2361), and
+    // a former member may have kept it, so the community moves to a new vault
+    // with the remaining members and the items shared so far; whatever it
+    // shares from then on goes there.
     async expel(user: string, credential: string): Promise<void> {
         await this.keymaster.revokeCredential(credential);
         await this.keymaster.removeGroupMember(this.members, user);
-        await this.keymaster.removeVaultMember(this.vault, user);
+
+        const vault = await this.keymaster.createVault();
+        for (const member of (await this.keymaster.getGroup(this.members))!.members) {
+            await this.keymaster.addVaultMember(vault, member);
+        }
+        for (const name of Object.keys(await this.keymaster.listVaultItems(this.vault))) {
+            await this.keymaster.addVaultItem(vault, name, (await this.keymaster.getVaultItem(this.vault, name))!);
+        }
+        this.vault = vault;
     }
 
     get vaultDid(): string {
@@ -123,7 +135,7 @@ export default async function community({ keymaster, newKeymaster, log }: Book) 
     log('Alice signs in:', aliceIn.did === alice, 'member:', aliceIn.member);
     log('Bob signs in:', bobIn.did === bob, 'member:', bobIn.member);
 
-    const read = (user: { member: boolean }) => club.read(user, 'schedule.txt').catch((error: Error) => `refused (${error.message})`);
+    const read = (user: { did: string }, name = 'schedule.txt') => club.read(user, name).catch((error: Error) => `refused (${error.message})`);
     log('Alice reads:', await read(aliceIn));
     log('Bob reads:', await read(bobIn));
 
@@ -146,9 +158,15 @@ export default async function community({ keymaster, newKeymaster, log }: Book) 
     }
 
     // When Alice leaves, her credential is revoked, so it no longer signs her
-    // in as a member.
+    // in as a member, and the session she already had reads nothing either.
     await club.expel(alice, credential);
     const after = await signIn(alicesWallet);
     log('Alice after leaving, member:', after.member);
-    log('Alice reads:', await read(after));
+    log('Alice reads in her old session:', await read(aliceIn));
+
+    // What the community shares now is in the new vault, which her wallet
+    // cannot open.
+    await club.share('minutes.txt', 'Next swap in March.');
+    const leaked = await alicesWallet.getVaultItem(club.vaultDid, 'minutes.txt').then(() => 'read it', (error: Error) => `refused (${error.message})`);
+    log('Alice reads the new vault directly:', leaked);
 }
