@@ -1,3 +1,39 @@
 # 12. Worked examples
 
-This chapter has not been written yet.
+**At the end of this chapter** you have three complete apps to start from: a community that admits members with a credential, an API that charges in ecash for each call, and a site that publishes on Memeplex for its users.
+
+**Needs:** chapters 4 to 9. The paid API needs a node with a Cashu mint, such as the test stack (chapter 2).
+
+**Examples:** `community.ts` in `examples/12-community/` and `site.ts` in `examples/12-publishing/`, run in-process; `paid-api.ts` in `examples/12-paid-api/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does.
+
+Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates a challenge and `identity` when it checks the answer, so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11).
+
+## A credential-gated community
+
+The community issues each member a credential (chapter 5), keeps a public list of members in a group and shares a vault with them (chapter 6), and sends them announcements by dmail (chapter 7). Members sign in by answering a challenge that asks for the credential (chapter 4). Anyone can answer it; only a member's answer matches, so a visitor signs in and reads nothing.
+
+Two things keep a visitor out, and the app needs both. Signing in gives the user a session token, and the app finds out who a request is from by that token, never from a DID the request names. The app reads the vault only for a signed-in user who is on the list at the moment of the read, and the vault's encryption refuses anyone the community did not add, so a visitor who reads the vault from the node directly gets nothing either.
+
+Ending a membership revokes the credential, so it no longer matches at sign-in, and takes the member off the list, which ends the sessions they already had, since each read checks the list. `removeVaultMember` does not change the vault's key ([#2361](https://github.com/archetech/archon/issues/2361)), and a former member may have kept it, so the community moves to a new vault first: it adds the other members, copies the items shared so far, and shares everything after that there; only then does it take the member off the list and revoke the credential. Admitting, sharing and expelling take turns, so none of them works on a vault another is replacing.
+
+<!-- example: 12-community/community.ts -->
+
+## A paid API
+
+The API signs its caller in once, with a challenge (chapter 4), and gives it a bearer token. Each call without payment is answered `402` with a Cashu payment request (chapter 8) for the price, single use and from the API's mint only. The caller reads the request, pays at most what it agreed to with `payCashuRequest`, and calls again with the token in a header.
+
+The API redeems the token with `receiveCashu` before it answers. Redeeming is the check: the mint refuses a token already spent, and Keymaster refuses one from a mint the API's wallet has not added. What reached the balance must cover the price, after any fee the mint takes for redeeming; ecash redeemed for a call that is then refused stays with the API. The answer goes back as an asset encrypted to the caller (chapter 6), so only the caller and the API can read it.
+
+<!-- example: 12-paid-api/paid-api.ts -->
+
+A token is a bearer instrument, so it travels only over HTTPS and is never logged. A caller that wants to pay by Lightning instead uses L402 (chapter 8), which Drawbridge applies to the node's own API; this API takes ecash because the app, not the node, sets its price.
+
+## A publishing site
+
+The site is a Memeplex client (chapter 9) with an identity of its own. A user signs in, the site shows them a grant request as a link, and their wallet creates the grant on a registry the request lists. The site finds a signed-in user's grants with `grantsFrom`, keeps those in force that allow posts (`liveGrants`, `allows`), and publishes under the earliest. The user is the author of what the site publishes; the site holds it until it hands it over.
+
+A grant counts from when its creation is anchored, and a post is listed from when its own creation is anchored and the indexer has read it. On a node, the chain mediator anchors and the indexer reads the node's changes every few seconds; the example does both itself with `anchor` and `startIndexer` from [`node.ts`](../book/examples/09-publishing/node.ts).
+
+<!-- example: 12-publishing/site.ts -->
+
+A site that keeps running needs what the example leaves out: a store for sessions and challenges, a per-user limit on how often it publishes, since each post is an operation anchored on a chain, and a way for users to see and move what it holds for them. Memepool (`services/memepool`) is such a site, built from these same parts.

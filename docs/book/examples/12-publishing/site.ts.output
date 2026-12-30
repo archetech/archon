@@ -1,0 +1,10 @@
+Alice signs in: true
+The site shows: archon://auth?grant=did:cid:…1
+The same request again: true
+Before her grant is anchored: no grant from this user is in force
+Bob publishes: no grant from this user is in force
+Before the block: []
+Alice's posts: [
+  "First beans today.",
+  "The tomatoes are in."
+]

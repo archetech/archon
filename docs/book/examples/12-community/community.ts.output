@@ -1,0 +1,14 @@
+Alice accepts her credential: true
+Alice signs in: true member: true
+Bob signs in: true member: false
+Alice reads: Seed swap on Saturday at ten.
+Bob reads: refused (members only)
+Bob reads the vault directly: refused (Keymaster: No access to vault)
+The same answer again: not an answer to a challenge of this community
+Alice received: [
+  "Seed swap"
+]
+Bob received: []
+Alice after leaving, member: false
+Alice reads in her old session: refused (members only)
+Alice reads the new vault directly: refused (Keymaster: No access to vault)
