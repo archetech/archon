@@ -1,0 +1,10 @@
+Created did:cid:…1
+Identities: [
+  "Example app"
+]
+Current identity: Example app
+The recovery phrase has 12 words
+The file holds the phrase in clear: false
+After a restart: [
+  "Example app"
+]

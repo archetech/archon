@@ -50,6 +50,8 @@ class BookNode extends Gatekeeper {
 }
 
 beforeAll(async () => {
+    // What an app reads from its configuration (02-setup/library.ts).
+    process.env.ARCHON_PASSPHRASE ||= 'book example passphrase';
     ipfs = new MemoryClient();
     await ipfs.start();
 });
@@ -61,11 +63,12 @@ afterAll(async () => {
 function newNode() {
     const gatekeeper = new BookNode({ db: new DbJsonMemory('book'), ipfs, registries: ['local', 'hyperswarm'] });
     const cipher = new CipherNode();
-    return async () => {
+    const newKeymaster = async () => {
         const keymaster = new Keymaster({ gatekeeper, wallet: new WalletJsonMemory(), cipher, passphrase: 'passphrase' });
         await keymaster.loadOrCreateWallet();
         return keymaster;
     };
+    return { gatekeeper, newKeymaster };
 }
 
 describe('the book', () => {
@@ -108,6 +111,7 @@ describe('the book', () => {
 
 describe.each(run)('example %s', (example) => {
     it('prints the recorded output', async () => {
-        expectRecorded(example, await runExample(example, newNode()));
+        const { gatekeeper, newKeymaster } = newNode();
+        expectRecorded(example, await runExample(example, newKeymaster, gatekeeper));
     });
 });

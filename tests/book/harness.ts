@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type Keymaster from '@didcid/keymaster';
 import { EXAMPLES, outputPath, placeholders } from '../../scripts/book.mjs';
+import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
 import type { Book, Stack } from '../../docs/book/examples/book.js';
 
 // What both example suites share: running an example with a Book and
@@ -11,11 +12,12 @@ function format(value: unknown): string {
     return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
 }
 
-export async function runExample(example: string, newKeymaster: () => Promise<Keymaster>, stack?: Stack): Promise<string> {
+export async function runExample(example: string, newKeymaster: () => Promise<Keymaster>, gatekeeper: GatekeeperInterface, stack?: Stack): Promise<string> {
     const lines: string[] = [];
     const book: Book = {
         keymaster: await newKeymaster(),
         newKeymaster,
+        gatekeeper,
         log: (...values) => lines.push(values.map(format).join(' ')),
         ...(stack ? { stack } : {}),
     };
