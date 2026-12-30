@@ -6,6 +6,7 @@ import { GatekeeperTimeoutError, GatekeeperUnavailableError } from '@didcid/clie
 import CipherNode from '@didcid/cipher/node';
 import type { EcdsaJwkPair, EcdsaJwkPublic } from '@didcid/cipher/types';
 import { readFileSync } from 'fs';
+import { bech32 } from '@scure/base';
 import type {
     LightningInvoice,
     LightningMediatorConfig,
@@ -25,6 +26,44 @@ import type {
 // no Redis, no LNBits, no gatekeeper, no network.
 
 const ADMIN_KEY = 'test-admin-key';
+
+// The 5-bit words of a whole number, as few as hold it.
+function words(value: number, length?: number): number[] {
+    const out: number[] = [];
+    let left = value;
+
+    do {
+        out.unshift(left % 32);
+        left = Math.floor(left / 32);
+    } while (left > 0);
+
+    while (length !== undefined && out.length < length) {
+        out.unshift(0);
+    }
+    return out;
+}
+
+const tagged = (code: number, data: number[]) => [code, ...words(data.length, 2), ...data];
+
+// A BOLT11 invoice with the fields the zap route checks. Its signature is
+// zeros: the route reads the invoice, and the wallet that pays it verifies it.
+function invoice({ sats, network = 'bc', created = Math.floor(Date.now() / 1000), expiry = 3600 }: {
+    sats?: number; network?: string; created?: number; expiry?: number | null;
+}): string {
+    const data = [
+        ...words(created, 7),
+        ...tagged(1, bech32.toWords(new Uint8Array(32).fill(7))),
+        ...tagged(13, bech32.toWords(new TextEncoder().encode('zap'))),
+        ...(expiry === null ? [] : tagged(6, words(expiry))),
+        ...new Array(104).fill(0),
+    ];
+    const amount = sats === undefined ? '' : `${sats * 10}n`;
+
+    return bech32.encode(`ln${network}${amount}`, data, false);
+}
+
+// What the recipients in these tests return for a zap of 100 sats.
+const ZAP_INVOICE = invoice({ sats: 100 });
 
 const vectors = JSON.parse(readFileSync('tests/fixtures/lightning-publication-vectors.json', 'utf-8'));
 
@@ -858,7 +897,7 @@ describe('zap to a Lightning Address (LUD-16)', () => {
             if (url.includes('/.well-known/lnurlp/')) {
                 return jsonResponse({ callback: 'https://example.com/lnurlp/callback', minSendable: 1000, maxSendable: 1000000000 });
             }
-            return jsonResponse({ pr: 'lnbc1remote' });
+            return jsonResponse({ pr: ZAP_INVOICE });
         });
 
         const response = await zap(app, { adminKey: 'k', did: 'alice@example.com', amount: 100, memo: 'thanks' });
@@ -867,7 +906,7 @@ describe('zap to a Lightning Address (LUD-16)', () => {
         expect(seen[0]).toBe('https://example.com/.well-known/lnurlp/alice');
         // Amount travels in millisats, and the memo becomes the LUD-12 comment.
         expect(seen[1]).toBe('https://example.com/lnurlp/callback?amount=100000&comment=thanks');
-        expect(lnbits.payInvoice).toHaveBeenCalledWith('http://lnbits:5000', 'k', 'lnbc1remote');
+        expect(lnbits.payInvoice).toHaveBeenCalledWith('http://lnbits:5000', 'k', ZAP_INVOICE);
     });
 
     // Both halves of this flow take their target from someone else: the domain
@@ -975,7 +1014,7 @@ describe('zap to a Lightning Address (LUD-16)', () => {
             if (url === 'https://example.com/moved/lnurlp') {
                 return jsonResponse({ callback: 'https://example.com/cb' });
             }
-            return jsonResponse({ pr: 'lnbc1remote' });
+            return jsonResponse({ pr: ZAP_INVOICE });
         });
 
         const response = await zap(app, { adminKey: 'k', did: 'alice@example.com', amount: 100 });
@@ -1041,7 +1080,7 @@ describe('zap to a Lightning Address (LUD-16)', () => {
     function answer(url: string) {
         return url === LOOKUP
             ? jsonResponse({ callback: 'https://example.com/cb', minSendable: 1000, maxSendable: 1000000000 })
-            : jsonResponse({ pr: 'lnbc1remote' });
+            : jsonResponse({ pr: ZAP_INVOICE });
     }
 
     it.each(reads)('gives up on $read when the server does not answer in time', async ({ isRead, failure }) => {
@@ -1123,7 +1162,7 @@ describe('zap to a Lightning Address (LUD-16)', () => {
             const url = String(input);
             const base = url === LOOKUP
                 ? { callback: 'https://example.com/cb', minSendable: 1000, maxSendable: 1000000000 }
-                : { pr: 'lnbc1remote' };
+                : { pr: ZAP_INVOICE };
             if (!isRead(url)) {
                 return jsonResponse(base);
             }
@@ -1136,7 +1175,7 @@ describe('zap to a Lightning Address (LUD-16)', () => {
         const response = await zap(app, { adminKey: 'k', did: 'alice@example.com', amount: 100 });
 
         expect(response.status).toBe(200);
-        expect(lnbits.payInvoice).toHaveBeenCalledWith('http://lnbits:5000', 'k', 'lnbc1remote');
+        expect(lnbits.payInvoice).toHaveBeenCalledWith('http://lnbits:5000', 'k', ZAP_INVOICE);
     });
 
     it.each(reads)('reports $read answering something that is not JSON', async ({ isRead, failure }) => {
@@ -1173,8 +1212,40 @@ describe('zap to a DID', () => {
         expect(response.body.error).toBe('Recipient DID has no Lightning service endpoint');
     });
 
+    it('pays only an invoice for exactly the amount that has not expired', async () => {
+        const now = Date.UTC(2026, 11, 30);
+        const created = now / 1000;
+        const cases: [string, string][] = [
+            [invoice({ sats: 1000, created }), 'is not for 100 sats'],
+            [invoice({ sats: 99, created }), 'is not for 100 sats'],
+            [invoice({ created }), 'is not for 100 sats'],
+            [invoice({ sats: 100, created: created - 3600 }), 'has expired'],
+            [invoice({ sats: 100, created: created - 3600, expiry: null }), 'has expired'],
+            ['lnbc1notaninvoice', 'cannot be read'],
+        ];
+
+        for (const [bolt11, problem] of cases) {
+            jest.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ paymentRequest: bolt11 }));
+            const { getResolver } = withService('https://bob.example/invoice');
+            const { app, lnbits } = build({ getResolver, now: () => now });
+
+            const response = await zap(app, { adminKey: 'k', did: 'did:cid:bob', amount: 100 });
+
+            expect(response.status).toBe(502);
+            expect(response.body.error).toBe(`The recipient's invoice ${problem}`);
+            expect(lnbits.payInvoice).not.toHaveBeenCalled();
+        }
+
+        jest.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ paymentRequest: invoice({ sats: 100, created: created - 3599 }) }));
+        const { getResolver } = withService('https://bob.example/invoice');
+        const { app, lnbits } = build({ getResolver, now: () => now });
+
+        expect((await zap(app, { adminKey: 'k', did: 'did:cid:bob', amount: 100 })).status).toBe(200);
+        expect(lnbits.payInvoice).toHaveBeenCalled();
+    });
+
     it('accepts the endpoint as a string or as an object with a uri', async () => {
-        jest.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ paymentRequest: 'lnbc1did' }));
+        jest.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ paymentRequest: ZAP_INVOICE }));
 
         for (const endpoint of ['https://bob.example/invoice', { uri: 'https://bob.example/invoice' }]) {
             const { getResolver } = withService(endpoint);
@@ -1182,7 +1253,7 @@ describe('zap to a DID', () => {
 
             const response = await zap(app, { adminKey: 'k', did: 'did:cid:bob', amount: 100 });
             expect(response.status).toBe(200);
-            expect(lnbits.payInvoice).toHaveBeenCalledWith('http://lnbits:5000', 'k', 'lnbc1did');
+            expect(lnbits.payInvoice).toHaveBeenCalledWith('http://lnbits:5000', 'k', ZAP_INVOICE);
         }
     });
 
@@ -1208,7 +1279,7 @@ describe('zap to a DID', () => {
         const seen: string[] = [];
         jest.spyOn(globalThis, 'fetch').mockImplementation(async (input: any) => {
             seen.push(String(input));
-            return jsonResponse({ paymentRequest: 'lnbc1did' });
+            return jsonResponse({ paymentRequest: ZAP_INVOICE });
         });
 
         const { app } = build(withService('https://bob.example/invoice'));
@@ -1225,7 +1296,7 @@ describe('zap to a DID', () => {
         const seen: string[] = [];
         jest.spyOn(globalThis, 'fetch').mockImplementation(async (input: any) => {
             seen.push(String(input));
-            return jsonResponse({ paymentRequest: 'lnbc1did' });
+            return jsonResponse({ paymentRequest: ZAP_INVOICE });
         });
         const socksSpy = jest.spyOn(socksEgress, 'fetch');
 
@@ -1267,7 +1338,7 @@ describe('zap to a DID', () => {
 
     it('uses the saved onion only for local invoice routing, without probing Tor', async () => {
         const onion = `${'a'.repeat(56)}.onion`;
-        jest.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ paymentRequest: 'lnbc1did' }));
+        jest.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ paymentRequest: ZAP_INVOICE }));
         const probe = jest.fn<any>().mockRejectedValue(new Error('Tor is down'));
         const { app } = build({
             ...withService(`http://${onion}/invoice/bob`),
@@ -1285,7 +1356,7 @@ describe('zap to a DID', () => {
         // unreachable Tor destination rather than a wiring bug (#916).
         const builtIn = jest.spyOn(globalThis, 'fetch');
         const socksSpy = jest.spyOn(socksEgress, 'fetch').mockImplementation((async () =>
-            jsonResponse({ paymentRequest: 'lnbc1onion' })) as any);
+            jsonResponse({ paymentRequest: ZAP_INVOICE })) as any);
 
         const { app, lnbits } = build({
             ...withService('http://bobxyz.onion/invoice'),
@@ -1297,7 +1368,7 @@ describe('zap to a DID', () => {
         expect(response.status).toBe(200);
         expect(socksSpy).toHaveBeenCalled();
         expect(builtIn).not.toHaveBeenCalled();
-        expect(lnbits.payInvoice).toHaveBeenCalledWith('http://lnbits:5000', 'k', 'lnbc1onion');
+        expect(lnbits.payInvoice).toHaveBeenCalledWith('http://lnbits:5000', 'k', ZAP_INVOICE);
     });
 
     it('refuses a redirect from the invoice endpoint instead of following it', async () => {
@@ -2072,8 +2143,19 @@ describe('zap to a Lightning Address: remote failures', () => {
         expect(response.body).toEqual({ error: 'Invoice error: unknown' });
     });
 
+    it('does not pay an invoice for more than the zap', async () => {
+        remote(() => jsonResponse(LNURL), () => jsonResponse({ pr: invoice({ sats: 100_000 }) }));
+        const { app, lnbits } = build();
+
+        const response = await zap(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body).toEqual({ error: "The recipient's invoice is not for 100 sats" });
+        expect(lnbits.payInvoice).not.toHaveBeenCalled();
+    });
+
     it('answers 400 when LNBits refuses the payment, and 502 when it fails', async () => {
-        remote(() => jsonResponse(LNURL), () => jsonResponse({ pr: 'lnbc1remote' }));
+        remote(() => jsonResponse(LNURL), () => jsonResponse({ pr: ZAP_INVOICE }));
         const lnbits = fakeLnbits();
         const { app } = build({ lnbits });
 

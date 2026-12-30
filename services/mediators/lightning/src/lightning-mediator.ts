@@ -13,6 +13,8 @@ import { socksDispatcher } from 'fetch-socks';
 // Anything dispatched through SOCKS must therefore use this fetch. See #916.
 import { fetch as socksFetch } from 'undici';
 
+import { decode as decodeBolt11 } from 'light-bolt11-decoder';
+
 import { isPrivateHostname } from '@didcid/common/net';
 import { fetchPublicHttpsOnce } from '@didcid/common/net-node';
 import type { probeOnion } from '@didcid/common/tor-node';
@@ -26,6 +28,36 @@ import type {
     PendingInvoiceData,
     ReadinessStatus,
 } from './types.js';
+
+// The recipient's endpoint writes the invoice a zap pays, so the node pays it
+// only when it is for exactly the zap's amount and has not expired. An invoice
+// for another network needs no check here: the node's wallet cannot pay one.
+export function zapInvoiceProblem(bolt11: string, sats: number, now: number): string | null {
+    let decoded: ReturnType<typeof decodeBolt11>;
+
+    try {
+        decoded = decodeBolt11(bolt11);
+    }
+    catch {
+        return 'cannot be read';
+    }
+
+    const section = (name: string) => decoded.sections.find(each => each.name === name) as { value?: unknown } | undefined;
+
+    if (section('amount')?.value !== String(sats * 1000)) {
+        return `is not for ${sats} sats`;
+    }
+
+    // The expiry tag is seconds after the timestamp; without one, BOLT11 says an hour.
+    const created = section('timestamp')?.value;
+    const lifetime = section('expiry')?.value ?? 3600;
+
+    if (typeof created !== 'number' || typeof lifetime !== 'number' || (created + lifetime) * 1000 <= now) {
+        return 'has expired';
+    }
+
+    return null;
+}
 
 // Keeps the admin key and credentials out of logged errors and requests.
 const logger = pino({ level: process.env.LOG_LEVEL || 'info', ...secretFreeLogOptions(pino.stdSerializers.err) });
@@ -942,6 +974,12 @@ export function createApp(deps: AppDeps): Express {
                 }
             } else {
                 paymentRequest = await invoiceFor(did, amount, memo);
+            }
+
+            const problem = zapInvoiceProblem(paymentRequest, amount, deps.now ? deps.now() : Date.now());
+            if (problem) {
+                res.status(502).json({ error: `The recipient's invoice ${problem}` });
+                return;
             }
 
             const result = await lnbits.payInvoice(config.lnbitsUrl, adminKey, paymentRequest);
