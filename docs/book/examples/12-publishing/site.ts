@@ -1,0 +1,113 @@
+import type Keymaster from '@didcid/keymaster';
+import { IndexerClient, MemeplexClient, allows, liveGrants } from '@didcid/memeplex/client';
+import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
+import type { Book } from '../book.js';
+import { anchor, startIndexer } from '../09-publishing/node.js';
+
+// A publishing site: a Memeplex client with an identity of its own. Users sign
+// in with their wallets and grant the site the right to publish posts for
+// them; the site publishes under their grants and lists what they published
+// from an indexer.
+//
+// The site runs on a wallet of its own, and names its identity in each
+// challenge, grant request and publication.
+export class PublishingSite {
+    private readonly asked = new Set<string>();
+    private readonly client: MemeplexClient;
+    private readonly reader: IndexerClient;
+
+    constructor(private readonly keymaster: Keymaster, gatekeeper: GatekeeperInterface, indexer: string, private readonly name: string) {
+        this.client = new MemeplexClient({ keymaster, gatekeeper, identity: name });
+        this.reader = new IndexerClient(indexer);
+    }
+
+    async challenge(): Promise<string> {
+        const challenge = await this.keymaster.createChallenge({}, { controller: this.name });
+        this.asked.add(challenge);
+        return challenge;
+    }
+
+    async signIn(response: string): Promise<string> {
+        const verified = await this.keymaster.verifyResponse(response, { identity: this.name, retries: 10 });
+        if (!verified.match || !verified.responder || !this.asked.delete(verified.challenge)) {
+            throw new Error('not an answer to a challenge of this site');
+        }
+        return verified.responder;
+    }
+
+    // A grant request for a signed-in user's wallet, as a link. A site makes
+    // one per session, not one per page view.
+    async grantLink(): Promise<string> {
+        const { link } = await this.keymaster.memeplexRequestGrant(this.name, { actions: ['memeplex:post'], identity: this.name });
+        return link;
+    }
+
+    // The grant the site publishes a user's post under: the earliest of the
+    // user's grants to the site that is in force and allows posts. A grant
+    // counts from when its creation is anchored.
+    private async grantFor(user: string): Promise<string | undefined> {
+        const live = liveGrants(await this.client.grantsFrom(user));
+        return live.find(grant => grant.user === user && allows(grant, 'post'))?.did;
+    }
+
+    async publish(user: string, text: string): Promise<string> {
+        const grant = await this.grantFor(user);
+        if (!grant) {
+            throw new Error('no grant from this user is in force');
+        }
+        return this.keymaster.memeplexPublish({ kind: 'post', text }, { grant, identity: this.name });
+    }
+
+    // A user's posts as the indexer lists them: published, newest first.
+    async posts(user: string): Promise<string[]> {
+        const { publications } = await this.reader.timeline([user]);
+        return publications.map(publication => String(publication.memeplex?.text));
+    }
+}
+
+export default async function site({ keymaster, newKeymaster, gatekeeper, log }: Book) {
+    // The node in this process runs no chain mediator or indexer, so the
+    // example anchors and serves the indexer itself (chapter 9).
+    const indexer = await startIndexer(gatekeeper);
+    try {
+        await keymaster.createId('Garden Notes');
+        const notes = new PublishingSite(keymaster, gatekeeper, indexer.url, 'Garden Notes');
+
+        const alicesWallet = await newKeymaster();
+        const alice = await alicesWallet.createId('Alice');
+        const bobsWallet = await newKeymaster();
+        await bobsWallet.createId('Bob');
+
+        const signIn = async (wallet: Keymaster) => notes.signIn(await wallet.createResponse(await notes.challenge()));
+        const failure = (work: Promise<unknown>) => work.then(() => 'done', (error: Error) => error.message);
+
+        // Alice signs in, and her wallet grants the site the link it shows her.
+        const aliceIn = await signIn(alicesWallet);
+        log('Alice signs in:', aliceIn === alice);
+        const link = await notes.grantLink();
+        log('The site shows:', link);
+        await alicesWallet.createGrant(link);
+        log('Before her grant is anchored:', await failure(notes.publish(aliceIn, 'Too soon.')));
+        await anchor(gatekeeper);
+
+        // The site publishes for Alice. Her posts are hers: she is their author.
+        await notes.publish(aliceIn, 'The tomatoes are in.');
+        await notes.publish(aliceIn, 'First beans today.');
+
+        // Bob signs in too, and has granted nothing.
+        const bobIn = await signIn(bobsWallet);
+        log('Bob publishes:', await failure(notes.publish(bobIn, 'Hello.')));
+
+        // A post counts once it is anchored and the indexer has read it.
+        await indexer.poll();
+        log('Before the block:', await notes.posts(alice));
+        await anchor(gatekeeper);
+        await indexer.poll();
+        // Both posts are in one block, which the indexer lists in DID order,
+        // so they are sorted here to print the same on every run.
+        log('Alice\'s posts:', (await notes.posts(alice)).sort());
+    }
+    finally {
+        await indexer.close();
+    }
+}

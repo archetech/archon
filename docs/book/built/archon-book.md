@@ -3025,5 +3025,528 @@ The `@didcid/*` packages an app uses carry versions of their own, published with
 
 # 12. Worked examples
 
-This chapter has not been written yet.
+**At the end of this chapter** you have three complete apps to start from: a community that admits members with a credential, an API that charges in ecash for each call, and a site that publishes on Memeplex for its users.
+
+**Needs:** chapters 4 to 9. The paid API needs a node with a Cashu mint, such as the test stack (chapter 2).
+
+**Examples:** `community.ts` in `examples/12-community/` and `site.ts` in `examples/12-publishing/`, run in-process; `paid-api.ts` in `examples/12-paid-api/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does.
+
+Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates a challenge and `identity` when it checks the answer, so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11).
+
+## A credential-gated community
+
+The community issues each member a credential (chapter 5), keeps a public list of members in a group and shares a vault with them (chapter 6), and sends them announcements by dmail (chapter 7). Members sign in by answering a challenge that asks for the credential (chapter 4). Anyone can answer it; only a member's answer matches, so a visitor signs in and reads nothing.
+
+Two things keep a visitor out, and the app needs both. The app refuses to read the vault for anyone who did not sign in as a member, and the vault's encryption refuses anyone the community did not add, so a visitor who reads the vault from the node directly gets nothing either.
+
+Ending a membership revokes the credential, so it no longer matches at sign-in, and takes the member off the list and the vault. `removeVaultMember` does not change the vault's key ([#2361](https://github.com/archetech/archon/issues/2361)), so a former member who kept it can still read items added afterwards; a community that shares something after expelling someone puts it in a new vault for the members who remain.
+
+```ts
+import type Keymaster from '@didcid/keymaster';
+import type { Book } from '../book.js';
+
+// A community that admits members with a credential it issues. Members sign
+// in with the credential, read the vault the community shares with them, and
+// receive its announcements by dmail. Anyone else can sign in too, and reads
+// nothing.
+//
+// The community runs on a wallet of its own, and names its identity in every
+// challenge it creates and checks, so nothing depends on which identity the
+// wallet has selected.
+export class Community {
+    private constructor(
+        private readonly keymaster: Keymaster,
+        private readonly name: string,
+        readonly did: string,
+        private readonly schema: string,
+        private readonly members: string,
+        private readonly vault: string,
+    ) {}
+
+    static async create(keymaster: Keymaster, name: string): Promise<Community> {
+        const did = await keymaster.createId(name);
+        // The kind of credential the community issues.
+        const schema = await keymaster.createSchema({
+            $schema: 'http://json-schema.org/draft-07/schema#',
+            type: 'object',
+            properties: { member: { type: 'string' } },
+            required: ['member'],
+        });
+        // A public list of members, and a vault only they and the community read.
+        const members = await keymaster.createGroup(`${name} members`);
+        const vault = await keymaster.createVault();
+        return new Community(keymaster, name, did, schema, members, vault);
+    }
+
+    private readonly asked = new Set<string>();
+
+    // Admits a user: issues them a membership credential, which their wallet
+    // accepts, adds them to the list and lets them read the vault.
+    async admit(user: string): Promise<string> {
+        const credential = await this.keymaster.issueCredential(
+            await this.keymaster.bindCredential(user, { schema: this.schema, claims: { member: this.name } }),
+        );
+        await this.keymaster.addGroupMember(this.members, user);
+        await this.keymaster.addVaultMember(this.vault, user);
+        return credential;
+    }
+
+    // A challenge that asks for the community's membership credential. A
+    // wallet answers it with or without one.
+    async challenge(): Promise<string> {
+        const challenge = await this.keymaster.createChallenge(
+            { credentials: [{ schema: this.schema, issuers: [this.did] }] },
+            { controller: this.name },
+        );
+        this.asked.add(challenge);
+        return challenge;
+    }
+
+    // Signs in whoever answered a challenge of the community's, once. A member
+    // is someone who presented the credential and is still on the list.
+    async signIn(response: string): Promise<{ did: string, member: boolean }> {
+        const verified = await this.keymaster.verifyResponse(response, { identity: this.name, retries: 10 });
+        if (!verified.responder || !this.asked.delete(verified.challenge)) {
+            throw new Error('not an answer to a challenge of this community');
+        }
+        const member = verified.match && await this.keymaster.testGroup(this.members, verified.responder);
+        return { did: verified.responder, member };
+    }
+
+    async share(name: string, text: string): Promise<void> {
+        await this.keymaster.addVaultItem(this.vault, name, Buffer.from(text));
+    }
+
+    // What a signed-in user may read. The community checks membership itself;
+    // the vault's encryption is what keeps everyone else out of the content.
+    async read(user: { member: boolean }, name: string): Promise<string> {
+        if (!user.member) {
+            throw new Error('members only');
+        }
+        const item = await this.keymaster.getVaultItem(this.vault, name);
+        return item ? item.toString() : 'no such item';
+    }
+
+    // Sends a dmail to every member on the list.
+    async announce(subject: string, body: string): Promise<void> {
+        const { members } = (await this.keymaster.getGroup(this.members))!;
+        await this.keymaster.sendDmail(await this.keymaster.createDmail({ to: members, subject, body }));
+    }
+
+    // Ends a membership: revokes the credential and takes the member off the
+    // list and the vault. The vault keeps its key (#2361), so content shared
+    // after this goes in a new vault for the remaining members.
+    async expel(user: string, credential: string): Promise<void> {
+        await this.keymaster.revokeCredential(credential);
+        await this.keymaster.removeGroupMember(this.members, user);
+        await this.keymaster.removeVaultMember(this.vault, user);
+    }
+
+    get vaultDid(): string {
+        return this.vault;
+    }
+}
+
+export default async function community({ keymaster, newKeymaster, log }: Book) {
+    const club = await Community.create(keymaster, 'Garden Club');
+    await club.share('schedule.txt', 'Seed swap on Saturday at ten.');
+
+    const alicesWallet = await newKeymaster();
+    const alice = await alicesWallet.createId('Alice');
+    const bobsWallet = await newKeymaster();
+    const bob = await bobsWallet.createId('Bob');
+
+    // Alice joins: the community issues her credential and her wallet accepts it.
+    const credential = await club.admit(alice);
+    log('Alice accepts her credential:', await alicesWallet.acceptCredential(credential));
+
+    // Each signs in by answering a challenge from their own wallet.
+    const signIn = async (wallet: Keymaster) => club.signIn(await wallet.createResponse(await club.challenge()));
+    const aliceIn = await signIn(alicesWallet);
+    const bobIn = await signIn(bobsWallet);
+    log('Alice signs in:', aliceIn.did === alice, 'member:', aliceIn.member);
+    log('Bob signs in:', bobIn.did === bob, 'member:', bobIn.member);
+
+    const read = (user: { member: boolean }) => club.read(user, 'schedule.txt').catch((error: Error) => `refused (${error.message})`);
+    log('Alice reads:', await read(aliceIn));
+    log('Bob reads:', await read(bobIn));
+
+    // Bob cannot get round the app by reading the vault from the node either.
+    const direct = await bobsWallet.getVaultItem(club.vaultDid, 'schedule.txt').then(() => 'read it', (error: Error) => `refused (${error.message})`);
+    log('Bob reads the vault directly:', direct);
+
+    // An answer is used once.
+    const challenge = await club.challenge();
+    const response = await alicesWallet.createResponse(challenge);
+    await club.signIn(response);
+    log('The same answer again:', await club.signIn(response).then(() => 'signed in', (error: Error) => error.message));
+
+    // Announcements go to the members by dmail.
+    await club.announce('Seed swap', 'Bring your spare seeds on Saturday.');
+    for (const [name, wallet] of [['Alice', alicesWallet], ['Bob', bobsWallet]] as const) {
+        await wallet.refreshNotices();
+        const subjects = Object.values(await wallet.listDmail()).map(item => item.message.subject);
+        log(`${name} received:`, subjects);
+    }
+
+    // When Alice leaves, her credential is revoked, so it no longer signs her
+    // in as a member.
+    await club.expel(alice, credential);
+    const after = await signIn(alicesWallet);
+    log('Alice after leaving, member:', after.member);
+    log('Alice reads:', await read(after));
+}
+```
+
+*`12-community/community.ts`*
+
+Output:
+
+```text
+Alice accepts her credential: true
+Alice signs in: true member: true
+Bob signs in: true member: false
+Alice reads: Seed swap on Saturday at ten.
+Bob reads: refused (members only)
+Bob reads the vault directly: refused (Keymaster: No access to vault)
+The same answer again: not an answer to a challenge of this community
+Alice received: [
+  "Seed swap"
+]
+Bob received: []
+Alice after leaving, member: false
+Alice reads: refused (members only)
+```
+
+## A paid API
+
+The API signs its caller in once, with a challenge (chapter 4), and gives it a bearer token. Each call without payment is answered `402` with a Cashu payment request (chapter 8) for the price, single use and from the API's mint only. The caller reads the request, pays at most what it agreed to with `payCashuRequest`, and calls again with the token in a header.
+
+The API redeems the token with `receiveCashu` before it answers. Redeeming is the check: the mint refuses a token already spent, and Keymaster refuses one from a mint the API's wallet has not added. What reached the balance must cover the price, after any fee the mint takes for redeeming; ecash redeemed for a call that is then refused stays with the API. The answer goes back as an asset encrypted to the caller (chapter 6), so only the caller and the API can read it.
+
+```ts
+import { randomBytes } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import express from 'express';
+import { PaymentRequest } from '@cashu/cashu-ts';
+import type Keymaster from '@didcid/keymaster';
+import type { Book } from '../book.js';
+
+// An API that charges for each call in ecash from its node's mint:
+//
+//   GET  /challenge  a challenge for the caller's wallet to answer
+//   POST /session    signs the caller in with the answer; returns a bearer token
+//   POST /forecast   402 with a Cashu payment request, or, with a token that
+//                    pays it, the answer encrypted to the caller
+//
+// The API runs on a wallet of its own and names its identity in the
+// challenges it creates and checks. Its answer is an asset encrypted to the
+// caller, so the node stores it and only the caller and the API can read it.
+const NAME = 'Forecast API';
+const PRICE = 5;
+
+export async function startApi(keymaster: Keymaster) {
+    await keymaster.createId(NAME);
+    const { url: mint } = await keymaster.addCashu();
+
+    const asked = new Set<string>();                  // challenges not answered yet
+    const sessions = new Map<string, { did: string, expires: number }>(); // bearer token -> caller
+    const SESSION_LIFETIME = 60 * 60 * 1000;
+    const app = express();
+    app.use(express.json());
+
+    app.get('/challenge', async (_req, res) => {
+        const challenge = await keymaster.createChallenge({}, { controller: NAME });
+        asked.add(challenge);
+        res.json({ challenge });
+    });
+
+    app.post('/session', async (req, res) => {
+        const { response } = req.body ?? {};
+        if (typeof response !== 'string' || !response.startsWith('did:')) {
+            res.status(400).json({ error: 'expected the DID of a response' });
+            return;
+        }
+        const verified = await keymaster.verifyResponse(response, { identity: NAME, retries: 10 });
+        // A challenge of this API, answered once.
+        if (!verified.match || !verified.responder || !asked.delete(verified.challenge)) {
+            res.status(401).json({ error: 'not an answer to a challenge of this API' });
+            return;
+        }
+        const token = randomBytes(32).toString('base64url');
+        sessions.set(token, { did: verified.responder, expires: Date.now() + SESSION_LIFETIME });
+        res.json({ token });
+    });
+
+    app.post('/forecast', async (req, res) => {
+        const bearer = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
+        const session = sessions.get(bearer);
+        if (!session || session.expires <= Date.now()) {
+            sessions.delete(bearer);
+            res.status(401).json({ error: 'sign in first' });
+            return;
+        }
+
+        const payment = req.headers['x-cashu'];
+        if (typeof payment !== 'string') {
+            // Single use, for the price, from this API's mint only.
+            const request = new PaymentRequest(undefined, randomBytes(8).toString('hex'), PRICE, 'sat', [mint], 'One forecast', true);
+            res.status(402).json({ request: request.toEncodedCreqA() });
+            return;
+        }
+
+        // Redeeming the token checks it with the mint, and refuses one from a
+        // mint this wallet has not added. Whatever reached the balance has to
+        // cover the price; ecash redeemed for a call that is refused is kept.
+        let received;
+        try {
+            received = await keymaster.receiveCashu(payment);
+        }
+        catch (error) {
+            res.status(402).json({ error: `payment refused: ${(error as Error).message}` });
+            return;
+        }
+        if (received.mint !== mint || received.amount < PRICE) {
+            res.status(402).json({ error: `received ${received.amount} sats of ${PRICE}` });
+            return;
+        }
+
+        const answer = { place: req.body?.place, forecast: 'Light rain in the afternoon.' };
+        res.json({ answer: await keymaster.encryptJSON(answer, session.did) });
+    });
+
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => server.close() };
+}
+
+export default async function paidApi({ keymaster, newKeymaster, log }: Book) {
+    const api = await startApi(keymaster);
+    try {
+        // The caller is a program with a wallet of its own, funded from the mint.
+        const callersWallet = await newKeymaster();
+        await callersWallet.createId('Weather app');
+        await callersWallet.addCashu();
+        await fund(callersWallet, 20);
+
+        const post = (path: string, body: object, headers: Record<string, string> = {}) => fetch(`${api.base}${path}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', ...headers },
+            body: JSON.stringify(body),
+        });
+
+        // Sign in: answer the API's challenge.
+        const { challenge } = await (await fetch(`${api.base}/challenge`)).json();
+        const response = await callersWallet.createResponse(challenge);
+        const { token } = await (await post('/session', { response })).json();
+        const auth = { authorization: `Bearer ${token}` };
+        log('The same answer again:', (await post('/session', { response })).status);
+
+        // The first call is answered with a payment request.
+        const asked = await post('/forecast', { place: 'Lisbon' }, auth);
+        const { request } = await asked.json();
+        const terms = await callersWallet.decodeCashuRequest(request);
+        log('Call without payment:', asked.status, 'asks for', terms.amount, 'sats');
+
+        // The caller pays at most what it agreed to, and calls again with the token.
+        if (terms.amount > 10) {
+            throw new Error('more than this app pays for a forecast');
+        }
+        const paid = await callersWallet.payCashuRequest(request, { max: 10 });
+        const answered = await post('/forecast', { place: 'Lisbon' }, { ...auth, 'x-cashu': paid.token });
+        const { answer } = await answered.json();
+        log('Paid call:', answered.status);
+        log('Forecast:', await callersWallet.decryptJSON(answer));
+
+        // A token is spent once.
+        const again = await post('/forecast', { place: 'Lisbon' }, { ...auth, 'x-cashu': paid.token });
+        log('The same token again:', again.status, (await again.json()).error);
+
+        // Only the caller and the API can read the answer.
+        const strangersWallet = await newKeymaster();
+        await strangersWallet.createId('Stranger');
+        log('A stranger reads it:', await strangersWallet.decryptJSON(answer).then(() => 'yes', () => 'no'));
+        log('The caller\'s balance:', (await callersWallet.getCashuBalance()).spendable);
+    }
+    finally {
+        api.close();
+    }
+}
+
+// The stack's mint pays its own invoices; on a real node the user pays the
+// quote's invoice from a Lightning wallet.
+async function fund(wallet: Keymaster, amount: number) {
+    const quote = await wallet.createCashuMintQuote(amount);
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await wallet.claimCashuMintQuote(quote.quote);
+        }
+        catch (error) {
+            if (!(error as Error).message.startsWith('Cashu quote not paid') || attempt >= 30) {
+                throw error;
+            }
+            await new Promise(resolve => setTimeout(resolve, 2000));
+        }
+    }
+}
+```
+
+*`12-paid-api/paid-api.ts`*
+
+Output:
+
+```text
+The same answer again: 401
+Call without payment: 402 asks for 5 sats
+Paid call: 200
+Forecast: {
+  "place": "Lisbon",
+  "forecast": "Light rain in the afternoon."
+}
+The same token again: 402 payment refused: Cashu token already spent
+A stranger reads it: no
+The caller's balance: 15
+```
+
+A token is a bearer instrument, so it travels only over HTTPS and is never logged. A caller that wants to pay by Lightning instead uses L402 (chapter 8), which Drawbridge applies to the node's own API; this API takes ecash because the app, not the node, sets its price.
+
+## A publishing site
+
+The site is a Memeplex client (chapter 9) with an identity of its own. A user signs in, the site shows them a grant request as a link, and their wallet creates the grant on a registry the request lists. The site finds a signed-in user's grants with `grantsFrom`, keeps those in force that allow posts (`liveGrants`, `allows`), and publishes under the earliest. The user is the author of what the site publishes; the site holds it until it hands it over.
+
+A grant counts from when its creation is anchored, and a post is listed from when its own creation is anchored and the indexer has read it. On a node, the chain mediator anchors and the indexer reads the node's changes every few seconds; the example does both itself with `anchor` and `startIndexer` from [`node.ts`](../../book/examples/09-publishing/node.ts).
+
+```ts
+import type Keymaster from '@didcid/keymaster';
+import { IndexerClient, MemeplexClient, allows, liveGrants } from '@didcid/memeplex/client';
+import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
+import type { Book } from '../book.js';
+import { anchor, startIndexer } from '../09-publishing/node.js';
+
+// A publishing site: a Memeplex client with an identity of its own. Users sign
+// in with their wallets and grant the site the right to publish posts for
+// them; the site publishes under their grants and lists what they published
+// from an indexer.
+//
+// The site runs on a wallet of its own, and names its identity in each
+// challenge, grant request and publication.
+export class PublishingSite {
+    private readonly asked = new Set<string>();
+    private readonly client: MemeplexClient;
+    private readonly reader: IndexerClient;
+
+    constructor(private readonly keymaster: Keymaster, gatekeeper: GatekeeperInterface, indexer: string, private readonly name: string) {
+        this.client = new MemeplexClient({ keymaster, gatekeeper, identity: name });
+        this.reader = new IndexerClient(indexer);
+    }
+
+    async challenge(): Promise<string> {
+        const challenge = await this.keymaster.createChallenge({}, { controller: this.name });
+        this.asked.add(challenge);
+        return challenge;
+    }
+
+    async signIn(response: string): Promise<string> {
+        const verified = await this.keymaster.verifyResponse(response, { identity: this.name, retries: 10 });
+        if (!verified.match || !verified.responder || !this.asked.delete(verified.challenge)) {
+            throw new Error('not an answer to a challenge of this site');
+        }
+        return verified.responder;
+    }
+
+    // A grant request for a signed-in user's wallet, as a link. A site makes
+    // one per session, not one per page view.
+    async grantLink(): Promise<string> {
+        const { link } = await this.keymaster.memeplexRequestGrant(this.name, { actions: ['memeplex:post'], identity: this.name });
+        return link;
+    }
+
+    // The grant the site publishes a user's post under: the earliest of the
+    // user's grants to the site that is in force and allows posts. A grant
+    // counts from when its creation is anchored.
+    private async grantFor(user: string): Promise<string | undefined> {
+        const live = liveGrants(await this.client.grantsFrom(user));
+        return live.find(grant => grant.user === user && allows(grant, 'post'))?.did;
+    }
+
+    async publish(user: string, text: string): Promise<string> {
+        const grant = await this.grantFor(user);
+        if (!grant) {
+            throw new Error('no grant from this user is in force');
+        }
+        return this.keymaster.memeplexPublish({ kind: 'post', text }, { grant, identity: this.name });
+    }
+
+    // A user's posts as the indexer lists them: published, newest first.
+    async posts(user: string): Promise<string[]> {
+        const { publications } = await this.reader.timeline([user]);
+        return publications.map(publication => String(publication.memeplex?.text));
+    }
+}
+
+export default async function site({ keymaster, newKeymaster, gatekeeper, log }: Book) {
+    // The node in this process runs no chain mediator or indexer, so the
+    // example anchors and serves the indexer itself (chapter 9).
+    const indexer = await startIndexer(gatekeeper);
+    try {
+        await keymaster.createId('Garden Notes');
+        const notes = new PublishingSite(keymaster, gatekeeper, indexer.url, 'Garden Notes');
+
+        const alicesWallet = await newKeymaster();
+        const alice = await alicesWallet.createId('Alice');
+        const bobsWallet = await newKeymaster();
+        await bobsWallet.createId('Bob');
+
+        const signIn = async (wallet: Keymaster) => notes.signIn(await wallet.createResponse(await notes.challenge()));
+        const failure = (work: Promise<unknown>) => work.then(() => 'done', (error: Error) => error.message);
+
+        // Alice signs in, and her wallet grants the site the link it shows her.
+        const aliceIn = await signIn(alicesWallet);
+        log('Alice signs in:', aliceIn === alice);
+        const link = await notes.grantLink();
+        log('The site shows:', link);
+        await alicesWallet.createGrant(link);
+        log('Before her grant is anchored:', await failure(notes.publish(aliceIn, 'Too soon.')));
+        await anchor(gatekeeper);
+
+        // The site publishes for Alice. Her posts are hers: she is their author.
+        await notes.publish(aliceIn, 'The tomatoes are in.');
+        await notes.publish(aliceIn, 'First beans today.');
+
+        // Bob signs in too, and has granted nothing.
+        const bobIn = await signIn(bobsWallet);
+        log('Bob publishes:', await failure(notes.publish(bobIn, 'Hello.')));
+
+        // A post counts once it is anchored and the indexer has read it.
+        await indexer.poll();
+        log('Before the block:', await notes.posts(alice));
+        await anchor(gatekeeper);
+        await indexer.poll();
+        // Both posts are in one block, which the indexer lists in DID order,
+        // so they are sorted here to print the same on every run.
+        log('Alice\'s posts:', (await notes.posts(alice)).sort());
+    }
+    finally {
+        await indexer.close();
+    }
+}
+```
+
+*`12-publishing/site.ts`*
+
+Output:
+
+```text
+Alice signs in: true
+The site shows: archon://auth?grant=did:cid:…1
+Before her grant is anchored: no grant from this user is in force
+Bob publishes: no grant from this user is in force
+Before the block: []
+Alice's posts: [
+  "First beans today.",
+  "The tomatoes are in."
+]
+```
+
+A site that keeps running needs what the example leaves out: a store for sessions and challenges, a per-user limit on how often it publishes, since each post is an operation anchored on a chain, and a way for users to see and move what it holds for them. Memepool (`services/memepool`) is such a site, built from these same parts.
 

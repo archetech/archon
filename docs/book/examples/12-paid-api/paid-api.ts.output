@@ -1,0 +1,10 @@
+The same answer again: 401
+Call without payment: 402 asks for 5 sats
+Paid call: 200
+Forecast: {
+  "place": "Lisbon",
+  "forecast": "Light rain in the afternoon."
+}
+The same token again: 402 payment refused: Cashu token already spent
+A stranger reads it: no
+The caller's balance: 15
