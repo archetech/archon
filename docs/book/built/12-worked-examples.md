@@ -56,11 +56,16 @@ export class Community {
         return new Community(keymaster, name, did, schema, members, vault);
     }
 
-    private readonly asked = new Set<string>();
+    // Challenges not answered yet, each with when it expires; the expired
+    // ones are dropped whenever a challenge is added.
+    private readonly asked = new Map<string, number>();
 
     // Who each session token belongs to, until it expires. A request carries
     // only the token; the community looks up who it is.
     private readonly sessions = new Map<string, { did: string, expires: number }>();
+
+    // The credential issued to each member, which ending the membership revokes.
+    private readonly credentials = new Map<string, string>();
 
     // Admitting, sharing and expelling take turns, so none of them works on a
     // vault that another is replacing.
@@ -84,6 +89,7 @@ export class Community {
             );
             await this.keymaster.addGroupMember(this.members, user);
             await this.keymaster.addVaultMember(this.vault, user);
+            this.credentials.set(user, credential);
             return credential;
         });
     }
@@ -91,11 +97,15 @@ export class Community {
     // A challenge that asks for the community's membership credential. A
     // wallet answers it with or without one.
     async challenge(): Promise<string> {
+        const expires = Date.now() + 60 * 60 * 1000;
         const challenge = await this.keymaster.createChallenge(
             { credentials: [{ schema: this.schema, issuers: [this.did] }] },
-            { controller: this.name },
+            { controller: this.name, validUntil: new Date(expires).toISOString() },
         );
-        this.asked.add(challenge);
+        for (const [pending, until] of this.asked) {
+            if (until <= Date.now()) this.asked.delete(pending);
+        }
+        this.asked.set(challenge, expires);
         return challenge;
     }
 
@@ -104,7 +114,7 @@ export class Community {
     // credential and is still on the list; reads check the list again.
     async signIn(response: string): Promise<{ token: string, did: string, member: boolean }> {
         const verified = await this.keymaster.verifyResponse(response, { identity: this.name, retries: 10 });
-        if (!verified.responder || !this.asked.delete(verified.challenge)) {
+        if (!verified.responder || (this.asked.get(verified.challenge) ?? 0) <= Date.now() || !this.asked.delete(verified.challenge)) {
             throw new Error('not an answer to a challenge of this community');
         }
         const member = verified.match && await this.keymaster.testGroup(this.members, verified.responder);
@@ -147,8 +157,12 @@ export class Community {
     // finished, nothing is taken off the list, and the old vault stays the
     // members' vault, with nothing shared there that the member could not
     // already read.
-    expel(user: string, credential: string): Promise<void> {
+    expel(user: string): Promise<void> {
         return this.inTurn(async () => {
+            const credential = this.credentials.get(user);
+            if (!credential) {
+                throw new Error('not a member');
+            }
             const vault = await this.keymaster.createVault();
             for (const member of (await this.keymaster.getGroup(this.members))!.members) {
                 if (member !== user) {
@@ -161,6 +175,7 @@ export class Community {
             this.vault = vault;
             await this.keymaster.removeGroupMember(this.members, user);
             await this.keymaster.revokeCredential(credential);
+            this.credentials.delete(user);
         });
     }
 
@@ -213,7 +228,7 @@ export default async function community({ keymaster, newKeymaster, log }: Book) 
 
     // When Alice leaves, her credential is revoked, so it no longer signs her
     // in as a member, and the session she already had reads nothing either.
-    await club.expel(alice, credential);
+    await club.expel(alice);
     const after = await signIn(alicesWallet);
     log('Alice after leaving, member:', after.member);
     log('Alice reads in her old session:', await read(aliceIn));
@@ -351,7 +366,7 @@ export async function startApi(keymaster: Keymaster) {
             res.status(402).json({ error: 'payment refused: not a Cashu token' });
             return;
         }
-        if (!sameMint(metadata.mint, mint) || metadata.unit !== 'sat' || Number(metadata.amount) < PRICE) {
+        if (!sameMint(metadata.mint, mint) || metadata.unit !== 'sat' || metadata.amount.lessThan(PRICE)) {
             res.status(402).json({ error: `expected ${PRICE} sats from ${mint}` });
             return;
         }
@@ -492,7 +507,9 @@ import { anchor, startIndexer } from '../09-publishing/node.js';
 // The site runs on a wallet of its own, and names its identity in each
 // challenge, grant request and publication.
 export class PublishingSite {
-    private readonly asked = new Set<string>();
+    // Challenges not answered yet, each with when it expires; the expired
+    // ones are dropped whenever a challenge is added.
+    private readonly asked = new Map<string, number>();
     // Who each session token belongs to, until it expires. A request carries
     // only the token; the site looks up who it is.
     private readonly sessions = new Map<string, { did: string, expires: number }>();
@@ -505,8 +522,12 @@ export class PublishingSite {
     }
 
     async challenge(): Promise<string> {
-        const challenge = await this.keymaster.createChallenge({}, { controller: this.name });
-        this.asked.add(challenge);
+        const expires = Date.now() + 60 * 60 * 1000;
+        const challenge = await this.keymaster.createChallenge({}, { controller: this.name, validUntil: new Date(expires).toISOString() });
+        for (const [pending, until] of this.asked) {
+            if (until <= Date.now()) this.asked.delete(pending);
+        }
+        this.asked.set(challenge, expires);
         return challenge;
     }
 
@@ -514,7 +535,7 @@ export class PublishingSite {
     // a session token for them.
     async signIn(response: string): Promise<{ token: string, did: string }> {
         const verified = await this.keymaster.verifyResponse(response, { identity: this.name, retries: 10 });
-        if (!verified.match || !verified.responder || !this.asked.delete(verified.challenge)) {
+        if (!verified.match || !verified.responder || (this.asked.get(verified.challenge) ?? 0) <= Date.now() || !this.asked.delete(verified.challenge)) {
             throw new Error('not an answer to a challenge of this site');
         }
         const now = Date.now();

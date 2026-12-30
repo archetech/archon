@@ -13,7 +13,9 @@ import { anchor, startIndexer } from '../09-publishing/node.js';
 // The site runs on a wallet of its own, and names its identity in each
 // challenge, grant request and publication.
 export class PublishingSite {
-    private readonly asked = new Set<string>();
+    // Challenges not answered yet, each with when it expires; the expired
+    // ones are dropped whenever a challenge is added.
+    private readonly asked = new Map<string, number>();
     // Who each session token belongs to, until it expires. A request carries
     // only the token; the site looks up who it is.
     private readonly sessions = new Map<string, { did: string, expires: number }>();
@@ -26,8 +28,12 @@ export class PublishingSite {
     }
 
     async challenge(): Promise<string> {
-        const challenge = await this.keymaster.createChallenge({}, { controller: this.name });
-        this.asked.add(challenge);
+        const expires = Date.now() + 60 * 60 * 1000;
+        const challenge = await this.keymaster.createChallenge({}, { controller: this.name, validUntil: new Date(expires).toISOString() });
+        for (const [pending, until] of this.asked) {
+            if (until <= Date.now()) this.asked.delete(pending);
+        }
+        this.asked.set(challenge, expires);
         return challenge;
     }
 
@@ -35,7 +41,7 @@ export class PublishingSite {
     // a session token for them.
     async signIn(response: string): Promise<{ token: string, did: string }> {
         const verified = await this.keymaster.verifyResponse(response, { identity: this.name, retries: 10 });
-        if (!verified.match || !verified.responder || !this.asked.delete(verified.challenge)) {
+        if (!verified.match || !verified.responder || (this.asked.get(verified.challenge) ?? 0) <= Date.now() || !this.asked.delete(verified.challenge)) {
             throw new Error('not an answer to a challenge of this site');
         }
         const now = Date.now();

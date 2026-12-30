@@ -95,7 +95,7 @@ export async function startApi(keymaster: Keymaster) {
             res.status(402).json({ error: 'payment refused: not a Cashu token' });
             return;
         }
-        if (!sameMint(metadata.mint, mint) || metadata.unit !== 'sat' || Number(metadata.amount) < PRICE) {
+        if (!sameMint(metadata.mint, mint) || metadata.unit !== 'sat' || metadata.amount.lessThan(PRICE)) {
             res.status(402).json({ error: `expected ${PRICE} sats from ${mint}` });
             return;
         }
