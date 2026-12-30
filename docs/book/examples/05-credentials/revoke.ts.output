@@ -1,0 +1,6 @@
+Before: true
+Updated claims: silver
+After the update: true
+After revocation: false
+Alice can still read it: no (Invalid parameter: did not encrypted)
+Waiting to be anchored: []

@@ -1,0 +1,22 @@
+Alice is a member: true
+Bob is a member: false
+Anyone can read the group: {
+  "name": "Members",
+  "members": [
+    "did:cid:…1"
+  ]
+}
+Alice reads: Seed swap on Saturday at ten.
+Bob reads: refused (Keymaster: No access to vault)
+What the node stores: [
+  "config",
+  "items",
+  "keys",
+  "members",
+  "publicJwk",
+  "salt",
+  "sha256",
+  "version"
+]
+Member keys: 2
+Alice reads after removal: refused (Keymaster: No access to vault)

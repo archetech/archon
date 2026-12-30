@@ -1052,12 +1052,557 @@ To sign the user in again, the app asks for a new answer to a new challenge. To 
 
 # 5. Credentials
 
-This chapter has not been written yet.
+**At the end of this chapter** you can issue a credential to a user, hold one in a wallet, ask a user to present credentials and check what they present, update and revoke a credential, and check a presentation as of a past time.
+
+**It needs** chapters 3 and 4: a credential is presented by answering a challenge. The examples are given Keymasters on one node, one for each party.
+
+**Examples:** `issue-and-verify.ts`, `revoke.ts` and `past-time.ts`, all run in-process, in `examples/05-credentials/`.
+
+## Three parties
+
+A credential is a statement one identity, the *issuer*, signs about another, the *subject*: "this DID is a gold member of the Garden Club". It follows the W3C Verifiable Credentials data model: `issuer`, `credentialSubject` with the subject's `id` and the claims, `validFrom`, an optional `validUntil`, and a `proof`, the issuer's signature.
+
+The subject keeps the credential in their wallet and is then its *holder*. A *verifier*, such as an app the user signs in to, asks the holder to present credentials and checks what comes back. The three are usually three wallets on three devices; in the examples they are three Keymasters on one node.
+
+## Schemas
+
+A schema is an asset that names a kind of credential. `createSchema(schema)` creates one from a JSON Schema document, `getSchema(did)` reads it and `testSchema(did)` says whether a DID is one. A verifier asks for credentials by schema, so two issuers who issue the same kind of credential can share one.
+
+Keymaster checks only that a schema has `$schema` and `properties`. It does not check a credential's claims against the schema when it issues the credential or when a verifier checks it, so an app that relies on a claim's form checks it itself.
+
+## Issuing
+
+The issuer builds the credential with `bindCredential(subject, { schema, claims, validFrom, validUntil })`, which fills in the issuer (the current identity), the subject and the schema, and signs and stores it with `issueCredential(credential)`. The credential is an asset of the issuer's, and the node holds only ciphertext. When the subject is a `did:cid` DID, it is encrypted to the subject and the issuer. When the subject is a DID of another method, it is encrypted to the issuer alone, so the subject cannot read the asset, and the credential reaches them as a signed DIDComm attachment instead (chapter 7). Its DID is written into the credential as its `id` before the issuer signs it, so a copy of the credential under another DID does not verify.
+
+`issueCredential` returns the credential's DID. The issuer gives it to the holder: `sendCredential(did)` creates a notice to the subject naming it, which the holder's wallet finds when it checks its notices (chapter 7), or the app can hand the DID over itself. `listIssued()` lists what the current identity has issued.
+
+## Holding
+
+The holder's wallet takes the credential with `acceptCredential(did)`, which refuses a credential whose subject is not the current identity. `listCredentials()` lists the credentials the identity holds and `getCredential(did)` decrypts one. `removeCredential(did)` takes one out of the list; the credential itself stays on the node.
+
+A holder can also list a credential on their own DID with `publishCredential(did)`, so that anyone resolving the DID sees it. Without `{ reveal: true }` the claims are left out, but the rest of the credential, including its issuer and schema, is public. That entry keeps the original proof, which was made over the claims, so it no longer verifies: it is a public listing of the subject, issuer and schema, not a credential anyone can check. A verifier who needs proof asks for the credential with a challenge. `unpublishCredential(did)` takes it off again.
+
+```ts
+import type { Book } from '../book.js';
+
+// An issuer, a holder and a verifier, each with a wallet of their own.
+export default async function issueAndVerify({ keymaster, newKeymaster, log }: Book) {
+    const issuer = keymaster;
+    const club = await issuer.createId('Garden Club');
+
+    const alicesWallet = await newKeymaster();
+    const alice = await alicesWallet.createId('Alice');
+
+    const verifiersWallet = await newKeymaster();
+    await verifiersWallet.createId('Seed Library');
+
+    // The issuer publishes a schema: the kind of credential it issues.
+    const schema = await issuer.createSchema({
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        type: 'object',
+        properties: { membership: { type: 'string' } },
+        required: ['membership'],
+    });
+    log('Schema', schema);
+
+    // It binds a credential to Alice, with the claims it makes, and issues it.
+    const bound = await issuer.bindCredential(alice, { schema, claims: { membership: 'gold' } });
+    const credential = await issuer.issueCredential(bound);
+    log('Issued', credential);
+
+    // The node holds the credential encrypted to Alice and the issuer.
+    const stored = await issuer.resolveDID(credential);
+    log('What the node stores:', Object.keys(stored.didDocumentData as object));
+
+    // Alice's wallet accepts it, and it is among the credentials she holds.
+    log('Accepted:', await alicesWallet.acceptCredential(credential));
+    log('Held:', (await alicesWallet.listCredentials()).includes(credential));
+    const vc = await alicesWallet.getCredential(credential);
+    log('Claims:', vc!.credentialSubject);
+
+    // The verifier asks for a credential of that schema from that issuer.
+    const challenge = await verifiersWallet.createChallenge({
+        credentials: [{ schema, issuers: [club] }],
+    });
+
+    // Alice's wallet answers with the credential that meets the request.
+    const response = await alicesWallet.createResponse(challenge);
+
+    // The verifier checks the answer. Only a match counts.
+    const verified = await verifiersWallet.verifyResponse(response);
+    log('Match:', verified.match, 'responder is Alice:', verified.responder === alice);
+    log('Requested', verified.requested, 'fulfilled', verified.fulfilled);
+    if (verified.match) {
+        const [presented] = verified.vps as { issuer: string, credentialSubject: Record<string, unknown> }[];
+        log('Presented by the issuer asked for:', presented.issuer === club, 'membership:', presented.credentialSubject.membership);
+    }
+
+    // A wallet without such a credential answers too, and does not match.
+    const bobsWallet = await newKeymaster();
+    await bobsWallet.createId('Bob');
+    const bobs = await verifiersWallet.verifyResponse(await bobsWallet.createResponse(challenge));
+    log('Bob matches:', bobs.match, 'fulfilled', bobs.fulfilled);
+
+    // Alice can list the credential on her own DID. Without `reveal`, the
+    // claims are left out and only the subject is shown.
+    const listed = await alicesWallet.publishCredential(credential);
+    log('Listed on her DID:', (listed as { credentialSubject: unknown }).credentialSubject);
+}
+```
+
+*`05-credentials/issue-and-verify.ts`*
+
+Output:
+
+```text
+Schema did:cid:…1
+Issued did:cid:…2
+What the node stores: [
+  "encrypted"
+]
+Accepted: true
+Held: true
+Claims: {
+  "id": "did:cid:…3",
+  "membership": "gold"
+}
+Match: true responder is Alice: true
+Requested 1 fulfilled 1
+Presented by the issuer asked for: true membership: gold
+Bob matches: false fulfilled 0
+Listed on her DID: {
+  "id": "did:cid:…3"
+}
+```
+
+## Asking for credentials
+
+A verifier asks with a challenge that lists what it wants: `createChallenge({ credentials: [{ schema, issuers }] })`. `issuers` is optional; without it, a credential of the schema from any issuer meets the request. The holder's wallet answers with `createResponse(challenge)`, which picks the credentials that meet the requests, and presents each one encrypted to the verifier.
+
+`verifyResponse(response)` decrypts the response and keeps each presented credential only if:
+
+1. the credential's DID and the presentation both resolve and hold encrypted data, so a revoked credential, whose DID was deleted, is dropped;
+2. the presentation holds the same content as the credential's DID holds now, by its hash, so a credential the issuer has since changed is dropped;
+3. its proof is a valid signature by the issuer it names, with the key the issuer had when it signed;
+4. it names the DID it was presented under as its `id`.
+
+It then assigns the kept credentials to the requests, one each, by schema and issuer, and sets `match` only if every request is met and the response is still at its first version, whose creator is the `responder`. `requested` and `fulfilled` count the requests; only `match` says the response is good. The kept credentials are in `vps`.
+
+What it does not check: a credential's `validFrom` and `validUntil`, and the claims themselves. A verifier that cares reads them from `vps`.
+
+Two things follow from Keymaster doing this as the current identity. The challenge is created by the current identity and the response is encrypted to it, so `verifyResponse` works only while that identity is current. On a shared Keymaster service, whose current identity every caller shares (chapter 2), the verifier names nothing and relies on nobody else changing it. And a challenge and a response are created to expire an hour later, after which a node may remove them, so a verifier keeps the result of a check, not the response's DID.
+
+## Updating and revoking
+
+The issuer changes a credential with `updateCredential(did, credential)`, which signs the new content and stores it under the same DID. The holder reads the new claims there. A presentation made before the change no longer verifies, because its content no longer matches the DID's; the holder answers again.
+
+`revokeCredential(did)` deletes the credential's DID. Nobody can read it after that, and a presentation of it no longer verifies. On a chain registry the deletion takes effect once it is anchored, and until then `listRevocations()` lists it as pending.
+
+```ts
+import type { Book } from '../book.js';
+
+export default async function revoke({ keymaster, newKeymaster, log }: Book) {
+    const issuer = keymaster;
+    const club = await issuer.createId('Garden Club');
+    const schema = await issuer.createSchema({
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        type: 'object',
+        properties: { membership: { type: 'string' } },
+    });
+
+    const alicesWallet = await newKeymaster();
+    const alice = await alicesWallet.createId('Alice');
+    const verifiersWallet = await newKeymaster();
+    await verifiersWallet.createId('Seed Library');
+
+    const credential = await issuer.issueCredential(
+        await issuer.bindCredential(alice, { schema, claims: { membership: 'gold' } }),
+    );
+    await alicesWallet.acceptCredential(credential);
+
+    const check = async () => {
+        const challenge = await verifiersWallet.createChallenge({ credentials: [{ schema, issuers: [club] }] });
+        const verified = await verifiersWallet.verifyResponse(await alicesWallet.createResponse(challenge));
+        return verified.match;
+    };
+    log('Before:', await check());
+
+    // The issuer changes the claims. The credential keeps its DID, and Alice
+    // reads the new claims there.
+    const vc = await issuer.getCredential(credential);
+    vc!.credentialSubject!.membership = 'silver';
+    await issuer.updateCredential(credential, vc!);
+    log('Updated claims:', (await alicesWallet.getCredential(credential))!.credentialSubject!.membership);
+    log('After the update:', await check());
+
+    // The issuer revokes it: the credential's DID is deleted, and a
+    // presentation of it no longer verifies.
+    await issuer.revokeCredential(credential);
+    log('After revocation:', await check());
+    const read = await alicesWallet.getCredential(credential).then(() => 'yes', (error: Error) => `no (${error.message})`);
+    log('Alice can still read it:', read);
+
+    // listRevocations lists the deletions on a chain registry that wait to be
+    // anchored. On hyperswarm, which anchors nothing, there are none to wait
+    // for.
+    log('Waiting to be anchored:', await issuer.listRevocations());
+}
+```
+
+*`05-credentials/revoke.ts`*
+
+Output:
+
+```text
+Before: true
+Updated claims: silver
+After the update: true
+After revocation: false
+Alice can still read it: no (Invalid parameter: did not encrypted)
+Waiting to be anchored: []
+```
+
+## As of a past time
+
+`verifyResponse(response, { versionTime })` resolves the response, the challenge and each credential as they were at that time. An issuer's signature is checked, as always, against the key the issuer had when it signed. A verifier that recorded when it checked a presentation can check it again later and get the same answer, even if the credential has since been revoked. A credential that was valid then is reported as valid then; whether that is what the app wants to know is the app's decision.
+
+```ts
+import type { Book } from '../book.js';
+
+const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+
+export default async function pastTime({ keymaster, newKeymaster, log }: Book) {
+    const issuer = keymaster;
+    const club = await issuer.createId('Garden Club');
+    const schema = await issuer.createSchema({
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        type: 'object',
+        properties: { membership: { type: 'string' } },
+    });
+
+    const alicesWallet = await newKeymaster();
+    const alice = await alicesWallet.createId('Alice');
+    const verifiersWallet = await newKeymaster();
+    await verifiersWallet.createId('Seed Library');
+
+    const credential = await issuer.issueCredential(
+        await issuer.bindCredential(alice, { schema, claims: { membership: 'gold' } }),
+    );
+    await alicesWallet.acceptCredential(credential);
+
+    const challenge = await verifiersWallet.createChallenge({ credentials: [{ schema, issuers: [club] }] });
+    const response = await alicesWallet.createResponse(challenge);
+    log('Verified when answered:', (await verifiersWallet.verifyResponse(response)).match);
+
+    // The verifier notes when it checked, and the credential is revoked later.
+    await tick();
+    const checkedAt = new Date().toISOString();
+    await tick();
+    await issuer.revokeCredential(credential);
+
+    log('Verified now:', (await verifiersWallet.verifyResponse(response)).match);
+
+    // As of the time it was checked, every DID the check reads is resolved as
+    // it was then, and the answer was valid.
+    const then = await verifiersWallet.verifyResponse(response, { versionTime: checkedAt });
+    log('Verified as of', checkedAt, then.match);
+}
+```
+
+*`05-credentials/past-time.ts`*
+
+Output:
+
+```text
+Verified when answered: true
+Verified now: false
+Verified as of <time 1> true
+```
+
+## Over DIDComm
+
+A credential can also be sent as a DIDComm message: `sendCredentialDidComm(did, to)` sends the signed credential itself, which also reaches a holder whose DID is not a `did:cid`. An Archon holder's wallet accepts it with `acceptCredentialDidComm(message)`, which checks that the attached credential is the one its DID holds. Chapter 7 covers DIDComm.
 
 
 # 6. Shared data: groups, vaults and polls
 
-This chapter has not been written yet.
+**At the end of this chapter** you can keep a list of members, share private data with some identities and not others, encrypt data for one identity, run a poll, and store files.
+
+**It needs** chapter 3. The examples are given Keymasters on one node, one for each party.
+
+**Examples:** `members-only.ts`, `poll.ts` and `file.ts`, all run in-process, in `examples/06-shared-data/`.
+
+## What is public
+
+Everything on a node can be read by anyone who can reach the node, and by every other node that receives it. What this chapter's assets keep private, they keep private by encryption, and the DIDs that created them, their versions and their sizes stay public. An app decides what goes where with that in mind.
+
+## Groups
+
+A group is an asset that lists DIDs: `createGroup(name)` creates one controlled by the current identity, `addGroupMember(group, member)` and `removeGroupMember(group, member)` change it, and `getGroup(group)` reads it. Only the group's owner can change it, because only the owner can sign an update of the group's DID. The list is public, so a group suits a list that may be read by anyone, such as an access list an app checks.
+
+A member can be a group too. `testGroup(group, member)` says whether a DID is in the group, directly or through groups inside it, and Keymaster refuses to add a group to itself or to make two groups members of each other. `testGroup(did)` with no member says whether a DID is a group, and `listGroups()` lists the current identity's groups.
+
+## Vaults
+
+A vault holds named items that only its owner and its members can read; the owner reads it with its own key and is not listed among the members. `createVault()` creates one controlled by the current identity, `addVaultMember(vault, member)` and `removeVaultMember(vault, member)` change who can read it, and `addVaultItem(vault, name, bytes)`, `removeVaultItem(vault, name)`, `listVaultItems(vault)` and `getVaultItem(vault, name)` manage what it holds. Only the owner can add or remove members and items; a member can only read. A member is an identity: a group cannot be a member, so an app that shares a vault with a group adds the group's members one by one.
+
+A vault has a key pair of its own. Its items are encrypted to the vault's public key, and the vault holds one copy of the vault's private key for each member and the owner, each encrypted to that identity's key. An item up to 8 KB of ciphertext is stored in the vault's data; a larger one is stored on the node's IPFS, encrypted, and the vault names its CID.
+
+What the node, and anyone reading the vault's DID, can see: the vault's public key, a salt, the encrypted items, the number of key copies (one more than the number of members), a hash of the item list, and when each version was made. The copies are filed under a hash of the salt and the member's DID, and the salt is public, so anyone who guesses a DID can check whether it is a member. The list of members is encrypted to the vault's key, so every member can read it; `createVault({ secretMembers: true })` encrypts it to the owner alone.
+
+`removeVaultMember` takes the member's copy of the key out of the vault's current version. It does not change the vault's key, and earlier versions of the vault still hold the copy, so a former member who kept the key can still decrypt items added afterwards. To cut someone off from what comes next, make a new vault without them.
+
+```ts
+import type { Book } from '../book.js';
+
+// A club keeps a list of its members in a group and shares a vault with them.
+export default async function membersOnly({ keymaster, newKeymaster, log }: Book) {
+    const club = keymaster;
+    await club.createId('Garden Club');
+
+    const alicesWallet = await newKeymaster();
+    const alice = await alicesWallet.createId('Alice');
+    const bobsWallet = await newKeymaster();
+    const bob = await bobsWallet.createId('Bob');
+
+    // A group is a public list of DIDs, which only its owner changes.
+    const members = await club.createGroup('Members');
+    await club.addGroupMember(members, alice);
+    log('Alice is a member:', await club.testGroup(members, alice));
+    log('Bob is a member:', await club.testGroup(members, bob));
+    log('Anyone can read the group:', await bobsWallet.getGroup(members));
+
+    // A vault's members are identities, not groups, so the club adds each
+    // member of the group.
+    const vault = await club.createVault();
+    for (const member of (await club.getGroup(members))!.members) {
+        await club.addVaultMember(vault, member);
+    }
+    await club.addVaultItem(vault, 'schedule.txt', Buffer.from('Seed swap on Saturday at ten.'));
+
+    const read = async (wallet: typeof club) => {
+        try {
+            const item = await wallet.getVaultItem(vault, 'schedule.txt');
+            return item ? item.toString() : 'no such item';
+        }
+        catch (error) {
+            return `refused (${(error as Error).message})`;
+        }
+    };
+    log('Alice reads:', await read(alicesWallet));
+    log('Bob reads:', await read(bobsWallet));
+
+    // What the node holds is ciphertext, the vault's public key, a salt, and
+    // one encrypted copy of the vault's key for each member.
+    const stored = (await club.resolveDID(vault)).didDocumentData as { vault: Record<string, unknown> };
+    log('What the node stores:', Object.keys(stored.vault).sort());
+    log('Member keys:', Object.keys(stored.vault.keys as object).length);
+
+    // Removing Alice takes her copy of the key out of the vault's current
+    // version.
+    await club.removeGroupMember(members, alice);
+    await club.removeVaultMember(vault, alice);
+    log('Alice reads after removal:', await read(alicesWallet));
+}
+```
+
+*`06-shared-data/members-only.ts`*
+
+Output:
+
+```text
+Alice is a member: true
+Bob is a member: false
+Anyone can read the group: {
+  "name": "Members",
+  "members": [
+    "did:cid:…1"
+  ]
+}
+Alice reads: Seed swap on Saturday at ten.
+Bob reads: refused (Keymaster: No access to vault)
+What the node stores: [
+  "config",
+  "items",
+  "keys",
+  "members",
+  "publicJwk",
+  "salt",
+  "sha256",
+  "version"
+]
+Member keys: 2
+Alice reads after removal: refused (Keymaster: No access to vault)
+```
+
+## Encrypting for one identity
+
+For data meant for one identity, a vault is more than needed. `encryptMessage(text, receiver)` and `encryptJSON(value, receiver)` create an asset holding the data encrypted to the receiver and, unless `{ encryptForSender: false }` is given, to the sender too, and return its DID. The receiver reads it with `decryptMessage(did)` or `decryptJSON(did)`. The node sees that the sender created an encrypted asset, and when, but not what it says.
+
+## Polls
+
+A poll is a vault whose members are its voters. `createPoll(config)` creates one from `{ version: 2, name, description, options, deadline }`, with two to ten options and a deadline in the future; `pollTemplate()` returns a config to start from. `addPollVoter(poll, voter)` and `removePollVoter(poll, voter)` change the voters, and `sendPoll(poll)` sends each voter a notice naming the poll.
+
+A voter votes with `votePoll(poll, vote)`, where `vote` is the option's number counting from 1, or 0 to spoil the ballot. The ballot is an asset of the voter's, encrypted to the poll's owner and the voter, and `sendBallot(ballot, poll)` sends the owner a notice naming it. The owner's wallet records a ballot in the poll with `updatePoll(ballot)`, which checks that the voter may vote and the deadline has not passed; a wallet that checks its notices does this for every ballot it finds (chapter 7).
+
+`viewPoll(poll)` shows the poll to its owner and its voters, the only identities that can decrypt it; anyone else, and any other node, sees only the encrypted record. The owner sees the count, how many have voted, and every ballot with its voter. A poll is final when its deadline has passed or everyone eligible has voted, and the owner is eligible too. Once it is final, `publishPoll(poll)` writes the results into the poll for the voters to read, without who voted how unless `{ reveal: true }` is given; `unpublishPoll(poll)` takes them out.
+
+Who sees what:
+
+- the owner sees every vote and who cast it, so a poll is secret from the other voters, not from its owner;
+- a voter sees their own ballot, which voters have voted (the poll's items are filed by voter), and the results once published;
+- anyone else sees that the voters created encrypted ballots, and nothing of what they say.
+
+```ts
+import type { Book } from '../book.js';
+
+// A poll with three voters. The poll is a vault whose members are its voters.
+export default async function poll({ keymaster, newKeymaster, log }: Book) {
+    const owner = keymaster;
+    await owner.createId('Garden Club');
+
+    const voters = [];
+    for (const name of ['Alice', 'Bob', 'Carol']) {
+        const wallet = await newKeymaster();
+        voters.push({ name, wallet, did: await wallet.createId(name) });
+    }
+
+    const deadline = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const pollDid = await owner.createPoll({
+        version: 2,
+        name: 'plot-assignment',
+        description: 'Which plot should the new beds go in?',
+        options: ['north', 'south'],
+        deadline,
+    });
+    for (const voter of voters) {
+        await owner.addPollVoter(pollDid, voter.did);
+    }
+
+    // Each voter's ballot is an asset of the voter's, encrypted to the owner
+    // and the voter. sendBallot sends the owner a notice naming it; the
+    // owner's wallet records it with updatePoll.
+    const votes = [1, 2, 1];
+    const ballots = [];
+    for (const [index, voter] of voters.entries()) {
+        const ballot = await voter.wallet.votePoll(pollDid, votes[index]);
+        await voter.wallet.sendBallot(ballot, pollDid);
+        ballots.push(ballot);
+        await owner.updatePoll(ballot);
+    }
+
+    // The owner counts. The owner is eligible too and has not voted, so the
+    // poll is not final before its deadline.
+    let view = await owner.viewPoll(pollDid);
+    log('Tally:', view.results!.tally);
+    log('Votes:', view.results!.votes, 'final:', view.results!.final);
+
+    await owner.updatePoll(await owner.votePoll(pollDid, 0));
+    view = await owner.viewPoll(pollDid);
+    log('After the owner spoils a ballot, final:', view.results!.final);
+
+    // Publishing writes the results into the vault for the voters. Without
+    // `reveal`, they leave out who voted how.
+    await owner.publishPoll(pollDid);
+    const alices = await voters[0].wallet.viewPoll(pollDid);
+    log('Alice sees the tally:', alices.results!.tally.map(entry => `${entry.option}: ${entry.count}`).join(', '));
+    log('Alice sees who voted how:', alices.results!.ballots !== undefined);
+
+    // A voter cannot read another voter's ballot.
+    const bobsBallot = await voters[0].wallet.viewBallot(ballots[1]);
+    log("Alice reads Bob's vote:", bobsBallot.vote !== undefined);
+}
+```
+
+*`06-shared-data/poll.ts`*
+
+Output:
+
+```text
+Tally: [
+  {
+    "vote": 0,
+    "option": "spoil",
+    "count": 0
+  },
+  {
+    "vote": 1,
+    "option": "north",
+    "count": 2
+  },
+  {
+    "vote": 2,
+    "option": "south",
+    "count": 1
+  }
+]
+Votes: {
+  "eligible": 4,
+  "received": 3,
+  "pending": 1
+} final: false
+After the owner spoils a ballot, final: true
+Alice sees the tally: spoil: 1, north: 2, south: 1
+Alice sees who voted how: false
+Alice reads Bob's vote: false
+```
+
+## Files and images
+
+`createFile(bytes, { filename })` stores the bytes on the node's IPFS and creates an asset that names them: their CID, the file name, the type found from the bytes, and the size. `getFile(did)` reads the asset and the bytes, and `updateFile(did, bytes)` stores new bytes under the same DID, where earlier versions still name the earlier bytes. `createImage(bytes)` does the same for an image and also records its width and height, and refuses bytes that are not an image. For data too large to hold in memory, `createFileStream(stream)` stores it as it is read.
+
+The bytes are stored as they are, not encrypted: anyone with the CID can read them. Encrypt private data before storing it, or keep it in a vault.
+
+A node limits the size of what it stores and serves through its buffered routes. The Gatekeeper accepts a buffered upload (`addData`, `addText`) up to `ARCHON_GATEKEEPER_UPLOAD_LIMIT` and serves a buffered read (`getData`, `getText`) up to `ARCHON_GATEKEEPER_DOWNLOAD_LIMIT`, both 10 MB unless its operator sets them, and a Keymaster service accepts a binary upload, such as an image, up to `ARCHON_KEYMASTER_UPLOAD_LIMIT`, also 10 MB. A streamed file is stored without these limits: `createFileStream`, and a Keymaster service's `/files` route that calls it, store through the Gatekeeper's `/ipfs/stream` upload, which has no size limit. Reading a file back with `getFile` is a buffered read, so the download limit still applies; only a direct read of the Gatekeeper's `/ipfs/stream/:cid` route has no limit.
+
+```ts
+import type { Book } from '../book.js';
+
+export default async function file({ keymaster, log }: Book) {
+    await keymaster.createId('Alice');
+
+    // The bytes are stored on the node's IPFS as they are, not encrypted:
+    // anyone with the CID can read them. The asset names the file.
+    const did = await keymaster.createFile(Buffer.from('name,plot\nAlice,north\n'), { filename: 'plots.csv' });
+    log('File', did);
+
+    const stored = await keymaster.getFile(did);
+    log('Name:', stored!.filename, 'type:', stored!.type, 'bytes:', stored!.bytes);
+    log('Contents:', stored!.data!.toString());
+
+    // A new version replaces the bytes; the DID stays the same, and the
+    // earlier version is still there to read.
+    await keymaster.updateFile(did, Buffer.from('name,plot\nAlice,south\n'), { filename: 'plots.csv' });
+    const now = await keymaster.getFile(did);
+    log('Now:', now!.data!.toString());
+    const first = await keymaster.resolveAsset(did, { versionSequence: 1 }) as { file: { cid: string } };
+    log('Version 1 still names the first bytes:', first.file.cid === stored!.cid && first.file.cid !== now!.cid);
+
+    // A file meant for one identity is encrypted to it instead.
+    const bob = await keymaster.createId('Bob');
+    await keymaster.setCurrentId('Alice');
+    const secret = await keymaster.encryptMessage('The gate code is 4321.', bob);
+    await keymaster.setCurrentId('Bob');
+    log('Bob decrypts:', await keymaster.decryptMessage(secret));
+}
+```
+
+*`06-shared-data/file.ts`*
+
+Output:
+
+```text
+File did:cid:…1
+Name: plots.csv type: text/plain bytes: 22
+Contents: name,plot
+Alice,north
+
+Now: name,plot
+Alice,south
+
+Version 1 still names the first bytes: true
+Bob decrypts: The gate code is 4321.
+```
 
 
 # 7. Messaging: dmail and DIDComm
