@@ -130,6 +130,9 @@ export default async function l402({ keymaster, stack, log }: Book) {
     let paid: Response;
     const terms = challenge.cashu ? await wallet.decodeCashuRequest(challenge.cashu) : undefined;
     if (terms?.mint) {
+        if (terms.amount !== challenge.amountSat) {
+            throw new Error('The Cashu request does not match the price');
+        }
         // A Cashu token pays for this one request. The node redeems it before
         // it answers.
         const { token } = await wallet.payCashuRequest(challenge.cashu!, { max: most });
@@ -141,6 +144,9 @@ export default async function l402({ keymaster, stack, log }: Book) {
         const decoded = await wallet.decodeLightningInvoice(challenge.invoice);
         if (decoded.network !== 'bc' || decoded.amount !== `${challenge.amountSat} sats`) {
             throw new Error('The invoice does not match the price');
+        }
+        if (!decoded.expires || Date.parse(decoded.expires) <= Date.now()) {
+            throw new Error('The invoice has expired or states no expiry');
         }
         const { paymentHash } = await wallet.payLightningInvoice(challenge.invoice);
         const status = await wallet.checkLightningPayment(paymentHash);
