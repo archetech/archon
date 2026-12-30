@@ -50,7 +50,7 @@ Recorded output is compared after DIDs, CIDs, keys and times are replaced with s
 
 ### Machine-readable forms
 
-`scripts/book.mjs` writes three outputs to `docs/book/dist/`:
+`scripts/book.mjs` writes three outputs to `docs/book/built/`:
 
 - one Markdown file per chapter with its examples and outputs included, which the docs site serves;
 - `archon-book.md`, the whole book as one file;
@@ -70,9 +70,9 @@ The book is published as a Memeplex collection: each chapter is an article (a `p
 
 `scripts/publish-book.mjs` does this with a Keymaster, as the author:
 
-1. it publishes or edits each chapter as an article with Keymaster's `memeplexPublish` and `memeplexEdit`, under the author's own key and with no grant, on a permitted registry; these store the chapter's Markdown as the article's body;
-2. it builds the collection document from `docs/book/README.md`'s table of contents, stores it on the node, and publishes or edits the collection with `publishOwn` and `editOwn` from `@didcid/memeplex/client`, giving the stored document as `content`, because neither Keymaster publishes a collection (#2350); once #2350 is fixed, this step uses `memeplexPublish` too;
-3. it adds `part-of` to each chapter that lacks it, with `memeplexEdit`.
+1. it publishes each chapter that has no DID yet as an article with Keymaster's `memeplexPublish`, under the author's own key and with no grant, on a permitted registry; this stores the chapter's Markdown as the article's body;
+2. it builds the collection document from `docs/book/README.md`'s table of contents and the chapters' DIDs, checks it with `readCollectionOrWhy` from `@didcid/memeplex` and stops on any problem it reports, because the client library checks only the collection object and the indexer ignores a document that breaks a rule; it stores the document on the node and publishes or edits the collection with `publishOwn` and `editOwn` from `@didcid/memeplex/client`, with `content` set to the reference `{ cid, type: "application/json", bytes }` of the stored document; neither Keymaster publishes a collection yet (#2350), and once one does, this step uses `memeplexPublish` too;
+3. it edits each chapter with `memeplexEdit`, giving all its fields, its Markdown as the body and a `part-of` relation to the collection's current version, since an edit replaces every field of the object; a chapter that has not changed and already states `part-of` is left alone.
 
 It keeps the DIDs it published in `docs/book/published.json`, so a later run edits the same objects instead of creating new ones. It runs by hand for a release, not in CI, because publishing anchors operations on a chain and is signed with the author's key.
 
