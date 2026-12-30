@@ -35,20 +35,25 @@ export class PublishingSite {
         return verified.responder;
     }
 
-    private readonly links = new Map<string, Promise<string>>();
+    private readonly links = new Map<string, Promise<{ link: string, expires: number }>>();
 
     // A grant request for a signed-in user's wallet, as a link: one for each
-    // user, made the first time it is asked for and reused, so a retry or a
-    // second page view offers the same request.
-    grantLink(user: string): Promise<string> {
-        let link = this.links.get(user);
-        if (!link) {
-            link = this.keymaster.memeplexRequestGrant(this.name, { actions: ['memeplex:post'], identity: this.name })
-                .then(({ link }) => link);
-            link.catch(() => this.links.delete(user));
-            this.links.set(user, link);
+    // user, reused until the request expires (an hour after it was made), so
+    // a retry or a second page view offers the same request.
+    async grantLink(user: string): Promise<string> {
+        let made = this.links.get(user);
+        const current = made && await made.catch(() => undefined);
+        if (!current || current.expires <= Date.now()) {
+            made = (async () => {
+                const { did, link } = await this.keymaster.memeplexRequestGrant(this.name, { actions: ['memeplex:post'], identity: this.name });
+                const validUntil = (await this.keymaster.resolveDID(did)).didDocumentRegistration?.validUntil;
+                return { link, expires: validUntil ? Date.parse(validUntil) : 0 };
+            })();
+            made.catch(() => this.links.delete(user));
+            this.links.set(user, made);
+            return (await made).link;
         }
-        return link;
+        return current.link;
     }
 
     // The grant the site publishes a user's post under: the earliest of the

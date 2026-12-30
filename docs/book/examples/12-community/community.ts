@@ -36,8 +36,8 @@ export class Community {
 
     private readonly asked = new Set<string>();
 
-    // Sharing and moving to a new vault take turns, so an item shared while
-    // the community moves goes to the new vault, not the old one.
+    // Admitting, sharing and expelling take turns, so none of them works on a
+    // vault that another is replacing.
     private turn: Promise<unknown> = Promise.resolve();
     private inTurn<T>(work: () => Promise<T>): Promise<T> {
         const next = this.turn.then(work);
@@ -47,13 +47,15 @@ export class Community {
 
     // Admits a user: issues them a membership credential, which their wallet
     // accepts, adds them to the list and lets them read the vault.
-    async admit(user: string): Promise<string> {
-        const credential = await this.keymaster.issueCredential(
-            await this.keymaster.bindCredential(user, { schema: this.schema, claims: { member: this.name } }),
-        );
-        await this.keymaster.addGroupMember(this.members, user);
-        await this.keymaster.addVaultMember(this.vault, user);
-        return credential;
+    admit(user: string): Promise<string> {
+        return this.inTurn(async () => {
+            const credential = await this.keymaster.issueCredential(
+                await this.keymaster.bindCredential(user, { schema: this.schema, claims: { member: this.name } }),
+            );
+            await this.keymaster.addGroupMember(this.members, user);
+            await this.keymaster.addVaultMember(this.vault, user);
+            return credential;
+        });
     }
 
     // A challenge that asks for the community's membership credential. A
@@ -100,24 +102,28 @@ export class Community {
         await this.keymaster.sendDmail(await this.keymaster.createDmail({ to: members, subject, body }));
     }
 
-    // Ends a membership: revokes the credential and takes the member off the
-    // list. Removing a member from a vault keeps the vault's key (#2361), and
-    // a former member may have kept it, so the community moves to a new vault
-    // with the remaining members and the items shared so far; whatever it
-    // shares from then on goes there.
-    async expel(user: string, credential: string): Promise<void> {
-        await this.keymaster.revokeCredential(credential);
-        await this.keymaster.removeGroupMember(this.members, user);
-
-        await this.inTurn(async () => {
+    // Ends a membership. Removing a member from a vault keeps the vault's
+    // key (#2361), and a former member may have kept it, so the community
+    // first moves to a new vault with the other members and the items shared
+    // so far, and only then takes the member off the list and revokes their
+    // credential. If any step fails, the expulsion fails; until the move has
+    // finished, nothing is taken off the list, and the old vault stays the
+    // members' vault, with nothing shared there that the member could not
+    // already read.
+    expel(user: string, credential: string): Promise<void> {
+        return this.inTurn(async () => {
             const vault = await this.keymaster.createVault();
             for (const member of (await this.keymaster.getGroup(this.members))!.members) {
-                await this.keymaster.addVaultMember(vault, member);
+                if (member !== user) {
+                    await this.keymaster.addVaultMember(vault, member);
+                }
             }
             for (const name of Object.keys(await this.keymaster.listVaultItems(this.vault))) {
                 await this.keymaster.addVaultItem(vault, name, (await this.keymaster.getVaultItem(this.vault, name))!);
             }
             this.vault = vault;
+            await this.keymaster.removeGroupMember(this.members, user);
+            await this.keymaster.revokeCredential(credential);
         });
     }
 
