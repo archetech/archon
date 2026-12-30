@@ -1,0 +1,19 @@
+Link: archon://auth?grant=did:cid:…1
+Request: {
+  "v": 1,
+  "name": "Example client",
+  "actions": [
+    "memeplex:post",
+    "memeplex:reply"
+  ],
+  "registries": [
+    "BTC:mainnet"
+  ]
+}
+Before the grant is anchored: Invalid parameter: grant: did:cid:…2 is not anchored on BTC:mainnet yet
+Found: true valid from Alice
+Author is Alice: true grant: true
+Post: published, create attributed
+A tag: Invalid parameter: grant: did:cid:…2 does not allow a tag
+After the handover and her edit: published, create attributed, update attributed, update attributed
+After revoking: Invalid parameter: grant: did:cid:…2 is revoked

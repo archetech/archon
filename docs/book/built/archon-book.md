@@ -2287,12 +2287,606 @@ Alice: {
 
 # 9. Publishing: Memeplex
 
-This chapter has not been written yet.
+**At the end of this chapter** you can publish on Memeplex, Archon's publishing protocol: as yourself, under your own key, and as a client that publishes for its users under grants they give it. You will know when a publication counts, and how to read what counts back from an indexer.
+
+**It needs** chapter 3, and chapter 6 for content stored on the node. Publishing for real needs a node that anchors on one of the chains Memeplex permits, and reading needs a node that runs the Memeplex indexer behind its Drawbridge.
+
+**Examples:** `own-post.ts`, `client-grant.ts` and `status.ts`, all run in-process, in `examples/09-publishing/`.
+
+## The model
+
+A publication is a DID: an asset whose data has a `memeplex` member, the object. The object states its `v` (1), its `kind` and its `author`, the user it is attributed to. Every edit is a new version of the asset, so the publication's history is the asset's history, and a response names the exact version it answers.
+
+Two identities are involved in each object:
+
+- **The author** is the user the object is attributed to.
+- **The publisher** is the identity that signs the object and controls the asset. An author can publish under their own key, and is then their own publisher. Or a user grants a client, an app or a service, the right to publish for them: the client is the publisher, and the object names the `grant`.
+
+Memeplex adds no rule to the node. The node accepts any asset its controller signs; whether an object is attributed to its author is decided by a verifier (`attribute` in `@didcid/memeplex`) from the object's versions as the node resolves them, and from the versions of the grant it names. The node's Memeplex indexer runs the same verifier over every object it finds.
+
+An object counts only once a block on its registry anchors it, and only on these registries:
+
+| Registry | Chain |
+|---|---|
+| `BTC:mainnet` | Bitcoin |
+| `ZEC:mainnet` | Zcash |
+| `ETH:mainnet` | Ethereum |
+| `SOL:mainnet-beta` | Solana |
+
+Anything published on another registry, a testnet, `local`, `hyperswarm` or `pin`, is never attributed. The reason is that attribution compares positions on one chain: an object under a grant counts only where its block comes after the grant's creation and before the grant ended, and a publisher can backdate the time it signs but cannot put an operation in an earlier block. Until its block is found, an object is pending: the node shares it at once, but a reader that follows the rules does not show it as the author's. Do not take `didDocumentMetadata.confirmed` as a sign that an object counts: it is `true` for every creation from the start, anchored or not.
+
+The examples run on a node in their own process, which has no chain. Each one anchors what it publishes itself with `anchor` from [`node.ts`](../../book/examples/09-publishing/node.ts), which puts the operations waiting for `BTC:mainnet` in a new block, as the node's chain mediator does when it finds its batch. On a real node, the mediator does this, and an operation waits for the next batch that the mediator anchors.
+
+## Publishing as yourself
+
+Keymaster's Memeplex commands act as the wallet's current identity, or as the identity named by the `identity` option, which leaves the current identity as it is:
+
+- `memeplexPublish(object, { registry })` publishes an object under the identity's own key, with the identity as the author, on a permitted registry that the node supports. It fills in `v` and `author`, checks the object against the schemas, and returns its DID. The identity itself must not be on `local`, because the assets of a `local` identity are created on `local`.
+- `memeplexEdit(did, object)` writes a new version. An edit replaces the whole object, so it states every field; a field it leaves out is removed.
+- `memeplexWithdraw(did)` deletes the asset. The publication becomes a tombstone once the deletion is anchored; its earlier versions can still be resolved.
+
+The `body` option carries the text of a post or a paper, in Markdown. Keymaster stores it on the node, exactly as given, and the object's `content` refers to it as `{ cid, type, bytes }`. The same option carries the JSON document of a feed or a collection (see Kinds). For a paper, the `pdf` and `source` options carry the files' bytes in base64; each is stored on the node, and its type is taken from its bytes (`paperFileType` in `@didcid/memeplex`): a PDF, and LaTeX or a gzip archive for the source. What is stored is checked first, so nothing is stored for an object that would be refused, and the node pins what it stores.
+
+```ts
+import { attribute } from '@didcid/memeplex';
+import type { ResolvedVersion } from '@didcid/memeplex';
+import type { Book } from '../book.js';
+import { REGISTRY, anchor } from './node.js';
+
+// Alice publishes an article under her own key, edits it and withdraws it,
+// and checks after each step what the Memeplex verifier makes of it.
+export default async function ownPost({ keymaster, gatekeeper, log }: Book) {
+    const alice = await keymaster.createId('Alice');
+
+    // The verifier reads every version of the object as the node resolves
+    // them. An object published under its author's key names no grant, so
+    // there are no grants to read.
+    const verdict = async (did: string) => {
+        const [versions] = await gatekeeper.resolveVersions([did]);
+        const publication = attribute(versions as unknown as ResolvedVersion[], []);
+        const outcomes = publication.versions.map(version => `${version.type} ${version.outcome}`);
+        return [publication.state, ...outcomes].join(', ');
+    };
+
+    // An article is a post with a title. Its Markdown body is stored on the
+    // node, and the object refers to it by CID.
+    const article = await keymaster.memeplexPublish(
+        { kind: 'post', title: 'Notes on anchoring', summary: 'Why a publication waits for its block.' },
+        { registry: REGISTRY, body: '# Notes on anchoring\n\nA version counts once its block is found.\n' },
+    );
+    const { memeplex } = (await keymaster.resolveDID(article)).didDocumentData as { memeplex: Record<string, unknown> };
+    log('Published:', memeplex);
+    log('Author is Alice:', memeplex.author === alice);
+    log('Before its block:', await verdict(article));
+
+    await anchor(gatekeeper);
+    log('Anchored:', await verdict(article));
+
+    // An edit replaces every field of the object, so it states them all.
+    await keymaster.memeplexEdit(article,
+        { kind: 'post', title: 'Notes on anchoring, revised', summary: 'Why a publication waits for its block.' },
+        { body: '# Notes on anchoring\n\nA version counts once its block is found, and not before.\n' });
+    log('Edited:', await verdict(article));
+    await anchor(gatekeeper);
+    log('Edit anchored:', await verdict(article));
+
+    // Withdrawing deletes the asset. Earlier versions stay readable, and the
+    // publication is a tombstone.
+    await keymaster.memeplexWithdraw(article);
+    await anchor(gatekeeper);
+    log('Withdrawn:', await verdict(article));
+
+    // Only the mainnets Memeplex permits are accepted.
+    try {
+        await keymaster.memeplexPublish({ kind: 'post', text: 'Hello.' }, { registry: 'hyperswarm' });
+    }
+    catch (error) {
+        log('On hyperswarm:', (error as Error).message);
+    }
+}
+```
+
+*`09-publishing/own-post.ts`*
+
+Output:
+
+```text
+Published: {
+  "kind": "post",
+  "title": "Notes on anchoring",
+  "summary": "Why a publication waits for its block.",
+  "content": {
+    "cid": "<cid 1>",
+    "type": "text/markdown",
+    "bytes": 64
+  },
+  "v": 1,
+  "author": "did:cid:…1"
+}
+Author is Alice: true
+Before its block: pending, create pending
+Anchored: published, create attributed
+Edited: published, create attributed, update pending
+Edit anchored: published, create attributed, update attributed
+Withdrawn: withdrawn, create attributed, update attributed, delete attributed
+On hyperswarm: Invalid parameter: options.registry: hyperswarm is not a registry an object may be published on (BTC:mainnet, ZEC:mainnet, ETH:mainnet, SOL:mainnet-beta)
+```
+
+The verifier attributes the longest run of versions, from the creation on, that satisfy its checks. A version that waits for its block leaves it and the versions after it pending; a version that fails a check ends attribution there, and the earlier versions stay attributed. The publication shows its last attributed version.
+
+## Publishing for users, as a client
+
+A client publishes for a user under a grant: an asset that the user creates and signs, naming the client and what it may publish.
+
+1. **The client asks.** `memeplexRequestGrant(name, { actions, registries })` creates a grant request, an asset the client controls on `hyperswarm`, valid for an hour, and returns `archon://auth?grant=<DID>`, the link a wallet opens. `registries` defaults to the permitted registries the client's node supports; a grant is created on one of them, and the client publishes everything for that user there. `actions` defaults to none listed, which asks for every kind.
+2. **The user grants.** The user's wallet shows the request in its Auth tab: who asks, what for, and on which registries, of those the wallet's own node also supports. When the user approves, it creates the grant, `{ memeplexGrant: { v, client, request, actions?, expiresAt? } }`. Keymaster's `createGrant(link)` is what the wallets call.
+3. **The client finds it.** The wallet sends nothing back. The client finds the grants that name its request with `findGrants` from `@didcid/memeplex/client`, or a signed-in user's grants with `grantsFrom`. Anyone who saw the link could create a grant that names it, so the client checks whose grant it is before it publishes anything.
+4. **The client publishes.** `memeplexPublish(object, { grant })` publishes for the grant's user, on the grant's registry. It refuses a grant that is to another identity, revoked, or not anchored yet, and a kind the grant does not allow.
+
+```ts
+import { attribute, namedGrants } from '@didcid/memeplex';
+import type { ResolvedVersion } from '@didcid/memeplex';
+import { MemeplexClient } from '@didcid/memeplex/client';
+import type { Book } from '../book.js';
+import { anchor } from './node.js';
+
+// A client asks Alice for a grant, publishes a post for her under it, and
+// hands the post over to her. Alice then revokes the grant.
+export default async function clientGrant({ keymaster, newKeymaster, gatekeeper, log }: Book) {
+    const clientsWallet = keymaster;
+    const client = await clientsWallet.createId('Example client');
+    const alicesWallet = await newKeymaster();
+    const alice = await alicesWallet.createId('Alice');
+
+    const verdict = async (did: string) => {
+        const [versions] = await gatekeeper.resolveVersions([did]) as unknown as ResolvedVersion[][];
+        const grants = await gatekeeper.resolveVersions(namedGrants(versions)) as unknown as ResolvedVersion[][];
+        const publication = attribute(versions, grants);
+        const outcomes = publication.versions.map(version => `${version.type} ${version.outcome}`);
+        return [publication.state, ...outcomes].join(', ');
+    };
+    const failure = async (work: () => Promise<unknown>) => {
+        try {
+            await work();
+            return 'done';
+        }
+        catch (error) {
+            return (error as Error).message;
+        }
+    };
+
+    // The client asks for posts and replies, on the permitted registries its
+    // node supports. The request is an asset the client controls; the link
+    // names it, and the client shows it to the user as a link or a QR code.
+    const asked = await clientsWallet.memeplexRequestGrant('Example client', { actions: ['memeplex:post', 'memeplex:reply'] });
+    log('Link:', asked.link);
+    log('Request:', asked.request);
+
+    // Alice's wallet shows her the request and creates the grant when she
+    // approves it, on a registry the request lists.
+    const grant = await alicesWallet.createGrant(asked.link);
+    log('Before the grant is anchored:', await failure(() => clientsWallet.memeplexPublish({ kind: 'post', text: 'Too soon.' }, { grant })));
+    await anchor(gatekeeper);
+
+    // The wallet sends nothing back: the client finds the grants that name
+    // its request. Anyone who saw the link could make one, so the client
+    // checks whose it is.
+    const found = await new MemeplexClient({ keymaster: clientsWallet, gatekeeper, identity: client }).findGrants(asked.did);
+    for (const { did, grant: read } of found) {
+        log('Found:', did === grant, read.status, read.status === 'valid' && read.user === alice ? 'from Alice' : 'from someone else');
+    }
+
+    // Under the grant, the post is Alice's and the client holds it.
+    const post = await clientsWallet.memeplexPublish({ kind: 'post', text: 'Hello from Alice, through a client.' }, { grant });
+    await anchor(gatekeeper);
+    const { memeplex } = (await alicesWallet.resolveDID(post)).didDocumentData as { memeplex: Record<string, unknown> };
+    log('Author is Alice:', memeplex.author === alice, 'grant:', memeplex.grant === grant);
+    log('Post:', await verdict(post));
+
+    // The grant allows posts and replies, so a tag is refused before anything
+    // is created.
+    log('A tag:', await failure(() => clientsWallet.memeplexPublish({ kind: 'tag', target: post, tag: 'hello' }, { grant })));
+
+    // The client hands the post to Alice, who holds it from then on under her
+    // own key and edits it herself.
+    await clientsWallet.memeplexHandOver(post);
+    await anchor(gatekeeper);
+    await alicesWallet.memeplexEdit(post, { kind: 'post', text: 'Hello from Alice, now held by Alice.' });
+    await anchor(gatekeeper);
+    log('After the handover and her edit:', await verdict(post));
+
+    // Revoking the grant ends it once the deletion is anchored.
+    await alicesWallet.revokeGrant(grant);
+    await anchor(gatekeeper);
+    log('After revoking:', await failure(() => clientsWallet.memeplexPublish({ kind: 'post', text: 'Too late.' }, { grant })));
+}
+```
+
+*`09-publishing/client-grant.ts`*
+
+Output:
+
+```text
+Link: archon://auth?grant=did:cid:…1
+Request: {
+  "v": 1,
+  "name": "Example client",
+  "actions": [
+    "memeplex:post",
+    "memeplex:reply"
+  ],
+  "registries": [
+    "BTC:mainnet"
+  ]
+}
+Before the grant is anchored: Invalid parameter: grant: did:cid:…2 is not anchored on BTC:mainnet yet
+Found: true valid from Alice
+Author is Alice: true grant: true
+Post: published, create attributed
+A tag: Invalid parameter: grant: did:cid:…2 does not allow a tag
+After the handover and her edit: published, create attributed, update attributed, update attributed
+After revoking: Invalid parameter: grant: did:cid:…2 is revoked
+```
+
+A grant's actions are `memeplex:post` (posts and papers), `memeplex:reply`, `memeplex:rate`, `memeplex:tag`, `memeplex:feed` and `memeplex:collection`. A grant with none listed allows every kind. The user can narrow it or give it an expiry with `updateGrant`, and ends it with `revokeGrant`. The scope limits what the client creates; permission to create an object includes permission to edit and withdraw it while the grant is in force. Revocation takes effect at the block that anchors it. Expiry is compared with block times, which a chain does not keep strictly in order, so it is approximate. Nothing published before either is affected.
+
+### Handing over and continuing
+
+An object's holder is its controller with the grant it names. Two operations move an object to another holder:
+
+- **A handover**, `memeplexHandOver(did, grant?)`, is signed by the current holder and changes only the holder: to the author, with no grant, or to the client of another grant from the author on the object's registry, which may be a new grant to the same client. The object keeps its DID. A client whose grant has ended uses it to move its objects to a new grant, or to give them back.
+- **A continuation**, `memeplexContinue(did, { changes, grant? })`, is a new object that names a version of the original in `continues` and `continuesVersion`, published by the author under their own key or by another client under a grant from the author. It needs nothing from the original's holder, so the author can take a publication back from a client that is gone or will not hand it over. The original and its continuation are one publication, identified by the first DID, and the indexer shows its last object, its head. Of several continuations of one object that count, the one anchored first is its successor; the others publish nothing.
+
+Changing an asset's controller with `transferAsset` is not a handover: it leaves `grant` as it was, and attribution ends there.
+
+## Kinds
+
+| Kind | What it is |
+|---|---|
+| `post` | Text, inline in `text` or stored as a `content` body. A post with a `title` is an article. A post with a `target` and `targetVersion` is a boost, or with text a quote post. |
+| `paper` | Scholarly work: a Markdown body, a `title`, an abstract in `summary`, its `authors`, and an optional `pdf` and `source`. |
+| `reply` | An answer to one version of another object. A reply with a `verdict` is a review. |
+| `rating` | A score from `min` to `max` on one version of another object. |
+| `tag` | A word, or an emoji, applied to one version of another object. |
+| `feed` | A way of reading: a `title` and a JSON document of lists, who to follow, who to hide, whose labels count. |
+| `collection` | A set of publications read as one work: a `title` and a JSON document of entries, with headings. A book, a periodical's issue or a reading list. |
+
+An object that names one version of another as its `target` and `targetVersion` is a response: every reply, rating and tag, and a post with a target. Keymaster fills in `targetVersion` with the target's latest version when only `target` is given. Every kind has the same rules of attribution.
+
+A feed's and a collection's documents are given to `memeplexPublish` and `memeplexEdit` as `body`. Keymaster checks each with the rules of its kind (`readFeedOrWhy` and `readCollectionOrWhy` in `@didcid/memeplex`) before storing it, and refuses one that breaks a rule, naming the rule, because a reader ignores such a document. A collection's member is shown as published in it only where both sides say so: the collection's document lists it, and the member states a `part-of` relation to the collection.
+
+Some meanings are conventions of readers, not kinds:
+
+- A **reaction** is a tag whose value is a single emoji, or that has an `image`, a custom emoji. Any other tag is a word tag, which readers can use as a label.
+- A **pin** is a tag with the value `pinned` that an author puts on a publication of their own, to show it first on their profile.
+- **`relations`** state how a post, paper or collection relates to a version of another publication: `translation-of`, `corrects`, `retracts`, `uses` or `part-of`.
+- **`mentions`** list the DIDs of the users a post, paper or reply mentions, so that each can be told.
+- **`passage`** on a response names the passage of the target version it is about, by byte offsets into the target's text and a quote of it.
+
+Each of these is a claim by whoever publishes it and attributes nothing to anyone else. The full list of fields is in [the reference](../../plans/memeplex-reference-1436.md).
+
+## Reading
+
+The Memeplex indexer (the `memeplex` Compose profile) reads every object and grant on its node, runs the verifier over them, and serves what counts: a publication with its versions and responses, timelines, threads, an author's activity, search and tags. It reads every DID when it starts and then follows the node's changes. Drawbridge serves its reads at `/memeplex`. An app reads it with `IndexerClient` from `@didcid/memeplex/client`.
+
+`memeplexStatus(did)` asks the node's indexer, through Drawbridge, what it makes of an object: its `state` (`published`, `withdrawn`, `pending` or `none`), each version with whether it is attributed, the index of the version shown (`current`) and the object as published, and for a publication with continuations its `chain` and `head`. It is `null` until the object's creation is anchored, because the indexer lists nothing before that, and it throws when the node runs no indexer. The Keymaster must be connected to the node's Drawbridge (`DrawbridgeClient`). The example serves the indexer from its own process, with `startIndexer` from `node.ts`.
+
+```ts
+import Keymaster from '@didcid/keymaster';
+import CipherNode from '@didcid/cipher/node';
+import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
+import { IndexerClient } from '@didcid/memeplex/client';
+import type { Book } from '../book.js';
+import { REGISTRY, anchor, startIndexer } from './node.js';
+
+// Alice publishes a post and continues it, and reads what counts from the
+// node's Memeplex indexer: through Keymaster's memeplexStatus, and through
+// the indexer's own reads.
+export default async function status({ gatekeeper, log }: Book) {
+    const indexer = await startIndexer(gatekeeper);
+    try {
+        // memeplexStatus reads the indexer through the node's Drawbridge, so
+        // this wallet's Keymaster is connected to a node that serves one.
+        const alicesWallet = new Keymaster({ gatekeeper: indexer.node, wallet: new WalletJsonMemory(), cipher: new CipherNode(), passphrase: 'passphrase' });
+        await alicesWallet.loadOrCreateWallet();
+        const alice = await alicesWallet.createId('Alice');
+
+        const shown = async (did: string) => {
+            const read = await alicesWallet.memeplexStatus(did);
+            return read && { state: read.state, current: read.current, text: read.memeplex?.text, chain: read.chain?.length };
+        };
+
+        const post = await alicesWallet.memeplexPublish({ kind: 'post', text: 'First thoughts.' }, { registry: REGISTRY });
+        await indexer.poll();
+        log('Before its block:', await shown(post));
+
+        await anchor(gatekeeper);
+        await indexer.poll();
+        log('Anchored:', await shown(post));
+
+        // A continuation is a new object that names a version of the post.
+        // Alice continues her own post, as she would one that a client holds
+        // and will not hand over. The publication keeps the post's DID, and
+        // shows the continuation, its head.
+        const continuation = await alicesWallet.memeplexContinue(post, { changes: { text: 'Second thoughts.' } });
+        await anchor(gatekeeper);
+        await indexer.poll();
+        log('Continued:', await shown(post));
+        const read = await alicesWallet.memeplexStatus(continuation);
+        log('Read by the continuation: publication is the post:', read?.did === post, 'head is the continuation:', read?.head === continuation);
+
+        // The indexer's other reads, as a reading app uses them.
+        const reader = new IndexerClient(indexer.url);
+        const { publications } = await reader.timeline([alice]);
+        log('Alice\'s timeline:', publications.map(publication => publication.memeplex?.text));
+    }
+    finally {
+        await indexer.close();
+    }
+}
+```
+
+*`09-publishing/status.ts`*
+
+Output:
+
+```text
+Before its block: null
+Anchored: {
+  "state": "published",
+  "current": 0,
+  "text": "First thoughts."
+}
+Continued: {
+  "state": "published",
+  "current": 1,
+  "text": "Second thoughts.",
+  "chain": 2
+}
+Read by the continuation: publication is the post: true head is the continuation: true
+Alice's timeline: [
+  "Second thoughts."
+]
+```
+
+## Running a site
+
+Memepool is a Memeplex client run as a service, with pages for reading and writing (the `memepool` Compose profile). Users sign in with their wallets and grant it the right to publish for them; it publishes under those grants with its own key, kept in a wallet of its own. A Memepool site can run on a node, or on a host of its own with only the Memepool service and an indexer, using a remote node's Drawbridge: `docker/memepool-host` does that, and the remote Drawbridge must not charge for its API (chapter 8). Chapter 12 builds a smaller publishing site from this chapter's code.
 
 
 # 10. Agents
 
-This chapter has not been written yet.
+**At the end of this chapter** you can give an AI agent an identity of its own, show who stands behind it, and connect it to Archon through the MCP server, with the limits that keep it from doing what its user did not ask for.
+
+**It needs** chapters 3 and 5. The MCP example needs a node with Drawbridge; the agent's identity example is given a Keymaster.
+
+**Examples:** `agent-identity.ts`, run in-process, and `mcp.ts`, run against a node, in `examples/10-agents/`.
+
+## An agent's own DID
+
+An agent is given an identity of its own, created in a wallet that the agent uses, on the machine where it runs. It does not use its user's identity:
+
+- **The user's keys stay with the user.** Almost every user's identity lives in a wallet in their browser or on their phone. An agent that held those keys could do anything as the user, and a leak from the agent's machine or from the model's context would give them away for good.
+- **What the agent does is the agent's.** Everything the agent signs is signed by its DID, so a reader can tell the agent's work from the user's, and the user's identity carries no history the user did not make.
+- **The agent can be stopped.** Its user or operator revokes what was given to it, a credential or a grant, and the agent's own DID can be revoked, without changing the user's identity.
+
+Where the agent acts for a user, the user gives it something it can show, signed by the user's own wallet: a credential to the agent's DID (chapter 5), or a Memeplex grant to publish in the user's name (chapter 9). A wallet can hold several identities; Keymaster's Memeplex commands take an `identity` option to act as one of them without changing the wallet's current identity.
+
+## Who stands behind it
+
+A person or an organization that runs an agent says so in a credential to the agent's DID, as any issuer does. Anyone who needs to know asks the agent for it with a challenge, and the agent answers with its own key. When the operator stops running the agent, it revokes the credential.
+
+```ts
+import type { Book } from '../book.js';
+
+// An organization runs an AI agent. The agent has an identity of its own, in
+// its own wallet, and a credential from the organization says who operates
+// it. A service asks the agent to prove that before it deals with it.
+export default async function agentIdentity({ keymaster, newKeymaster, log }: Book) {
+    const operatorsWallet = keymaster;
+    const operator = await operatorsWallet.createId('Example Labs');
+
+    // The agent's wallet is the one the agent uses, on the machine it runs on.
+    // It holds the agent's keys and no one else's.
+    const agentsWallet = await newKeymaster();
+    const agent = await agentsWallet.createId('Research agent');
+
+    // The operator states, in a credential to the agent's DID, that it
+    // operates the agent and what for.
+    const schema = await operatorsWallet.createSchema({
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        type: 'object',
+        properties: { operatedBy: { type: 'string' }, purpose: { type: 'string' } },
+        required: ['operatedBy', 'purpose'],
+    });
+    const bound = await operatorsWallet.bindCredential(agent, {
+        schema,
+        claims: { operatedBy: 'Example Labs', purpose: 'Literature search' },
+    });
+    const credential = await operatorsWallet.issueCredential(bound);
+    log('Accepted:', await agentsWallet.acceptCredential(credential));
+
+    // A service that wants to know who stands behind an agent asks for a
+    // credential of that schema from that operator.
+    const servicesWallet = await newKeymaster();
+    await servicesWallet.createId('Example service');
+    const challenge = await servicesWallet.createChallenge({
+        credentials: [{ schema, issuers: [operator] }],
+    });
+
+    // The agent answers with its own key.
+    const response = await agentsWallet.createResponse(challenge);
+    const verified = await servicesWallet.verifyResponse(response);
+    log('Match:', verified.match, 'responder is the agent:', verified.responder === agent);
+    if (verified.match) {
+        const [presented] = verified.vps as { issuer: string, credentialSubject: Record<string, unknown> }[];
+        log('Operated by:', presented.credentialSubject.operatedBy, 'issued by the operator:', presented.issuer === operator);
+    }
+
+    // When the operator stops running the agent, it revokes the credential,
+    // and the agent can no longer prove it.
+    await operatorsWallet.revokeCredential(credential);
+    const after = await servicesWallet.verifyResponse(await agentsWallet.createResponse(challenge));
+    log('After revoking, match:', after.match);
+}
+```
+
+*`10-agents/agent-identity.ts`*
+
+Output:
+
+```text
+Accepted: true
+Match: true responder is the agent: true
+Operated by: Example Labs issued by the operator: true
+After revoking, match: false
+```
+
+An agent can also have a name, as a user does: an address `name@domain` from a node's Herald (chapter 4), which others look up to find its DID. A name is the domain's statement about the agent; the credential is the operator's.
+
+## The MCP server
+
+`@didcid/mcp-server` connects an agent to Archon through the Model Context Protocol. It runs as a stdio server on the agent's machine, with the agent's wallet file and a node's Drawbridge, so it needs no Keymaster service. An agent host starts it from its configuration:
+
+```json
+{
+  "mcpServers": {
+    "archon": {
+      "command": "npx",
+      "args": ["-y", "@didcid/mcp-server"],
+      "env": {
+        "ARCHON_NODE_URL": "https://archon.technology",
+        "ARCHON_WALLET_PATH": "/home/agent/.archon/wallet.json",
+        "ARCHON_PASSPHRASE": "the agent wallet passphrase"
+      }
+    }
+  }
+}
+```
+
+It reads these settings:
+
+| Variable | What it sets |
+|---|---|
+| `ARCHON_NODE_URL` | The node, by its Drawbridge address. Defaults to `https://archon.technology`. |
+| `ARCHON_WALLET_PATH` | The wallet file. Defaults to `./wallet.json` when there is one, and otherwise `~/.archon/wallet.json`, the CLI's wallet. |
+| `ARCHON_WALLET_TYPE` | `json` (the default) or `sqlite`. |
+| `ARCHON_PASSPHRASE` | The wallet's passphrase. Without it, only the tools that report on the node work, `archon_get_version` and `archon_get_status`. |
+| `ARCHON_DEFAULT_REGISTRY` | The registry new DIDs are created on. |
+| `ARCHON_MCP_READ_ONLY` | `true` leaves out every tool that changes anything. |
+
+Each Keymaster CLI command is a tool, named `archon_` followed by the command with its hyphens changed to underscores: `archon_create_id`, `archon_resolve_did`, `archon_memeplex_publish`. A tool returns its result as JSON in a text block, and as `structuredContent` too when the result is an object. The server also serves assets as resources, by their DIDs.
+
+Some tools take an argument that must be `true`, and refuse to run without it:
+
+- **`confirm`** on changes that cannot be undone, such as replacing, importing or restoring the wallet, changing its passphrase, removing an identity, rotating keys, revoking a DID, a credential or a grant, changing a DID's registry, withdrawing a Memeplex object, and removing members, items, messages and payment wallets.
+- **`reveal`** on tools that return a secret: the recovery phrase, the wallet or its backup, and decrypted data, and on publishing a credential's claims or a poll's ballots.
+- **`confirmPayment`** on tools that spend: paying an invoice, zapping, paying an invoice from ecash, sending ecash, paying a payment request, and buying ecash with the identity's Lightning wallet.
+
+These arguments are sent by the model. They keep a model from doing such a thing in passing, but a model that decides to do it sends them too. The user's check is the agent host's approval of each tool call: leave these tools to be approved one call at a time.
+
+```ts
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import type { Book } from '../book.js';
+
+// An agent's MCP client starts Archon's MCP server, as an agent host does from
+// its configuration, creates the agent's identity with it, and starts it
+// again read-only.
+export default async function mcp({ stack, log }: Book) {
+    // The agent's own wallet, a file on the machine the agent runs on.
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'agent-'));
+
+    const start = async (readOnly: boolean) => {
+        const client = new Client({ name: 'example-agent', version: '1.0.0' });
+        await client.connect(new StdioClientTransport({
+            command: 'npx',
+            args: ['--no', 'archon-mcp-server'],
+            env: {
+                ARCHON_NODE_URL: stack!.drawbridge,
+                ARCHON_WALLET_PATH: path.join(directory, 'wallet.json'),
+                ARCHON_PASSPHRASE: 'the agent wallet passphrase',
+                ARCHON_DEFAULT_REGISTRY: 'local',
+                ARCHON_MCP_READ_ONLY: readOnly ? 'true' : 'false',
+            },
+        }));
+        return client;
+    };
+
+    // A tool's result is JSON in a text block; a refusal sets isError.
+    const call = async (client: Client, name: string, args: Record<string, unknown> = {}) => {
+        const result = await client.callTool({ name, arguments: args });
+        const [{ text }] = result.content as { type: 'text', text: string }[];
+        return result.isError ? `refused: ${text}` : JSON.parse(text);
+    };
+    const offers = async (client: Client, names: string[]) => {
+        const { tools } = await client.listTools();
+        return Object.fromEntries(names.map(name => [name, tools.some(tool => tool.name === name)]));
+    };
+
+    try {
+        const agent = await start(false);
+        log('Offers:', await offers(agent, ['archon_create_id', 'archon_resolve_id', 'archon_remove_id']));
+
+        const did = await call(agent, 'archon_create_id', { name: 'Research agent' });
+        log('Created:', did);
+        log('Identities:', await call(agent, 'archon_list_ids'));
+
+        // Removing an identity cannot be undone, so the tool requires
+        // confirm: true, which the model has to send on purpose.
+        log('Removing without confirm:', await call(agent, 'archon_remove_id', { name: 'Research agent' }));
+        await agent.close();
+
+        // Read-only, the server offers no tool that changes anything.
+        const reader = await start(true);
+        log('Read-only offers:', await offers(reader, ['archon_create_id', 'archon_resolve_id', 'archon_remove_id']));
+        const document = await call(reader, 'archon_resolve_id');
+        log('Resolved its own DID:', document.didDocument.id === did);
+        await reader.close();
+    }
+    finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+}
+```
+
+*`10-agents/mcp.ts`*
+
+Output:
+
+```text
+Offers: {
+  "archon_create_id": true,
+  "archon_resolve_id": true,
+  "archon_remove_id": true
+}
+Created: did:cid:…1
+Identities: [
+  "Research agent"
+]
+Removing without confirm: refused: MCP error -32602: Input validation error: Invalid arguments for tool archon_remove_id: Invalid input: expected true at confirm
+Read-only offers: {
+  "archon_create_id": false,
+  "archon_resolve_id": true,
+  "archon_remove_id": false
+}
+Resolved its own DID: true
+```
+
+The example starts the server with `npx --no`, which runs the copy installed with the book's code rather than fetching one. Read-only mode removes the tools that change anything, but not those that only read, and some of those read secrets: `archon_show_mnemonic`, `archon_show_wallet`, `archon_backup_wallet_file`, `archon_decrypt_did` and `archon_decrypt_json` are still offered. Whatever a tool returns goes into the model's context, which the host may keep. An agent that never needs them should be denied them in the host's settings.
+
+## What an agent should not do
+
+- **Hold a user's keys.** Not the user's wallet file, passphrase or recovery phrase, and not a copy of the wallet in the agent's context. The user grants what the agent needs instead.
+- **Pay without a limit the user set.** The MCP server sets no budget: only `archon_cashu_pay_request` takes a `max`, and a zap pays whatever invoice the recipient's endpoint returns (chapter 8). Keep in the agent's Lightning and Cashu wallets only what the user is willing to let it spend, and have the host ask before each payment.
+- **Share a Keymaster service's current identity.** A Keymaster service has one current identity for everyone who uses it, and changing it and putting it back is not one step. An agent uses a wallet of its own, as the MCP server does, or names its identity in each call where the command takes one.
+
+## Loading this book
+
+The book is built for agents too. `docs/book/built/llms.txt` lists each chapter with one line on what it covers and its address, following the llms.txt convention, so an agent can load only the chapter it needs. `docs/book/built/archon-book.md` is the whole book in one file. Both are on the docs site, and both state the version of Archon the examples were checked against.
 
 
 # 11. Running it in production

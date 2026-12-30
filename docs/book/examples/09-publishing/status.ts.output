@@ -1,0 +1,16 @@
+Before its block: null
+Anchored: {
+  "state": "published",
+  "current": 0,
+  "text": "First thoughts."
+}
+Continued: {
+  "state": "published",
+  "current": 1,
+  "text": "Second thoughts.",
+  "chain": 2
+}
+Read by the continuation: publication is the post: true head is the continuation: true
+Alice's timeline: [
+  "Second thoughts."
+]
