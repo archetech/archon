@@ -57,6 +57,15 @@ export class Community {
 
     private readonly asked = new Set<string>();
 
+    // Sharing and moving to a new vault take turns, so an item shared while
+    // the community moves goes to the new vault, not the old one.
+    private turn: Promise<unknown> = Promise.resolve();
+    private inTurn<T>(work: () => Promise<T>): Promise<T> {
+        const next = this.turn.then(work);
+        this.turn = next.catch(() => undefined);
+        return next;
+    }
+
     // Admits a user: issues them a membership credential, which their wallet
     // accepts, adds them to the list and lets them read the vault.
     async admit(user: string): Promise<string> {
@@ -92,7 +101,7 @@ export class Community {
     }
 
     async share(name: string, text: string): Promise<void> {
-        await this.keymaster.addVaultItem(this.vault, name, Buffer.from(text));
+        await this.inTurn(() => this.keymaster.addVaultItem(this.vault, name, Buffer.from(text)));
     }
 
     // What a signed-in user may read. The community checks the list at each
@@ -121,14 +130,16 @@ export class Community {
         await this.keymaster.revokeCredential(credential);
         await this.keymaster.removeGroupMember(this.members, user);
 
-        const vault = await this.keymaster.createVault();
-        for (const member of (await this.keymaster.getGroup(this.members))!.members) {
-            await this.keymaster.addVaultMember(vault, member);
-        }
-        for (const name of Object.keys(await this.keymaster.listVaultItems(this.vault))) {
-            await this.keymaster.addVaultItem(vault, name, (await this.keymaster.getVaultItem(this.vault, name))!);
-        }
-        this.vault = vault;
+        await this.inTurn(async () => {
+            const vault = await this.keymaster.createVault();
+            for (const member of (await this.keymaster.getGroup(this.members))!.members) {
+                await this.keymaster.addVaultMember(vault, member);
+            }
+            for (const name of Object.keys(await this.keymaster.listVaultItems(this.vault))) {
+                await this.keymaster.addVaultItem(vault, name, (await this.keymaster.getVaultItem(this.vault, name))!);
+            }
+            this.vault = vault;
+        });
     }
 
     get vaultDid(): string {
@@ -224,7 +235,7 @@ The API redeems the token with `receiveCashu` before it answers. Redeeming is th
 import { randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
-import { PaymentRequest } from '@cashu/cashu-ts';
+import { PaymentRequest, getTokenMetadata } from '@cashu/cashu-ts';
 import type Keymaster from '@didcid/keymaster';
 import type { Book } from '../book.js';
 
@@ -245,15 +256,30 @@ export async function startApi(keymaster: Keymaster) {
     await keymaster.createId(NAME);
     const { url: mint } = await keymaster.addCashu();
 
-    const asked = new Set<string>();                  // challenges not answered yet
-    const sessions = new Map<string, { did: string, expires: number }>(); // bearer token -> caller
-    const SESSION_LIFETIME = 60 * 60 * 1000;
+    // Challenges not answered yet, and bearer tokens, each with when it ends.
+    // Both are pruned whenever one is added, so unanswered challenges and
+    // expired sessions do not pile up.
+    const asked = new Map<string, number>();
+    const sessions = new Map<string, { did: string, expires: number }>();
+    const LIFETIME = 60 * 60 * 1000;
+    const prune = () => {
+        const now = Date.now();
+        for (const [challenge, expires] of asked) {
+            if (expires <= now) asked.delete(challenge);
+        }
+        for (const [token, session] of sessions) {
+            if (session.expires <= now) sessions.delete(token);
+        }
+    };
+    const sameMint = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
     const app = express();
     app.use(express.json());
 
     app.get('/challenge', async (_req, res) => {
-        const challenge = await keymaster.createChallenge({}, { controller: NAME });
-        asked.add(challenge);
+        // A challenge is valid for an hour, as long as the API waits for it.
+        const challenge = await keymaster.createChallenge({}, { controller: NAME, validUntil: new Date(Date.now() + LIFETIME).toISOString() });
+        prune();
+        asked.set(challenge, Date.now() + LIFETIME);
         res.json({ challenge });
     });
 
@@ -265,12 +291,14 @@ export async function startApi(keymaster: Keymaster) {
         }
         const verified = await keymaster.verifyResponse(response, { identity: NAME, retries: 10 });
         // A challenge of this API, answered once.
-        if (!verified.match || !verified.responder || !asked.delete(verified.challenge)) {
+        const pending = asked.get(verified.challenge);
+        if (!verified.match || !verified.responder || pending === undefined || pending <= Date.now() || !asked.delete(verified.challenge)) {
             res.status(401).json({ error: 'not an answer to a challenge of this API' });
             return;
         }
         const token = randomBytes(32).toString('base64url');
-        sessions.set(token, { did: verified.responder, expires: Date.now() + SESSION_LIFETIME });
+        prune();
+        sessions.set(token, { did: verified.responder, expires: Date.now() + LIFETIME });
         res.json({ token });
     });
 
@@ -291,9 +319,23 @@ export async function startApi(keymaster: Keymaster) {
             return;
         }
 
-        // Redeeming the token checks it with the mint, and refuses one from a
-        // mint this wallet has not added. Whatever reached the balance has to
-        // cover the price; ecash redeemed for a call that is refused is kept.
+        // What the token says it is, read before redeeming it, so a token from
+        // another mint or for less than the price is refused without taking it.
+        let metadata;
+        try {
+            metadata = getTokenMetadata(payment);
+        }
+        catch {
+            res.status(402).json({ error: 'payment refused: not a Cashu token' });
+            return;
+        }
+        if (!sameMint(metadata.mint, mint) || metadata.unit !== 'sat' || Number(metadata.amount) < PRICE) {
+            res.status(402).json({ error: `expected ${PRICE} sats from ${mint}` });
+            return;
+        }
+
+        // Redeeming the token checks with the mint that it is unspent, and
+        // what reached the balance has to cover the price.
         let received;
         try {
             received = await keymaster.receiveCashu(payment);
@@ -302,7 +344,7 @@ export async function startApi(keymaster: Keymaster) {
             res.status(402).json({ error: `payment refused: ${(error as Error).message}` });
             return;
         }
-        if (received.mint !== mint || received.amount < PRICE) {
+        if (!sameMint(received.mint, mint) || received.amount < PRICE) {
             res.status(402).json({ error: `received ${received.amount} sats of ${PRICE}` });
             return;
         }
@@ -450,10 +492,19 @@ export class PublishingSite {
         return verified.responder;
     }
 
-    // A grant request for a signed-in user's wallet, as a link. A site makes
-    // one per session, not one per page view.
-    async grantLink(): Promise<string> {
-        const { link } = await this.keymaster.memeplexRequestGrant(this.name, { actions: ['memeplex:post'], identity: this.name });
+    private readonly links = new Map<string, Promise<string>>();
+
+    // A grant request for a signed-in user's wallet, as a link: one for each
+    // user, made the first time it is asked for and reused, so a retry or a
+    // second page view offers the same request.
+    grantLink(user: string): Promise<string> {
+        let link = this.links.get(user);
+        if (!link) {
+            link = this.keymaster.memeplexRequestGrant(this.name, { actions: ['memeplex:post'], identity: this.name })
+                .then(({ link }) => link);
+            link.catch(() => this.links.delete(user));
+            this.links.set(user, link);
+        }
         return link;
     }
 
@@ -499,8 +550,9 @@ export default async function site({ keymaster, newKeymaster, gatekeeper, log }:
         // Alice signs in, and her wallet grants the site the link it shows her.
         const aliceIn = await signIn(alicesWallet);
         log('Alice signs in:', aliceIn === alice);
-        const link = await notes.grantLink();
+        const link = await notes.grantLink(aliceIn);
         log('The site shows:', link);
+        log('The same request again:', await notes.grantLink(aliceIn) === link);
         await alicesWallet.createGrant(link);
         log('Before her grant is anchored:', await failure(notes.publish(aliceIn, 'Too soon.')));
         await anchor(gatekeeper);
@@ -535,6 +587,7 @@ Output:
 ```text
 Alice signs in: true
 The site shows: archon://auth?grant=did:cid:…1
+The same request again: true
 Before her grant is anchored: no grant from this user is in force
 Bob publishes: no grant from this user is in force
 Before the block: []

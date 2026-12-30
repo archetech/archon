@@ -36,6 +36,15 @@ export class Community {
 
     private readonly asked = new Set<string>();
 
+    // Sharing and moving to a new vault take turns, so an item shared while
+    // the community moves goes to the new vault, not the old one.
+    private turn: Promise<unknown> = Promise.resolve();
+    private inTurn<T>(work: () => Promise<T>): Promise<T> {
+        const next = this.turn.then(work);
+        this.turn = next.catch(() => undefined);
+        return next;
+    }
+
     // Admits a user: issues them a membership credential, which their wallet
     // accepts, adds them to the list and lets them read the vault.
     async admit(user: string): Promise<string> {
@@ -71,7 +80,7 @@ export class Community {
     }
 
     async share(name: string, text: string): Promise<void> {
-        await this.keymaster.addVaultItem(this.vault, name, Buffer.from(text));
+        await this.inTurn(() => this.keymaster.addVaultItem(this.vault, name, Buffer.from(text)));
     }
 
     // What a signed-in user may read. The community checks the list at each
@@ -100,14 +109,16 @@ export class Community {
         await this.keymaster.revokeCredential(credential);
         await this.keymaster.removeGroupMember(this.members, user);
 
-        const vault = await this.keymaster.createVault();
-        for (const member of (await this.keymaster.getGroup(this.members))!.members) {
-            await this.keymaster.addVaultMember(vault, member);
-        }
-        for (const name of Object.keys(await this.keymaster.listVaultItems(this.vault))) {
-            await this.keymaster.addVaultItem(vault, name, (await this.keymaster.getVaultItem(this.vault, name))!);
-        }
-        this.vault = vault;
+        await this.inTurn(async () => {
+            const vault = await this.keymaster.createVault();
+            for (const member of (await this.keymaster.getGroup(this.members))!.members) {
+                await this.keymaster.addVaultMember(vault, member);
+            }
+            for (const name of Object.keys(await this.keymaster.listVaultItems(this.vault))) {
+                await this.keymaster.addVaultItem(vault, name, (await this.keymaster.getVaultItem(this.vault, name))!);
+            }
+            this.vault = vault;
+        });
     }
 
     get vaultDid(): string {

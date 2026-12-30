@@ -35,10 +35,19 @@ export class PublishingSite {
         return verified.responder;
     }
 
-    // A grant request for a signed-in user's wallet, as a link. A site makes
-    // one per session, not one per page view.
-    async grantLink(): Promise<string> {
-        const { link } = await this.keymaster.memeplexRequestGrant(this.name, { actions: ['memeplex:post'], identity: this.name });
+    private readonly links = new Map<string, Promise<string>>();
+
+    // A grant request for a signed-in user's wallet, as a link: one for each
+    // user, made the first time it is asked for and reused, so a retry or a
+    // second page view offers the same request.
+    grantLink(user: string): Promise<string> {
+        let link = this.links.get(user);
+        if (!link) {
+            link = this.keymaster.memeplexRequestGrant(this.name, { actions: ['memeplex:post'], identity: this.name })
+                .then(({ link }) => link);
+            link.catch(() => this.links.delete(user));
+            this.links.set(user, link);
+        }
         return link;
     }
 
@@ -84,8 +93,9 @@ export default async function site({ keymaster, newKeymaster, gatekeeper, log }:
         // Alice signs in, and her wallet grants the site the link it shows her.
         const aliceIn = await signIn(alicesWallet);
         log('Alice signs in:', aliceIn === alice);
-        const link = await notes.grantLink();
+        const link = await notes.grantLink(aliceIn);
         log('The site shows:', link);
+        log('The same request again:', await notes.grantLink(aliceIn) === link);
         await alicesWallet.createGrant(link);
         log('Before her grant is anchored:', await failure(notes.publish(aliceIn, 'Too soon.')));
         await anchor(gatekeeper);

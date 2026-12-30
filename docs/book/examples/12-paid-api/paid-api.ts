@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
-import { PaymentRequest } from '@cashu/cashu-ts';
+import { PaymentRequest, getTokenMetadata } from '@cashu/cashu-ts';
 import type Keymaster from '@didcid/keymaster';
 import type { Book } from '../book.js';
 
@@ -22,15 +22,30 @@ export async function startApi(keymaster: Keymaster) {
     await keymaster.createId(NAME);
     const { url: mint } = await keymaster.addCashu();
 
-    const asked = new Set<string>();                  // challenges not answered yet
-    const sessions = new Map<string, { did: string, expires: number }>(); // bearer token -> caller
-    const SESSION_LIFETIME = 60 * 60 * 1000;
+    // Challenges not answered yet, and bearer tokens, each with when it ends.
+    // Both are pruned whenever one is added, so unanswered challenges and
+    // expired sessions do not pile up.
+    const asked = new Map<string, number>();
+    const sessions = new Map<string, { did: string, expires: number }>();
+    const LIFETIME = 60 * 60 * 1000;
+    const prune = () => {
+        const now = Date.now();
+        for (const [challenge, expires] of asked) {
+            if (expires <= now) asked.delete(challenge);
+        }
+        for (const [token, session] of sessions) {
+            if (session.expires <= now) sessions.delete(token);
+        }
+    };
+    const sameMint = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
     const app = express();
     app.use(express.json());
 
     app.get('/challenge', async (_req, res) => {
-        const challenge = await keymaster.createChallenge({}, { controller: NAME });
-        asked.add(challenge);
+        // A challenge is valid for an hour, as long as the API waits for it.
+        const challenge = await keymaster.createChallenge({}, { controller: NAME, validUntil: new Date(Date.now() + LIFETIME).toISOString() });
+        prune();
+        asked.set(challenge, Date.now() + LIFETIME);
         res.json({ challenge });
     });
 
@@ -42,12 +57,14 @@ export async function startApi(keymaster: Keymaster) {
         }
         const verified = await keymaster.verifyResponse(response, { identity: NAME, retries: 10 });
         // A challenge of this API, answered once.
-        if (!verified.match || !verified.responder || !asked.delete(verified.challenge)) {
+        const pending = asked.get(verified.challenge);
+        if (!verified.match || !verified.responder || pending === undefined || pending <= Date.now() || !asked.delete(verified.challenge)) {
             res.status(401).json({ error: 'not an answer to a challenge of this API' });
             return;
         }
         const token = randomBytes(32).toString('base64url');
-        sessions.set(token, { did: verified.responder, expires: Date.now() + SESSION_LIFETIME });
+        prune();
+        sessions.set(token, { did: verified.responder, expires: Date.now() + LIFETIME });
         res.json({ token });
     });
 
@@ -68,9 +85,23 @@ export async function startApi(keymaster: Keymaster) {
             return;
         }
 
-        // Redeeming the token checks it with the mint, and refuses one from a
-        // mint this wallet has not added. Whatever reached the balance has to
-        // cover the price; ecash redeemed for a call that is refused is kept.
+        // What the token says it is, read before redeeming it, so a token from
+        // another mint or for less than the price is refused without taking it.
+        let metadata;
+        try {
+            metadata = getTokenMetadata(payment);
+        }
+        catch {
+            res.status(402).json({ error: 'payment refused: not a Cashu token' });
+            return;
+        }
+        if (!sameMint(metadata.mint, mint) || metadata.unit !== 'sat' || Number(metadata.amount) < PRICE) {
+            res.status(402).json({ error: `expected ${PRICE} sats from ${mint}` });
+            return;
+        }
+
+        // Redeeming the token checks with the mint that it is unspent, and
+        // what reached the balance has to cover the price.
         let received;
         try {
             received = await keymaster.receiveCashu(payment);
@@ -79,7 +110,7 @@ export async function startApi(keymaster: Keymaster) {
             res.status(402).json({ error: `payment refused: ${(error as Error).message}` });
             return;
         }
-        if (received.mint !== mint || received.amount < PRICE) {
+        if (!sameMint(received.mint, mint) || received.amount < PRICE) {
             res.status(402).json({ error: `received ${received.amount} sats of ${PRICE}` });
             return;
         }
