@@ -3547,11 +3547,11 @@ The `@didcid/*` packages an app uses carry versions of their own, published with
 
 # 12. Worked examples
 
-**At the end of this chapter** you have eight complete apps to start from, and an existing app that signs its users in through Herald without code of its own: a community that admits members with a credential, an API that charges in ecash for each call, a site that publishes on Memeplex for its users, a notary that proves a document existed by a given time, a provenance record that passes from hand to hand with an item, a folder of encrypted files shared with chosen identities, a vote that only a club's members can take part in, an AI agent that pays for an API within its owner's budget, and Grafana.
+**At the end of this chapter** you have nine complete apps to start from, and an existing app that signs its users in through Herald without code of its own: a community that admits members with a credential, an API that charges in ecash for each call, a site that publishes on Memeplex for its users, a notary that proves a document existed by a given time, a provenance record that passes from hand to hand with an item, a folder of encrypted files shared with chosen identities, a vote that only a club's members can take part in, a messenger with one-to-one and group chats, an AI agent that pays for an API within its owner's budget, and Grafana.
 
 **Needs:** chapters 4 to 9. The paid API and the paying agent need a node with a Cashu mint, such as the test stack the book's examples run against (see [Reading the examples](README.md#reading-the-examples)).
 
-**Examples:** `community.ts` in `examples/12-community/`, `site.ts` in `examples/12-publishing/`, `notary.ts` in `examples/12-notary/`, `provenance.ts` in `examples/12-provenance/`, `file-sharing.ts` in `examples/12-file-sharing/` and `vote.ts` in `examples/12-vote/`, run in-process; `paid-api.ts` in `examples/12-paid-api/` and `agent.ts` in `examples/12-agent/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does. Grafana needs no file: it is configured with settings, which `tests/book/grafana.test.ts` checks against Herald and against the settings Grafana 10.4 has.
+**Examples:** `community.ts` in `examples/12-community/`, `site.ts` in `examples/12-publishing/`, `notary.ts` in `examples/12-notary/`, `provenance.ts` in `examples/12-provenance/`, `file-sharing.ts` in `examples/12-file-sharing/`, `vote.ts` in `examples/12-vote/` and `messaging.ts` in `examples/12-messaging/`, run in-process; `paid-api.ts` in `examples/12-paid-api/` and `agent.ts` in `examples/12-agent/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does. Grafana needs no file: it is configured with settings, which `tests/book/grafana.test.ts` checks against Herald and against the settings Grafana 10.4 has.
 
 Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates an asset (a challenge, a credential, a vault, a dmail) and `identity` or the identity's name when it acts on one (checking an answer, binding a credential, a vault's items, sending dmail, receiving ecash), so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11). Some calls still take no identity and act as the current one, such as `removeVaultMember` and `rotateVaultKey`, which the community uses to expel a member; an app that uses them on a shared service is exposed to another caller changing the current identity, which is why each app here has a wallet of its own.
 
@@ -4958,6 +4958,220 @@ What the poll keeps private, and from whom, decides what kind of election it can
 So a poll suits a vote where the members trust the organiser with both their votes and the count, such as a club choosing a date or a chair. Where they do not, the organiser can publish with `{ reveal: true }`, so that each voter can check their own vote in the result, at the cost of every member seeing who voted how; an election that needs votes secret from everyone, and a count anyone can check, needs a protocol built for that, which polls are not.
 
 The example keeps the vote in memory. A production organiser stores the poll's DID, records ballots from its notices as they arrive, and publishes once the vote is final.
+
+## A secure messaging app
+
+A messenger built on Archon needs no messaging server. Each user runs the app on their own wallet, on their own device, and the app talks only to a node: a message is a dmail (chapter 7), a vault on the node that only its sender and recipients can read, and a notice tells each recipient's wallet where to find it. The messenger uses dmail rather than DIDComm because dmail needs nothing but a node, while DIDComm needs a relay and a recipient that has published an endpoint; a dmail also waits on the node for a recipient who is offline, which is what a messenger needs most. DIDComm is the choice for an app whose users are reached through DIDComm software outside Archon (chapter 7, "Which one to use").
+
+A contact is a DID saved under a name in the wallet with `addAlias`. A user can give the DID itself, read from a QR code or a link, or an address `name@domain`, which `checkAddress` looks up by asking the domain (chapter 4). The address belongs to the DID only because the domain says so, so the app shows the DID beside the name and keeps the DID, never the address (chapter 13). The example below adds a contact by DID, since an address needs a domain that answers over HTTPS.
+
+A group chat is a group (chapter 6) owned by whoever starts it, whose members are the chat's members. A dmail cannot name a group, so a message to a chat is one dmail to everyone in the group when it is sent, and its subject names the chat. That is also how someone removed from a chat stops receiving it: the chat's owner removes them from the group, and every later message is encrypted to the members left. Each member reads the group from their own node, so a member whose node has not yet received the owner's change still sends to the old list: on `hyperswarm` that takes seconds, and until it arrives the removed member can receive what that member says. Only the owner's own sends are sure to leave the removed member out at once, so a chat that needs that has members pass their messages to the owner, who sends them on. They keep the messages they received before, which are separate dmails they can still read. Anyone can write a chat's DID in a subject, so the app shows a message in the chat only when its author is in the chat now, and otherwise as a message to the user alone. The author is the dmail's controller at its first version, as with a challenge's response (chapter 4), since a dmail can be transferred like any asset.
+
+```ts
+import type Keymaster from '@didcid/keymaster';
+import type { Book } from '../book.js';
+
+// A messenger: each user runs it on their own wallet, on their own device,
+// and it talks only to a node. There is no messaging server. A message is a
+// dmail (chapter 7), a vault on the node encrypted to its sender and its
+// recipients, and a notice tells each recipient's wallet where to find it.
+export class Messenger {
+    private constructor(
+        private readonly keymaster: Keymaster,
+        private readonly name: string,
+        readonly did: string,
+    ) {}
+
+    static async create(keymaster: Keymaster, name: string): Promise<Messenger> {
+        return new Messenger(keymaster, name, await keymaster.createId(name));
+    }
+
+    // Changes to a chat take turns, and so does reading who is in it to send
+    // a message: each change reads the group and writes a new version of it,
+    // and one must not write over another's or send to a list that is being
+    // changed.
+    private turn: Promise<unknown> = Promise.resolve();
+    private inTurn<T>(work: () => Promise<T>): Promise<T> {
+        const next = this.turn.then(work);
+        this.turn = next.catch(() => undefined);
+        return next;
+    }
+
+    // Saves a contact under a name in the wallet, from a DID or from an
+    // address `name@domain`. An address belongs to a DID only when its domain
+    // says so, which checkAddress asks over HTTPS (chapter 4).
+    async addContact(name: string, didOrAddress: string): Promise<string> {
+        let did = didOrAddress;
+        if (!did.startsWith('did:')) {
+            const found = await this.keymaster.checkAddress(did);
+            if (found.status !== 'claimed' || !found.did) {
+                throw new Error(`${didOrAddress} names no DID`);
+            }
+            did = found.did;
+        }
+        await this.keymaster.addAlias(name, did);
+        return did;
+    }
+
+    // Sends a message to one or more identities, named by DID or contact.
+    async send(to: string[], subject: string, body: string): Promise<string> {
+        const message = await this.keymaster.createDmail({ to, subject, body }, { controller: this.name });
+        await this.keymaster.sendDmail(message, { identity: this.name });
+        return message;
+    }
+
+    // Starts a group chat: a group of this identity's, whose members are the
+    // chat's members, its owner included. Only the owner can change it.
+    startChat(name: string, members: string[]): Promise<string> {
+        return this.inTurn(async () => {
+            const chat = await this.keymaster.createGroup(name, { controller: this.name });
+            for (const member of [this.did, ...members]) {
+                await this.keymaster.addGroupMember(chat, member);
+            }
+            return chat;
+        });
+    }
+
+    removeFromChat(chat: string, member: string): Promise<void> {
+        return this.inTurn(async () => {
+            await this.keymaster.removeGroupMember(chat, member);
+        });
+    }
+
+    // Sends a message to a group chat: one dmail to everyone in the group
+    // now, apart from the sender. A dmail cannot name a group, and naming the
+    // members at the time of sending is what keeps someone removed from the
+    // chat from receiving what is said after.
+    say(chat: string, body: string): Promise<string> {
+        return this.inTurn(async () => {
+            const group = await this.keymaster.getGroup(chat);
+            if (!group) {
+                throw new Error(`no chat ${chat}`);
+            }
+            if (!group.members.includes(this.did)) {
+                throw new Error('not in the chat');
+            }
+            return this.send(group.members.filter(member => member !== this.did), `chat ${chat}`, body);
+        });
+    }
+
+    // Collects what arrived since the last check and returns every message
+    // in the inbox, in the order the wallet filed them. A message waits on the node while the
+    // recipient is offline, and its notice for seven days.
+    async inbox(): Promise<{ did: string, from: string, chat?: string, body: string }[]> {
+        await this.keymaster.refreshNotices({ identity: this.name });
+        const dmail = await this.keymaster.listDmail({ identity: this.name });
+        const received = [];
+
+        for (const [did, item] of Object.entries(dmail)) {
+            if (!item.tags.includes('inbox')) {
+                continue;
+            }
+            // The author is whoever created the message: listDmail names the
+            // dmail's current controller, which a transfer could change.
+            const first = await this.keymaster.resolveDID(did, { versionSequence: 1 });
+            const from = first.didDocument?.controller ?? '';
+            // Anyone can write a chat's DID in a subject, so a message is
+            // shown in a chat only when its author is in the chat now, and
+            // otherwise as a message to this user alone.
+            const named = /^chat (did:\S+)$/.exec(item.message.subject)?.[1];
+            const chat = named && (await this.inChat(named, from)) ? named : undefined;
+            received.push({ did, from, chat, body: item.message.body });
+        }
+        return received;
+    }
+
+    private async inChat(chat: string, did: string): Promise<boolean> {
+        return !!(await this.keymaster.getGroup(chat))?.members.includes(did);
+    }
+}
+
+export default async function messaging({ newKeymaster, gatekeeper, log }: Book) {
+    const alice = await Messenger.create(await newKeymaster(), 'Alice');
+    const bob = await Messenger.create(await newKeymaster(), 'Bob');
+    const carolsWallet = await newKeymaster();
+    const carol = await Messenger.create(carolsWallet, 'Carol');
+    const names = new Map([[alice.did, 'Alice'], [bob.did, 'Bob'], [carol.did, 'Carol']]);
+    const show = async (who: Messenger) => (await who.inbox()).map(message =>
+        `${names.get(message.from)}${message.chat ? ' in the chat' : ''}: ${message.body}`);
+
+    // Alice saves Bob as a contact by his DID, and writes to him by name.
+    await alice.addContact('Bob', bob.did);
+    await alice.send(['Bob'], 'Saturday', 'Are you coming to the garden on Saturday?');
+
+    // Bob is offline. Alice starts a chat with Bob and Carol and says
+    // something there while he is away.
+    const chat = await alice.startChat('garden', [bob.did, carol.did]);
+    await alice.say(chat, 'The shed key is under the blue pot.');
+
+    // Bob comes back and finds both messages waiting.
+    log('Bob reads:', await show(bob));
+    await bob.say(chat, 'Thanks, I will bring the seedlings.');
+    log('Carol reads:', await show(carol));
+
+    // Alice removes Carol from the chat. What is said afterwards is sent to
+    // the members left, so Carol does not receive it.
+    await alice.removeFromChat(chat, carol.did);
+    const later = await bob.say(chat, 'Moving the hives on Friday.');
+    log('Alice reads:', await show(alice));
+    log('Carol reads:', await show(carol));
+
+    // Carol cannot read it either, even knowing its DID.
+    try {
+        await carolsWallet.getDmailMessage(later);
+        log('Carol reads the later message');
+    }
+    catch (error) {
+        log('Carol cannot read the later message:', (error as Error).message);
+    }
+
+    // What anyone reading the node sees of a message: its sender, and a
+    // notice that names its recipients. The words stay encrypted.
+    const doc = await gatekeeper.resolveDID(later);
+    log('Sender of the later message is Bob:', doc.didDocument?.controller === bob.did);
+    log('The chat\'s members are public:', ((await gatekeeper.resolveDID(chat)).didDocumentData as { group: { members: string[] } }).group.members.map(did => names.get(did)));
+}
+```
+
+*`12-messaging/messaging.ts`*
+
+Output:
+
+```text
+Bob reads: [
+  "Alice: Are you coming to the garden on Saturday?",
+  "Alice in the chat: The shed key is under the blue pot."
+]
+Carol reads: [
+  "Alice in the chat: The shed key is under the blue pot.",
+  "Bob in the chat: Thanks, I will bring the seedlings."
+]
+Alice reads: [
+  "Bob in the chat: Thanks, I will bring the seedlings.",
+  "Bob in the chat: Moving the hives on Friday."
+]
+Carol reads: [
+  "Alice in the chat: The shed key is under the blue pot.",
+  "Bob in the chat: Thanks, I will bring the seedlings."
+]
+Carol cannot read the later message: Keymaster: No access to vault
+Sender of the later message is Bob: true
+The chat's members are public: [
+  "Alice",
+  "Bob"
+]
+```
+
+A recipient who is offline finds their messages when the app next calls `refreshNotices`, which the app does when it starts and then from time to time. The dmail stays on the node for as long as its vault exists, but its notice expires after seven days and is shared between nodes on a best-effort basis, so a production app also lets a user ask a contact to send again, or the sender sends a new notice for a dmail that was not answered. Nothing tells the sender that a message arrived or was read; an app that shows that sends a receipt as another message.
+
+What the messenger keeps private, and from whom:
+
+- There is no app server, so nothing in between holds messages, contacts or keys. The wallet holds the user's keys and contacts, and backs them up as chapter 3 describes.
+- The node, and anyone who reads it, cannot read a message: its text and its list of recipients are encrypted to the vault's key, which only the sender and the recipients hold.
+- The node, and anyone who reads it, can see who wrote to whom and when: the dmail's controller is the sender, the notice names the recipients, and each version has a time. A group is a public asset, so a chat's members and owner are public too. An app that must hide who talks to whom from anyone reading a node can use DIDComm with `{ anoncrypt: true }` (chapter 7): then only the relay sees envelopes, and an envelope names the recipient's key and not the sender's, so the recipient learns who sent it only from what the message says.
+- There is no forward secrecy. A message is encrypted to keys derived from each user's recovery phrase, so anyone who obtains a user's phrase can read every message the user could read, past and future. A messenger that needs forward secrecy, as Signal provides, needs keys that change with each conversation, which dmail does not have.
+
+The example keeps the chat's DID in memory. A production app stores its users' chats and contacts in the wallet, as aliases, so that they survive a restart and travel with the wallet's backup.
 
 ## An agent that pays for an API
 
