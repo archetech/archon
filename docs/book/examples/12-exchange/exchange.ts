@@ -6,8 +6,9 @@ import type { Book } from '../book.js';
 // a Lightning payment (chapter 8), as the paid API does; the example passes
 // in a ledger so that it runs without a mint.
 export interface Payments {
-    // Takes the amount from the buyer, or throws and takes nothing.
-    take(from: string, amount: number): Promise<void>;
+    // Takes the amount from the buyer. 'refused' means nothing was taken; a
+    // throw means the outcome is not known, as after a timeout.
+    take(from: string, amount: number): Promise<'paid' | 'refused'>;
 }
 
 export interface Listing {
@@ -31,10 +32,14 @@ export class Exchange {
     // Challenges this exchange gave out and has not seen answered, with
     // whether each asks for an age credential.
     private readonly asked = new Map<string, { expires: number, ofAge: boolean }>();
-    // Items paid for and not yet delivered, with their buyers.
-    readonly owed = new Map<string, string>();
+    // Items owed and not yet transferred: to a buyer who paid, or back to a
+    // seller who withdrew.
+    private readonly owed = new Map<string, string>();
+    // Items whose payment has an unknown outcome, kept off sale until it is
+    // settled.
+    private readonly unsettled = new Map<string, { listing: Listing, buyer: string }>();
     // What the exchange owes each seller for what it sold.
-    readonly payouts = new Map<string, number>();
+    private readonly payouts = new Map<string, number>();
 
     private constructor(
         private readonly keymaster: Keymaster,
@@ -50,15 +55,32 @@ export class Exchange {
         return new Exchange(keymaster, gatekeeper, payments, age, await keymaster.createId(NAME));
     }
 
+    // Copies, so that a caller cannot change a listing.
     list(): Listing[] {
-        return [...this.listings.values()];
+        return [...this.listings.values()].map(listing => ({ ...listing }));
+    }
+
+    payoutOf(seller: string): number {
+        return this.payouts.get(seller) ?? 0;
+    }
+
+    owedCount(): number {
+        return this.owed.size;
+    }
+
+    unsettledCount(): number {
+        return this.unsettled.size;
     }
 
     // A challenge to answer before listing, withdrawing or buying. One for
     // an item for adults asks for a credential of the age schema from an
     // issuer the exchange trusts.
     async challenge(ofAge = false): Promise<string> {
-        const expires = Date.now() + LIFETIME;
+        const now = Date.now();
+        for (const [old, { expires }] of this.asked) {
+            if (expires <= now) this.asked.delete(old);
+        }
+        const expires = now + LIFETIME;
         const challenge = await this.keymaster.createChallenge(
             ofAge ? { credentials: [{ schema: this.age.schema, issuers: this.age.issuers }] } : {},
             { controller: NAME, validUntil: new Date(expires).toISOString() });
@@ -96,6 +118,9 @@ export class Exchange {
     // The seller has transferred the item to the exchange and lists it, with
     // an answer that shows they are the one who transferred it.
     async offer(item: string, price: number, adultsOnly: boolean, response: string): Promise<void> {
+        if (!Number.isSafeInteger(price) || price <= 0) {
+            throw new Error('a price is a whole number of sats above 0');
+        }
         const { responder } = await this.answer(response);
         const seller = await this.sellerOf(item);
         if (!seller || seller !== responder) {
@@ -114,8 +139,11 @@ export class Exchange {
         if (!listing || listing.seller !== responder) {
             throw new Error('not your listing');
         }
+        // The item is owed back to the seller from now on, and transferred
+        // as a sold item is, so a transfer that fails is tried again.
         this.listings.delete(item);
-        await this.keymaster.transferAsset(item, listing.seller);
+        this.owed.set(item, listing.seller);
+        await this.deliver(item);
     }
 
     // Sells an item to whoever answered the challenge. verifyResponse checks
@@ -145,12 +173,19 @@ export class Exchange {
         if (this.listings.get(item) !== listing) {
             throw new Error('not for sale');
         }
+        // Only a payment refused puts it back: one whose outcome is not known
+        // keeps it off sale until it is settled, so that it is not sold twice.
         this.listings.delete(item);
+        let outcome;
         try {
-            await this.payments.take(responder, listing.price);
+            outcome = await this.payments.take(responder, listing.price);
         } catch (error) {
-            this.listings.set(item, listing);
+            this.unsettled.set(item, { listing, buyer: responder });
             throw error;
+        }
+        if (outcome === 'refused') {
+            this.listings.set(item, listing);
+            throw new Error('payment refused');
         }
 
         // Paid: the item is owed to the buyer from now on, and the seller is
@@ -190,9 +225,10 @@ export default async function exchange({ keymaster, newKeymaster, gatekeeper, lo
         async take(from, amount) {
             const balance = balances.get(from) ?? 0;
             if (balance < amount) {
-                throw new Error('not enough funds');
+                return 'refused';
             }
             balances.set(from, balance - amount);
+            return 'paid';
         },
     };
     const market = await Exchange.create(keymaster, gatekeeper, payments, { schema, issuers: [issuer] });
@@ -274,5 +310,5 @@ export default async function exchange({ keymaster, newKeymaster, gatekeeper, lo
     await market.withdraw(vase, await carolsWallet.createResponse(await market.challenge()));
     log('The vase is held by:', names.get((await gatekeeper.resolveDID(vase)).didDocument?.controller ?? ''));
 
-    log('Owed to Carol:', market.payouts.get(carol), 'items owed to buyers:', market.owed.size);
+    log('Owed to Carol:', market.payoutOf(carol), 'items owed:', market.owedCount(), 'payments unsettled:', market.unsettledCount());
 }

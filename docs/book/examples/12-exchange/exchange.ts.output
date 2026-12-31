@@ -23,6 +23,6 @@ What her credential says: {
 Alice buys the wine: bought
 The wine is held by: Alice
 Bob lists the vase: the exchange does not hold this item for you
-Alice buys the vase: not enough funds - still listed: true
+Alice buys the vase: payment refused - still listed: true
 The vase is held by: Carol
-Owed to Carol: 100 items owed to buyers: 0
+Owed to Carol: 100 items owed: 0 payments unsettled: 0
