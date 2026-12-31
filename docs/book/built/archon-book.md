@@ -4169,14 +4169,14 @@ Match: false | Responder: none
 
 ### Changes that take several steps
 
-- **Order the steps so that a failure leaves the safer state.** Expelling a member removes them from the vault and rotates its key first, then takes them off the list and revokes their credential, so that a failure part way never leaves them able to read what is shared afterwards (chapter 12).
+- **Order the steps that withdraw access, and finish them after a failure.** Several Keymaster calls cannot be made one atomic change, so a failure part way leaves some done and some not. Expelling a member removes them from the vault and rotates its key first, then takes them off the list and revokes their credential (chapter 12). If a step fails, the expulsion is not finished: until the rotation succeeds the former member can read anything added to the vault, so an app shares nothing more and runs the expulsion again until it completes. The community's `expel` can be called again for this, because it forgets the member's credential only at the end, and removing someone who is already removed changes nothing.
 - **Take turns on anything that is read, changed and written back.** A vault, a group or a document is read and a new version written on top of the latest; two concurrent changes for one user or one asset can write over each other. Queue them (chapter 12).
 - **Rotate a vault's key after removing a member.** `removeVaultMember` leaves the old key in earlier versions of the vault, so a former member can read items added later until `rotateVaultKey` runs (chapter 6).
 
 ### Content from others
 
 - **Never serve stored bytes as a page of your own origin.** Anyone can store bytes on a node. An app that serves them from its own site never takes the content type from the caller, and sends `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox; default-src 'none'` with them, as the node's own routes do (`STORED_BYTES_HEADERS` in `@didcid/common/utils`). Otherwise a stored HTML file runs as a page of the app, with its cookies.
-- **Render text from others without HTML.** Text users write, such as a Markdown post, is rendered to elements, never as HTML; links are followed only to `https:`; and remote images are not loaded, because loading one tells its host who is reading. Memepool's renderer does this (`apps/memepool/src/Markdown.tsx`).
+- **Render text from others without HTML.** Text users write, such as a Markdown post, is rendered to elements, never as HTML; links to other sites are followed only to `https:`, and a link to a DID only within the app, as Memepool opens a mention's author page; and remote images are not loaded, because loading one tells its host who is reading. Memepool's renderer does this (`apps/memepool/src/Markdown.tsx`).
 - **Let the node limit what it reads.** `getText(cid, limit)` and `getData(cid, limit)` ask the node to stop reading at a lower limit than its own, and it refuses content larger than that, so content named by someone else cannot make the app read more than it wants (chapter 6).
 
 ### Agents
