@@ -227,6 +227,10 @@ Three complete apps, each built from earlier chapters' code, each a directory un
 - **A paid API** (`12-paid-api/`): sign-in with a DID, a Cashu payment request for each call, received and checked by the app (8), and the answer encrypted to the caller (6). Its test pays from a second wallet with the stack's mint. Stack.
 - **A publishing site** (`12-publishing/`): a small Memeplex client with its own DID that requests grants, publishes for its users and lists their publications from an indexer (9). Its test grants it from a second wallet, publishes, anchors what it published, and reads it back from an indexer in the same process. In-process.
 
+### 13. Security
+
+Added after the plan's steps (#2382). What an app should assume anyone can do on a node, and a list of what an app must get right, each pointing to the chapter that explains it. One in-process example, `13-security/claims.ts`: a name, a group membership and a transferred response, none of which is the named identity's doing.
+
 ## Steps
 
 Each step is one pull request.

@@ -18,6 +18,7 @@ This book walks a developer from an empty project to a working app on Archon. Ea
 - [10. Agents](10-agents.md): an AI agent's own identity, the MCP server and what an agent should not do.
 - [11. Running it in production](11-production.md): nodes, Drawbridge, Compose profiles, backups, monitoring and upgrades.
 - [12. Worked examples](12-worked-examples.md): a credential-gated community, a paid API and a publishing site.
+- [13. Security](13-security.md): what anyone can do on a node, and what an app must get right.
 
 ## Reading the examples
 
