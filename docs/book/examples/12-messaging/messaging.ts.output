@@ -1,0 +1,22 @@
+Bob reads: [
+  "Alice: Are you coming to the garden on Saturday?",
+  "Alice in the chat: The shed key is under the blue pot."
+]
+Carol reads: [
+  "Alice in the chat: The shed key is under the blue pot.",
+  "Bob in the chat: Thanks, I will bring the seedlings."
+]
+Alice reads: [
+  "Bob in the chat: Thanks, I will bring the seedlings.",
+  "Bob in the chat: Moving the hives on Friday."
+]
+Carol reads: [
+  "Alice in the chat: The shed key is under the blue pot.",
+  "Bob in the chat: Thanks, I will bring the seedlings."
+]
+Carol cannot read the later message: Keymaster: No access to vault
+Sender of the later message is Bob: true
+The chat's members are public: [
+  "Alice",
+  "Bob"
+]
