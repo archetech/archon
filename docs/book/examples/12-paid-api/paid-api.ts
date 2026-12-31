@@ -68,8 +68,13 @@ export async function startApi(keymaster: Keymaster) {
         res.json({ token });
     });
 
-    // Callers who paid for a forecast they have not received yet.
-    const owed = new Set<string>();
+    // How many forecasts each caller paid for and has not received. Kept in
+    // memory, so a restart forgets them; a real API stores them.
+    const owed = new Map<string, number>();
+    const owe = (did: string, change: number) => {
+        const count = (owed.get(did) ?? 0) + change;
+        if (count > 0) owed.set(did, count); else owed.delete(did);
+    };
 
     app.post('/forecast', async (req, res) => {
         const bearer = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
@@ -84,8 +89,10 @@ export async function startApi(keymaster: Keymaster) {
         // another payment.
         const answer = { place: req.body?.place, forecast: 'Light rain in the afternoon.' };
         if (owed.has(session.did)) {
-            res.json({ answer: await keymaster.encryptJSON(answer, session.did) });
-            owed.delete(session.did);
+            // Claimed before anything is awaited, so two requests cannot
+            // collect the same forecast.
+            owe(session.did, -1);
+            await answerOrOwe(res, answer, session.did);
             return;
         }
 
@@ -127,12 +134,20 @@ export async function startApi(keymaster: Keymaster) {
             return;
         }
 
-        // The caller has paid. If the answer cannot be made now, the API owes
-        // it, and the caller's next request collects it without paying again.
-        owed.add(session.did);
-        res.json({ answer: await keymaster.encryptJSON(answer, session.did) });
-        owed.delete(session.did);
+        await answerOrOwe(res, answer, session.did);
     });
+
+    // The caller has paid. If the answer cannot be made now, the API owes it,
+    // and the caller's next request collects it without paying again.
+    async function answerOrOwe(res: express.Response, answer: object, did: string) {
+        try {
+            res.json({ answer: await keymaster.encryptJSON(answer, did) });
+        }
+        catch {
+            owe(did, 1);
+            res.status(503).json({ error: 'paid, but the answer could not be made; ask again without paying' });
+        }
+    }
 
     const server = app.listen(0, '127.0.0.1');
     await new Promise(resolve => server.once('listening', resolve));

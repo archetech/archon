@@ -252,7 +252,7 @@ The example keeps its sessions, its pending challenges and the credential it iss
 
 The API signs its caller in once, with a challenge (chapter 4), and gives it a bearer token. Each call without payment is answered `402` with a Cashu payment request (chapter 8) for the price, single use and from the API's mint only. The caller reads the request, pays at most what it agreed to with `payCashuRequest`, and calls again with the token in a header.
 
-The API redeems the token with `receiveCashu` before it answers. Redeeming is the check: the mint refuses a token already spent, and Keymaster refuses one from a mint the API's wallet has not added. What reached the balance must cover the price, after any fee the mint takes for redeeming; ecash redeemed for a call that is then refused stays with the API. The answer goes back as an asset encrypted to the caller (chapter 6), so only the caller and the API can read it. Encrypting creates an asset on the node, which can fail after the token is redeemed, so the API records that it owes the caller a forecast until the answer is sent, and the caller's next request collects it without paying again. It does not encrypt before redeeming, because then every refused token would leave an asset on the node.
+The API redeems the token with `receiveCashu` before it answers. Redeeming is the check: the mint refuses a token already spent, and Keymaster refuses one from a mint the API's wallet has not added. What reached the balance must cover the price, after any fee the mint takes for redeeming; ecash redeemed for a call that is then refused stays with the API. The answer goes back as an asset encrypted to the caller (chapter 6), so only the caller and the API can read it. Encrypting creates an asset on the node, which can fail after the token is redeemed, so when that fails the API records that it owes the caller a forecast, and the caller's next request collects it without paying again. The example keeps that record in memory, so a restart forgets it; an API that keeps running stores it. It does not encrypt before redeeming, because then every refused token would leave an asset on the node.
 
 ```ts
 import { randomBytes } from 'node:crypto';
@@ -325,8 +325,13 @@ export async function startApi(keymaster: Keymaster) {
         res.json({ token });
     });
 
-    // Callers who paid for a forecast they have not received yet.
-    const owed = new Set<string>();
+    // How many forecasts each caller paid for and has not received. Kept in
+    // memory, so a restart forgets them; a real API stores them.
+    const owed = new Map<string, number>();
+    const owe = (did: string, change: number) => {
+        const count = (owed.get(did) ?? 0) + change;
+        if (count > 0) owed.set(did, count); else owed.delete(did);
+    };
 
     app.post('/forecast', async (req, res) => {
         const bearer = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
@@ -341,8 +346,10 @@ export async function startApi(keymaster: Keymaster) {
         // another payment.
         const answer = { place: req.body?.place, forecast: 'Light rain in the afternoon.' };
         if (owed.has(session.did)) {
-            res.json({ answer: await keymaster.encryptJSON(answer, session.did) });
-            owed.delete(session.did);
+            // Claimed before anything is awaited, so two requests cannot
+            // collect the same forecast.
+            owe(session.did, -1);
+            await answerOrOwe(res, answer, session.did);
             return;
         }
 
@@ -384,12 +391,20 @@ export async function startApi(keymaster: Keymaster) {
             return;
         }
 
-        // The caller has paid. If the answer cannot be made now, the API owes
-        // it, and the caller's next request collects it without paying again.
-        owed.add(session.did);
-        res.json({ answer: await keymaster.encryptJSON(answer, session.did) });
-        owed.delete(session.did);
+        await answerOrOwe(res, answer, session.did);
     });
+
+    // The caller has paid. If the answer cannot be made now, the API owes it,
+    // and the caller's next request collects it without paying again.
+    async function answerOrOwe(res: express.Response, answer: object, did: string) {
+        try {
+            res.json({ answer: await keymaster.encryptJSON(answer, did) });
+        }
+        catch {
+            owe(did, 1);
+            res.status(503).json({ error: 'paid, but the answer could not be made; ask again without paying' });
+        }
+    }
 
     const server = app.listen(0, '127.0.0.1');
     await new Promise(resolve => server.once('listening', resolve));
