@@ -84,14 +84,14 @@ export class Polls {
         return vaultDid;
     }
 
-    async getPoll(id: string): Promise<PollConfig | null> {
+    async getPoll(id: string, identity?: string): Promise<PollConfig | null> {
         const isVault = await this.keymaster.testVault(id);
         if (!isVault) {
             return null;
         }
 
         try {
-            const buffer = await this.keymaster.getVaultItem(id, PollItems.POLL);
+            const buffer = await this.keymaster.getVaultItem(id, PollItems.POLL, undefined, identity);
             if (!buffer) {
                 return null;
             }
@@ -436,8 +436,8 @@ export class Polls {
         return result;
     }
 
-    async updatePoll(ballot: string): Promise<boolean> {
-        const id = await this.keymaster.fetchIdInfo();
+    async updatePoll(ballot: string, identity?: string): Promise<boolean> {
+        const id = await this.keymaster.fetchIdInfo(identity);
 
         const didBallot = await this.keymaster.lookupDID(ballot);
         const docBallot = await this.keymaster.resolveDID(ballot);
@@ -445,7 +445,7 @@ export class Polls {
         let dataBallot: { poll: string; vote: number };
 
         try {
-            dataBallot = await this.keymaster.decryptJSON(didBallot) as { poll: string; vote: number };
+            dataBallot = await this.keymaster.decryptJSON(didBallot, identity) as { poll: string; vote: number };
 
             if (!dataBallot.poll || dataBallot.vote === undefined) {
                 throw new InvalidParameterError('ballot');
@@ -458,7 +458,7 @@ export class Polls {
         const didPoll = dataBallot.poll;
         const docPoll = await this.keymaster.resolveDID(didPoll);
         const didOwner = docPoll.didDocument!.controller!;
-        const config = await this.keymaster.getPoll(didPoll);
+        const config = await this.keymaster.getPoll(didPoll, identity);
 
         if (!config) {
             throw new KeymasterError('Cannot find poll related to ballot');
@@ -471,7 +471,7 @@ export class Polls {
         // Check voter is a vault member
         const vault = await this.keymaster.getVault(didPoll);
         const voterBallotKey = this.generateBallotKey(vault, didVoter);
-        const members = await this.keymaster.listVaultMembers(didPoll);
+        const members = await this.keymaster.listVaultMembers(didPoll, identity);
         const isMember = !!members[didVoter] || didVoter === id.did;
 
         if (!isMember) {
@@ -493,7 +493,7 @@ export class Polls {
 
         // Store ballot DID as vault item keyed by voter's ballot key
         const buffer = Buffer.from(didBallot, 'utf-8');
-        await this.keymaster.addVaultItem(didPoll, voterBallotKey, buffer);
+        await this.keymaster.addVaultItem(didPoll, voterBallotKey, buffer, identity);
 
         return true;
     }
@@ -556,10 +556,10 @@ export class Polls {
         return this.internals.generateSaltedId(vault, memberDID).slice(0, this.internals.maxAliasLength);
     }
 
-    async isBallot(ballotDid: string): Promise<boolean> {
+    async isBallot(ballotDid: string, identity?: string): Promise<boolean> {
         let payload: any;
         try {
-            payload = await this.keymaster.decryptJSON(ballotDid);
+            payload = await this.keymaster.decryptJSON(ballotDid, identity);
         } catch {
             return false;
         }

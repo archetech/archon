@@ -1,6 +1,7 @@
 import { readFileSync } from 'fs';
 import { jest } from '@jest/globals';
 import express from 'express';
+import KeymasterClient from '@didcid/clients/keymaster';
 import request from 'supertest';
 import { InvalidParameterError, LightningNotConfiguredError, LightningStateError, MemeplexUnavailableError, UnknownIDError } from '@didcid/common/errors';
 
@@ -1100,5 +1101,62 @@ describe('the JSON limit of the Memeplex object routes', () => {
         const response = await request(mount()).post('/api/v1/memeplex/objects').send(bodyOfSize(memeplexLimit(defaultConfig)));
 
         expect(response.status).toBe(413);
+    });
+});
+
+// The client's requests go through the real routers to the Keymaster method,
+// so this shows what is actually sent, not what a mock of the client expects.
+describe('keymaster routes for an identity named in place of the current one', () => {
+    let server: import('http').Server;
+    let client: KeymasterClient;
+    let keymaster: any;
+
+    beforeAll(async () => {
+        const mounted = mount();
+        keymaster = mounted.keymaster;
+        const outer = express();
+        outer.use('/api/v1', mounted.app);
+        server = outer.listen(0, '127.0.0.1');
+        await new Promise(resolve => server.once('listening', resolve));
+        const { port } = server.address() as import('net').AddressInfo;
+        client = await KeymasterClient.create({ url: `http://127.0.0.1:${port}` });
+    });
+
+    afterAll(async () => {
+        await new Promise(resolve => server.close(resolve));
+    });
+
+    const vc = { credentialSubject: { id: 'did:cid:subject' } } as any;
+
+    it.each([
+        ['bindCredential', () => client.bindCredential('did:cid:subject', { claims: { a: 1 }, identity: 'Herald' }), ['did:cid:subject', { claims: { a: 1 }, identity: 'Herald' }]],
+        ['issueCredential', () => client.issueCredential(vc, { controller: 'Herald' }), [vc, { controller: 'Herald' }]],
+        ['getCredential', () => client.getCredential('did:cid:cred', { identity: 'Herald' }), ['did:cid:cred', { identity: 'Herald' }]],
+        ['getCredential', () => client.getCredential('did:cid:cred'), ['did:cid:cred', {}]],
+        ['updateCredential', () => client.updateCredential('did:cid:cred', vc, { identity: 'Herald' }), ['did:cid:cred', vc, { identity: 'Herald' }]],
+        ['updateCredential', () => client.updateCredential('did:cid:cred', vc), ['did:cid:cred', vc, {}]],
+        ['createDmail', () => client.createDmail({ to: ['did:cid:bob'], cc: [], subject: 's', body: 'b' }, { registry: 'hyperswarm', controller: 'Herald' }), [{ to: ['did:cid:bob'], cc: [], subject: 's', body: 'b' }, { registry: 'hyperswarm', controller: 'Herald' }]],
+        ['addDmailAttachment', () => client.addDmailAttachment('did:cid:dmail', 'a.txt', Buffer.from('a'), { identity: 'Herald' }), ['did:cid:dmail', 'a.txt', Buffer.from('a'), { identity: 'Herald' }]],
+        ['addDmailAttachment', () => client.addDmailAttachment('did:cid:dmail', 'a.txt', Buffer.from('a')), ['did:cid:dmail', 'a.txt', Buffer.from('a'), {}]],
+        ['sendDmail', () => client.sendDmail('did:cid:dmail', { identity: 'Herald' }), ['did:cid:dmail', { identity: 'Herald' }]],
+        ['sendDmail', () => client.sendDmail('did:cid:dmail'), ['did:cid:dmail', {}]],
+        ['listDmail', () => client.listDmail({ identity: 'Herald' }), [{ identity: 'Herald' }]],
+        ['listDmail', () => client.listDmail(), [{}]],
+        ['fileDmail', () => client.fileDmail('did:cid:dmail', ['inbox'], { identity: 'Herald' }), ['did:cid:dmail', ['inbox'], { identity: 'Herald' }]],
+        ['fileDmail', () => client.fileDmail('did:cid:dmail', ['inbox']), ['did:cid:dmail', ['inbox'], {}]],
+        ['refreshNotices', () => client.refreshNotices({ identity: 'Herald' }), [{ identity: 'Herald' }]],
+        ['refreshNotices', () => client.refreshNotices(), [{}]],
+    ] as Array<[string, () => Promise<unknown>, unknown[]]>)('%s passes the identity it is given', async (name, call, args) => {
+        keymaster[name].mockClear();
+        await call();
+        expect(keymaster[name]).toHaveBeenCalledWith(...args);
+    });
+
+    it('passes a repeated identity in a query on, so that it is refused', async () => {
+        const { app, keymaster: km } = mount();
+        await request(app).get('/dmail?identity=a&identity=b').expect(200);
+        expect(km.listDmail).toHaveBeenCalledWith({ identity: ['a', 'b'] });
+        await request(app).get('/credentials/held/did:cid:cred?identity=a&identity=b').expect(200);
+        expect(km.getCredential).toHaveBeenCalledWith('did:cid:cred', { identity: ['a', 'b'] });
     });
 });

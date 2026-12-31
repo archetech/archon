@@ -120,7 +120,21 @@ export function createNoticeRouter(options: CreateKeymasterRouterOptions): expre
      * /notices/refresh:
      *   post:
      *     summary: Refresh all notices.
-     *     description: Refreshes the state of all notice assets, updating any that have changed.
+     *     description: >
+     *       Finds the notices sent to the current identity, or to the identity named, imports the ones not imported
+     *       yet, and removes those that no longer resolve.
+     *     requestBody:
+     *       required: false
+     *       content:
+     *         application/json:
+     *           schema:
+     *             type: object
+     *             properties:
+     *               identity:
+     *                 type: string
+     *                 description: >
+     *                   The name or DID of the identity in the wallet to act as. Defaults to the current identity, and naming
+     *                   one does not change it.
      *     responses:
      *       200:
      *         description: Indicates whether the refresh operation was successful.
@@ -144,7 +158,8 @@ export function createNoticeRouter(options: CreateKeymasterRouterOptions): expre
      */
     router.post('/notices/refresh', async (req, res) => {
         try {
-            const ok = await getKeymaster().refreshNotices();
+            const identity = req.body?.identity;
+            const ok = await getKeymaster().refreshNotices(identity === undefined ? {} : { identity });
             res.json({ ok });
         } catch (error: any) {
             sendError(res, error);

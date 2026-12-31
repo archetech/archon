@@ -10,15 +10,17 @@ export function createDmailRouter(options: CreateKeymasterRouterOptions): expres
      * @swagger
      * /dmail:
      *   get:
-     *     summary: List all Dmail messages for the current or specified owner.
-     *     description: Returns a mapping of Dmail DIDs to Dmail item objects for the current wallet or for the specified owner.
+     *     summary: List the Dmail messages of the current identity or of the identity named.
+     *     description: Returns a mapping of Dmail DIDs to Dmail item objects.
      *     parameters:
      *       - in: query
-     *         name: owner
+     *         name: identity
      *         required: false
      *         schema:
      *           type: string
-     *         description: The name or DID of the owner whose Dmail messages should be listed.
+     *         description: >
+     *           The name or DID of the identity in the wallet to act as. Defaults to the current identity, and naming
+     *           one does not change it.
      *     responses:
      *       200:
      *         description: A mapping of Dmail DIDs to Dmail item objects.
@@ -41,7 +43,9 @@ export function createDmailRouter(options: CreateKeymasterRouterOptions): expres
      */
     router.get('/dmail', async (req, res) => {
         try {
-            const dmail = await getKeymaster().listDmail();
+            const { identity } = req.query;
+            // A repeated value is passed on, so that it is refused rather than ignored.
+            const dmail = await getKeymaster().listDmail(identity === undefined ? {} : { identity: identity as string });
             res.json({ dmail });
         } catch (error: any) {
             sendError(res, error);
@@ -70,7 +74,10 @@ export function createDmailRouter(options: CreateKeymasterRouterOptions): expres
      *                   body: "This is a test Dmail message."
      *               options:
      *                 type: object
-     *                 description: Additional creation options (e.g., registry, validUntil).
+     *                 description: >
+     *                   Additional creation options (e.g., registry, validUntil). `controller` names the identity in
+     *                   the wallet that sends the message, by name or DID; it defaults to the current identity, and
+     *                   naming one does not change it.
      *     responses:
      *       200:
      *         description: The DID of the newly created Dmail message.
@@ -295,6 +302,18 @@ export function createDmailRouter(options: CreateKeymasterRouterOptions): expres
      *         schema:
      *           type: string
      *         description: The DID of the Dmail message to send.
+     *     requestBody:
+     *       required: false
+     *       content:
+     *         application/json:
+     *           schema:
+     *             type: object
+     *             properties:
+     *               identity:
+     *                 type: string
+     *                 description: >
+     *                   The name or DID of the identity in the wallet to act as. Defaults to the current identity, and naming
+     *                   one does not change it.
      *     responses:
      *       200:
      *         description: The DID of the notice created for the sent Dmail message.
@@ -318,7 +337,8 @@ export function createDmailRouter(options: CreateKeymasterRouterOptions): expres
      */
     router.post('/dmail/:id/send', async (req, res) => {
         try {
-            const did = await getKeymaster().sendDmail(req.params.id);
+            const identity = req.body?.identity;
+            const did = await getKeymaster().sendDmail(req.params.id, identity === undefined ? {} : { identity });
             res.json({ did });
         } catch (error: any) {
             sendError(res, error);
@@ -351,6 +371,11 @@ export function createDmailRouter(options: CreateKeymasterRouterOptions): expres
      *                 items:
      *                   type: string
      *                 description: The new tags to assign to the Dmail message (e.g., ["inbox"], ["archived"], ["deleted"]).
+     *               identity:
+     *                 type: string
+     *                 description: >
+     *                   The name or DID of the identity in the wallet to act as. Defaults to the current identity, and naming
+     *                   one does not change it.
      *             required:
      *               - tags
      *     responses:
@@ -375,8 +400,8 @@ export function createDmailRouter(options: CreateKeymasterRouterOptions): expres
      */
     router.post('/dmail/:id/file', async (req, res) => {
         try {
-            const { tags } = req.body;
-            const ok = await getKeymaster().fileDmail(req.params.id, tags);
+            const { tags, identity } = req.body;
+            const ok = await getKeymaster().fileDmail(req.params.id, tags, identity === undefined ? {} : { identity });
             res.json({ ok });
         } catch (error: any) {
             sendError(res, error);
@@ -446,7 +471,8 @@ export function createDmailRouter(options: CreateKeymasterRouterOptions): expres
      *         schema:
      *           type: string
      *         description: >
-     *           A JSON string containing additional options, including the attachment name.
+     *           A JSON string containing additional options: the attachment name, and optionally `identity`,
+     *           the name or DID of the identity in the wallet to act as in place of the current identity.
      *           Example: {"name":"myfile.txt"}
      *     requestBody:
      *       required: true
@@ -480,8 +506,8 @@ export function createDmailRouter(options: CreateKeymasterRouterOptions): expres
             const data = req.body;
             const headers = req.headers;
             const options = typeof headers['x-options'] === 'string' ? JSON.parse(headers['x-options']) : {};
-            const { name } = options;
-            const ok = await getKeymaster().addDmailAttachment(dmailId, name, data);
+            const { name, identity } = options;
+            const ok = await getKeymaster().addDmailAttachment(dmailId, name, data, identity === undefined ? {} : { identity });
             res.json({ ok });
         } catch (error: any) {
             sendError(res, error);

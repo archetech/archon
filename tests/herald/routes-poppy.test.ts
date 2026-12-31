@@ -345,7 +345,10 @@ describe('Herald accounts behind the Personal Agent Protocol', () => {
             expect(users[CAROL]).toMatchObject({ name: 'carol', credentialDid: 'did:cid:issued-credential' });
             expect(keymaster.bindCredential).toHaveBeenCalledWith(CAROL, expect.objectContaining({
                 claims: { name: 'carol@archon.test' },
+                identity: 'name-service',
             }));
+            expect(keymaster.issueCredential).toHaveBeenCalledWith(expect.anything(), { controller: 'name-service' });
+            expect(keymaster.setCurrentId).not.toHaveBeenCalled();
         });
 
         it('deletes the name and revokes its credential', async () => {
@@ -358,6 +361,7 @@ describe('Herald accounts behind the Personal Agent Protocol', () => {
             expect(deleted.status).toBe(200);
             expect(deleted.body).toEqual({ ok: true, message: "name 'alice' deleted and credential revoked" });
             expect(keymaster.revokeCredential).toHaveBeenCalledWith('did:cid:cred');
+            expect(keymaster.setCurrentId).not.toHaveBeenCalled();
             expect(users[ALICE].name).toBeUndefined();
             expect(users[ALICE].credentialDid).toBeUndefined();
 

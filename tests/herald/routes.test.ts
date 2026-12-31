@@ -669,7 +669,9 @@ describe('herald stateless name assignment', () => {
             .send({ name: 'newname' });
 
         expect(response.status).toBe(200);
-        expect(keymaster.updateCredential).toHaveBeenCalledWith('did:cid:cred', expect.anything());
+        expect(keymaster.updateCredential).toHaveBeenCalledWith('did:cid:cred', expect.anything(), { identity: 'name-service' });
+        expect(keymaster.getCredential).toHaveBeenCalledWith('did:cid:cred', { identity: 'name-service' });
+        expect(keymaster.setCurrentId).not.toHaveBeenCalled();
         expect(keymaster.issueCredential).not.toHaveBeenCalled();
     });
 
@@ -810,7 +812,7 @@ describe('herald inbound email webhook', () => {
                 reference: 'did:cid:orig',
                 subject: expect.stringContaining('bob@ext.test'),
             }),
-            { registry: 'hyperswarm' },
+            { registry: 'hyperswarm', controller: 'name-service' },
         );
         expect(eb.storeEmailMapping).toHaveBeenCalled();
     });
@@ -853,7 +855,7 @@ describe('herald inbound email webhook', () => {
         expect(response.body).toMatchObject({ ok: true, action: 'delivered' });
         expect(keymaster.createDmail).toHaveBeenCalledWith(
             expect.objectContaining({ to: ['did:cid:alice'] }),
-            { registry: 'hyperswarm' },
+            { registry: 'hyperswarm', controller: 'name-service' },
         );
     });
 
@@ -1740,7 +1742,10 @@ describe('dmail poll loop', () => {
             fromEmail: 'alice@archon.test',
             dmailDid: 'did:cid:d1',
         }));
-        expect(keymaster.fileDmail).toHaveBeenCalledWith('did:cid:d1', ['inbox']);
+        expect(keymaster.fileDmail).toHaveBeenCalledWith('did:cid:d1', ['inbox'], { identity: 'name-service' });
+        expect(keymaster.refreshNotices).toHaveBeenCalledWith({ identity: 'name-service' });
+        expect(keymaster.listDmail).toHaveBeenCalledWith({ identity: 'name-service' });
+        expect(keymaster.setCurrentId).not.toHaveBeenCalled();
     });
 
     it('falls back to a generic sender when the DID has no named user', async () => {
@@ -2069,7 +2074,7 @@ describe('inbound email fallbacks', () => {
 
         expect(km.createDmail).toHaveBeenCalledWith(
             expect.objectContaining({ subject: expect.stringContaining('Weird Header') }),
-            { registry: 'hyperswarm' },
+            { registry: 'hyperswarm', controller: 'name-service' },
         );
     });
 
@@ -2084,7 +2089,7 @@ describe('inbound email fallbacks', () => {
 
         expect(km.createDmail).toHaveBeenCalledWith(
             expect.objectContaining({ body: '(no text content)' }),
-            { registry: 'hyperswarm' },
+            { registry: 'hyperswarm', controller: 'name-service' },
         );
     });
 
@@ -2109,7 +2114,7 @@ describe('inbound email fallbacks', () => {
                 body: '(no text content)',
                 reference: 'did:cid:orig',
             }),
-            { registry: 'hyperswarm' },
+            { registry: 'hyperswarm', controller: 'name-service' },
         );
     });
 });
