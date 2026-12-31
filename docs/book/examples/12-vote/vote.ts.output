@@ -1,0 +1,14 @@
+Mallory votes: refused (Invalid parameter: pollId)
+Erin sees, before she has voted: [
+  "Alice for Alice",
+  "Bob for Bob",
+  "Carol for Alice"
+]
+Votes: {
+  "eligible": 4,
+  "received": 3,
+  "pending": 1
+} final: false
+After Erin votes, final: true
+Alice reads the result: spoil: 0, Alice: 3, Bob: 1
+Alice reads who voted how: false

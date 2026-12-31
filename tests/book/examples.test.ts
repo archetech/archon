@@ -111,9 +111,13 @@ describe('the book', () => {
     });
 });
 
+// An example that makes many encrypted writes, such as a poll with several
+// voters, takes seconds in process, near Jest's default 5-second limit.
+const EXAMPLE_TIMEOUT_MS = 30_000;
+
 describe.each(run)('example %s', (example) => {
     it('prints the recorded output', async () => {
         const { gatekeeper, newKeymaster } = newNode();
         expectRecorded(example, await runExample(example, newKeymaster, gatekeeper));
-    });
+    }, EXAMPLE_TIMEOUT_MS);
 });
