@@ -307,14 +307,15 @@ export function createHeraldRoutes(ctx: HeraldContext): {
             return;
         }
 
-        await ctx.keymaster.setCurrentId(SERVICE_NAME);
-
+        // Herald names its identity in each call and never changes the
+        // Keymaster's current identity, which other callers of a shared
+        // Keymaster rely on.
         if (user.credentialDid) {
-            const vc: any = await ctx.keymaster.getCredential(user.credentialDid);
+            const vc: any = await ctx.keymaster.getCredential(user.credentialDid, { identity: SERVICE_NAME });
             if (!vc) throw new Error('Failed to fetch existing credential');
             vc.credentialSubject.name = `${trimmedName}@${SERVICE_DOMAIN}`;
             vc.validFrom = new Date().toISOString();
-            const updated = await ctx.keymaster.updateCredential(user.credentialDid, vc);
+            const updated = await ctx.keymaster.updateCredential(user.credentialDid, vc, { identity: SERVICE_NAME });
             if (!updated) throw new Error('Failed to update credential');
             user.credentialIssuedAt = new Date().toISOString();
             console.log(`Updated credential ${user.credentialDid} for ${trimmedName}`);
@@ -322,9 +323,10 @@ export function createHeraldRoutes(ctx: HeraldContext): {
             const boundCredential = await ctx.keymaster.bindCredential(did, {
                 schema: MEMBERSHIP_SCHEMA_DID,
                 validFrom: new Date().toISOString(),
-                claims: { name: `${trimmedName}@${SERVICE_DOMAIN}` }
+                claims: { name: `${trimmedName}@${SERVICE_DOMAIN}` },
+                identity: SERVICE_NAME,
             });
-            const credentialDid = await ctx.keymaster.issueCredential(boundCredential);
+            const credentialDid = await ctx.keymaster.issueCredential(boundCredential, { controller: SERVICE_NAME });
             user.credentialDid = credentialDid;
             user.credentialIssuedAt = new Date().toISOString();
             console.log(`Issued new credential ${credentialDid} for ${trimmedName}`);
@@ -335,7 +337,7 @@ export function createHeraldRoutes(ctx: HeraldContext): {
         if (user.credentialDid) {
             // A failure propagates so the caller keeps the name and this
             // record of the credential, and the delete can be retried.
-            await ctx.keymaster.setCurrentId(SERVICE_NAME);
+            // Revoking signs as the credential's controller, Herald.
             await ctx.keymaster.revokeCredential(user.credentialDid);
             console.log(`Revoked credential ${user.credentialDid} for ${name}`);
             delete user.credentialDid;
@@ -383,7 +385,7 @@ export function createHeraldRoutes(ctx: HeraldContext): {
 
         let credential = null;
         if (user.credentialDid) {
-            credential = await ctx.keymaster.getCredential(user.credentialDid);
+            credential = await ctx.keymaster.getCredential(user.credentialDid, { identity: SERVICE_NAME });
         }
 
         return {
@@ -642,7 +644,7 @@ export function createHeraldRoutes(ctx: HeraldContext): {
                     body: {
                         credentialDid: user.credentialDid,
                         credentialIssuedAt: user.credentialIssuedAt,
-                        credential: await ctx.keymaster.getCredential(user.credentialDid),
+                        credential: await ctx.keymaster.getCredential(user.credentialDid, { identity: SERVICE_NAME }),
                     },
                 };
             },
@@ -833,7 +835,7 @@ export function createHeraldRoutes(ctx: HeraldContext): {
         const names = ctx.emailBridge!.attachmentNames(list.map(file => file.originalname));
         for (const [index, file] of list.entries()) {
             try {
-                if (!await ctx.keymaster.addDmailAttachment(dmailDid, names[index], file.buffer)) {
+                if (!await ctx.keymaster.addDmailAttachment(dmailDid, names[index], file.buffer, { identity: SERVICE_NAME })) {
                     console.warn(`Inbound email attachment ${file.fieldname} not added to ${dmailDid}`);
                 }
             } catch (error) {
@@ -870,7 +872,6 @@ export function createHeraldRoutes(ctx: HeraldContext): {
 
                 // Reply to an outbound email: create dmail to original sender
                 const replyFromEmail = emailBridge.extractEmailAddress(email.from) || email.from;
-                await ctx.keymaster.setCurrentId(SERVICE_NAME);
                 const dmailMessage = {
                     to: [tokenData.senderDid],
                     cc: [] as string[],
@@ -878,9 +879,9 @@ export function createHeraldRoutes(ctx: HeraldContext): {
                     body: email.text || '(no text content)',
                     reference: tokenData.originalDmailDid,
                 };
-                const dmailDid = await ctx.keymaster.createDmail(dmailMessage, { registry: 'hyperswarm' });
+                const dmailDid = await ctx.keymaster.createDmail(dmailMessage, { registry: 'hyperswarm', controller: SERVICE_NAME });
                 await attachInboundFiles(dmailDid, req.files);
-                const noticeDid = await ctx.keymaster.sendDmail(dmailDid);
+                const noticeDid = await ctx.keymaster.sendDmail(dmailDid, { identity: SERVICE_NAME });
 
                 await emailBridge.storeEmailMapping(dmailDid, replyFromEmail, tokenData.senderDid);
                 console.log(`Inbound email from ${email.from} → dmail ${dmailDid} to ${tokenData.senderDid} (notice: ${noticeDid})`);
@@ -905,16 +906,15 @@ export function createHeraldRoutes(ctx: HeraldContext): {
 
             // Unsolicited inbound: create dmail from Herald to the named recipient
             const senderEmail = emailBridge.extractEmailAddress(email.from) || email.from;
-            await ctx.keymaster.setCurrentId(SERVICE_NAME);
             const dmailMessage = {
                 to: [recipientDid],
                 cc: [] as string[],
                 subject: `[email from ${senderEmail}] ${email.subject}`,
                 body: email.text || '(no text content)',
             };
-            const dmailDid = await ctx.keymaster.createDmail(dmailMessage, { registry: 'hyperswarm' });
+            const dmailDid = await ctx.keymaster.createDmail(dmailMessage, { registry: 'hyperswarm', controller: SERVICE_NAME });
             await attachInboundFiles(dmailDid, req.files);
-            const noticeDid = await ctx.keymaster.sendDmail(dmailDid);
+            const noticeDid = await ctx.keymaster.sendDmail(dmailDid, { identity: SERVICE_NAME });
 
             await emailBridge.storeEmailMapping(dmailDid, senderEmail, recipientDid);
             console.log(`Inbound email from ${email.from} → dmail ${dmailDid} to ${recipientName} (${recipientDid}) (notice: ${noticeDid})`);
@@ -1443,7 +1443,7 @@ export function createHeraldRoutes(ctx: HeraldContext): {
             }
 
             // Fetch the credential
-            const credential = await ctx.keymaster.getCredential(user.credentialDid);
+            const credential = await ctx.keymaster.getCredential(user.credentialDid, { identity: SERVICE_NAME });
 
             res.json({
                 hasCredential: true,
@@ -1769,10 +1769,9 @@ export function createHeraldRoutes(ctx: HeraldContext): {
         if (!ctx.emailBridge?.isConfigured()) return;
 
         try {
-            await ctx.keymaster.setCurrentId(SERVICE_NAME);
-            await ctx.keymaster.refreshNotices();
+            await ctx.keymaster.refreshNotices({ identity: SERVICE_NAME });
 
-            const dmails = await ctx.keymaster.listDmail();
+            const dmails = await ctx.keymaster.listDmail({ identity: SERVICE_NAME });
             for (const [dmailDid, item] of Object.entries(dmails)) {
                 if (!item.tags.includes('unread')) continue;
 
@@ -1809,7 +1808,7 @@ export function createHeraldRoutes(ctx: HeraldContext): {
                             dmailDid,
                             fromEmail,
                         });
-                        await ctx.keymaster.fileDmail(dmailDid, ['inbox']);
+                        await ctx.keymaster.fileDmail(dmailDid, ['inbox'], { identity: SERVICE_NAME });
                         console.log(`Forwarded reply dmail ${dmailDid} from ${senderName} to ${mapping.emailAddress}`);
                         continue;
                     }
@@ -1831,7 +1830,7 @@ export function createHeraldRoutes(ctx: HeraldContext): {
                             dmailDid,
                             fromEmail,
                         });
-                        await ctx.keymaster.fileDmail(dmailDid, ['inbox']);
+                        await ctx.keymaster.fileDmail(dmailDid, ['inbox'], { identity: SERVICE_NAME });
                         console.log(`Composed email from ${senderName} to ${toEmail}: ${realSubject}`);
                         continue;
                     }

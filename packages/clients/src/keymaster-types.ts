@@ -212,6 +212,21 @@ export interface VerifiableCredential {
     proof?: CredentialProof | CredentialProof[];
 }
 
+// The wallet identity, by name or DID, that a method acts as in place of the
+// current identity, which every caller of a shared Keymaster shares.
+export interface IdentityOptions {
+    identity?: string;
+}
+
+export interface BindCredentialOptions extends IdentityOptions {
+    schema?: string;
+    validFrom?: string;
+    validUntil?: string;
+    claims?: Record<string, unknown>;
+    types?: string[];
+}
+
+// `controller` names the identity that issues the credential.
 export interface IssueCredentialsOptions extends EncryptOptions {
     schema?: string;
     subject?: string;
@@ -1093,21 +1108,15 @@ export interface KeymasterInterface {
     testAgent(did: string): Promise<boolean>;
 
     // Credentials
-    bindCredential(subject: string, options?: {
-        schema?: string;
-        validFrom?: string;
-        validUntil?: string;
-        claims?: Record<string, unknown>;
-        types?: string[];
-    }): Promise<VerifiableCredential>;
+    bindCredential(subject: string, options?: BindCredentialOptions): Promise<VerifiableCredential>;
 
     issueCredential(credential: Partial<VerifiableCredential>, options?: IssueCredentialsOptions): Promise<string>;
     sendCredential(did: string, options?: CreateAssetOptions): Promise<string | null>;
-    updateCredential(did: string, credential: VerifiableCredential): Promise<boolean>;
+    updateCredential(did: string, credential: VerifiableCredential, options?: IdentityOptions): Promise<boolean>;
     revokeCredential(did: string): Promise<boolean>;
     listIssued(issuer?: string): Promise<string[]>;
     acceptCredential(did: string): Promise<boolean>;
-    getCredential(did: string): Promise<VerifiableCredential | null>;
+    getCredential(did: string, options?: IdentityOptions): Promise<VerifiableCredential | null>;
     removeCredential(did: string): Promise<boolean>;
     listCredentials(id?: string): Promise<string[]>;
     publishCredential(did: string, options?: { reveal?: boolean }): Promise<VerifiableCredential | boolean>;
@@ -1165,13 +1174,13 @@ export interface KeymasterInterface {
     // Dmail
     createDmail(message: DmailMessage, options?: CreateAssetOptions): Promise<string>;
     updateDmail(did: string, message: DmailMessage): Promise<boolean>;
-    fileDmail(did: string, tags: string[]): Promise<boolean>
+    fileDmail(did: string, tags: string[], options?: IdentityOptions): Promise<boolean>
     removeDmail(did: string): Promise<boolean>;
     importDmail(did: string): Promise<boolean>;
     getDmailMessage(did: string, options?: ResolveDIDOptions): Promise<DmailMessage | null>;
-    listDmail(): Promise<Record<string, DmailItem>>;
-    sendDmail(did: string): Promise<string | null>;
-    addDmailAttachment(did: string, name: string, buffer: Buffer): Promise<boolean>;
+    listDmail(options?: IdentityOptions): Promise<Record<string, DmailItem>>;
+    sendDmail(did: string, options?: IdentityOptions): Promise<string | null>;
+    addDmailAttachment(did: string, name: string, buffer: Buffer, options?: IdentityOptions): Promise<boolean>;
     removeDmailAttachment(did: string, name: string): Promise<boolean>;
     listDmailAttachments(did: string, options?: ResolveDIDOptions): Promise<Record<string, any>>;
     getDmailAttachment(did: string, name: string): Promise<Buffer | null>;
@@ -1179,5 +1188,5 @@ export interface KeymasterInterface {
     // Notices
     createNotice(message: NoticeMessage, options: CreateAssetOptions): Promise<string>;
     updateNotice(did: string, message: NoticeMessage): Promise<boolean>;
-    refreshNotices(): Promise<boolean>;
+    refreshNotices(options?: IdentityOptions): Promise<boolean>;
 }

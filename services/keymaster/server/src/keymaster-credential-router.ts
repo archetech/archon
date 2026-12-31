@@ -44,6 +44,11 @@ export function createCredentialRouter(options: CreateKeymasterRouterOptions): e
      *                     type: string
      *                     format: date-time
      *                     description: The date/time the credential expires. Omit for an open-ended credential.
+     *                   identity:
+     *                     type: string
+     *                     description: >
+     *                       The name or DID of the identity in the wallet to act as. Defaults to the current identity, and naming
+     *                       one does not change it.
      *     responses:
      *       200:
      *         description: The prepared credential object.
@@ -170,6 +175,14 @@ export function createCredentialRouter(options: CreateKeymasterRouterOptions): e
      *         schema:
      *           type: string
      *         description: The credential DID to retrieve.
+     *       - in: query
+     *         name: identity
+     *         required: false
+     *         schema:
+     *           type: string
+     *         description: >
+     *           The name or DID of the identity in the wallet to act as. Defaults to the current identity, and naming
+     *           one does not change it.
      *     responses:
      *       200:
      *         description: The decrypted credential.
@@ -193,7 +206,9 @@ export function createCredentialRouter(options: CreateKeymasterRouterOptions): e
      */
     router.get('/credentials/held/:did', async (req, res) => {
         try {
-            const credential = await getKeymaster().getCredential(req.params.did);
+            const { identity } = req.query;
+            // A repeated value is passed on, so that it is refused rather than ignored.
+            const credential = await getKeymaster().getCredential(req.params.did, identity === undefined ? {} : { identity: identity as string });
             res.json({ credential });
         } catch (error: any) {
             sendError(res, error);
@@ -434,7 +449,9 @@ export function createCredentialRouter(options: CreateKeymasterRouterOptions): e
      *                     description: Embed a hash of the credential in the asset. Defaults to false.
      *                   controller:
      *                     type: string
-     *                     description: Specific ID or DID to set as the controller of the new asset. Defaults to the issuer’s current ID.
+     *                     description: >
+     *                       The name or DID of the identity in the wallet that issues the credential and controls its
+     *                       asset. Defaults to the current identity, and naming one does not change it.
      *     responses:
      *       200:
      *         description: The DID of the newly issued credential asset.
@@ -579,6 +596,11 @@ export function createCredentialRouter(options: CreateKeymasterRouterOptions): e
      *               credential:
      *                 type: object
      *                 description: The new credential data to store.
+     *               identity:
+     *                 type: string
+     *                 description: >
+     *                   The name or DID of the identity in the wallet to act as. Defaults to the current identity, and naming
+     *                   one does not change it.
      *             required:
      *               - credential
      *     responses:
@@ -604,8 +626,8 @@ export function createCredentialRouter(options: CreateKeymasterRouterOptions): e
     router.post('/credentials/issued/:did', async (req, res) => {
         try {
             const did = req.params.did;
-            const { credential } = req.body;
-            const ok = await getKeymaster().updateCredential(did, credential);
+            const { credential, identity } = req.body;
+            const ok = await getKeymaster().updateCredential(did, credential, identity === undefined ? {} : { identity });
             res.json({ ok });
         } catch (error: any) {
             sendError(res, error);

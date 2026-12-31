@@ -639,6 +639,20 @@ async def get_lightning_payments(body: LightningBody) -> dict[str, Any]:
 # precedes the action after it), since the path is decoded before it is
 # matched and a name an older wallet holds may contain a slash.
 MemeplexBody = Annotated[dict[str, Any], Body(default_factory=dict)]
+IdentityBody = Annotated[dict[str, Any], Body(default_factory=dict)]
+
+
+def identity_query(request: Request) -> dict[str, Any]:
+    """The identity to act as, from the query. A repeated value is passed on
+    as a list, so that it is refused rather than one of the values being used."""
+    given = request.query_params.getlist("identity")
+    return {} if not given else {"identity": given[0] if len(given) == 1 else given}
+
+
+def identity_body(body: Any) -> dict[str, Any]:
+    """The identity to act as, from a request body or options header."""
+    identity = body.get("identity") if isinstance(body, dict) else None
+    return {} if identity is None else {"identity": identity}
 
 
 @protected_api.post("/memeplex/grant-requests")
@@ -728,8 +742,8 @@ async def accept_credential(body: dict[str, Any]) -> dict[str, bool]:
 
 
 @protected_api.get("/credentials/held/{identifier}")
-async def get_credential(identifier: str) -> dict[str, Any]:
-    return {"credential": await service.get_credential(identifier)}
+async def get_credential(identifier: str, request: Request) -> dict[str, Any]:
+    return {"credential": await service.get_credential(identifier, identity_query(request))}
 
 
 @protected_api.delete("/credentials/held/{identifier}")
@@ -769,7 +783,7 @@ async def send_credential(identifier: str, body: dict[str, Any]) -> dict[str, An
 
 @protected_api.post("/credentials/issued/{identifier}")
 async def update_credential(identifier: str, body: dict[str, Any]) -> dict[str, bool]:
-    return {"ok": await service.update_credential(identifier, body["credential"])}
+    return {"ok": await service.update_credential(identifier, body["credential"], identity_body(body))}
 
 
 @protected_api.delete("/credentials/issued/{identifier}")
@@ -982,8 +996,8 @@ async def create_notice(body: dict[str, Any]) -> dict[str, str]:
 
 
 @protected_api.post("/notices/refresh")
-async def refresh_notices() -> dict[str, bool]:
-    return {"ok": await service.refresh_notices()}
+async def refresh_notices(body: IdentityBody) -> dict[str, bool]:
+    return {"ok": await service.refresh_notices(identity_body(body))}
 
 
 @protected_api.put("/notices/{identifier}")
@@ -992,8 +1006,8 @@ async def update_notice(identifier: str, body: dict[str, Any]) -> dict[str, bool
 
 
 @protected_api.get("/dmail")
-async def list_dmail() -> dict[str, Any]:
-    return {"dmail": await service.list_dmail()}
+async def list_dmail(request: Request) -> dict[str, Any]:
+    return {"dmail": await service.list_dmail(identity_query(request))}
 
 
 @protected_api.post("/dmail")
@@ -1022,13 +1036,13 @@ async def remove_dmail(identifier: str) -> dict[str, bool]:
 
 
 @protected_api.post("/dmail/{identifier}/send")
-async def send_dmail(identifier: str) -> dict[str, str | None]:
-    return {"did": await service.send_dmail(identifier)}
+async def send_dmail(identifier: str, body: IdentityBody) -> dict[str, str | None]:
+    return {"did": await service.send_dmail(identifier, identity_body(body))}
 
 
 @protected_api.post("/dmail/{identifier}/file")
 async def file_dmail(identifier: str, body: dict[str, Any]) -> dict[str, bool]:
-    return {"ok": await service.file_dmail(identifier, body["tags"])}
+    return {"ok": await service.file_dmail(identifier, body["tags"], identity_body(body))}
 
 
 @protected_api.get("/dmail/{identifier}/attachments")
@@ -1039,7 +1053,11 @@ async def list_dmail_attachments(identifier: str, request: Request) -> dict[str,
 @protected_api.post("/dmail/{identifier}/attachments")
 async def add_dmail_attachment(identifier: str, request: Request) -> dict[str, bool]:
     options = parse_options_header(request)
-    return {"ok": await service.add_dmail_attachment(identifier, options["name"], await request.body())}
+    return {
+        "ok": await service.add_dmail_attachment(
+            identifier, options["name"], await request.body(), identity_body(options)
+        )
+    }
 
 
 @protected_api.delete("/dmail/{identifier}/attachments/{name:path}")

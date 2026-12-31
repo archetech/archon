@@ -93,6 +93,8 @@ import {
     ImageAsset,
     ImageFileAsset,
     IssueCredentialsOptions,
+    IdentityOptions,
+    BindCredentialOptions,
     KeymasterInterface,
     KeymasterOptions,
     NodeCapabilities,
@@ -2092,7 +2094,8 @@ export default class Keymaster implements KeymasterInterface {
             includeHash = false,
         } = options;
 
-        const senderKeypair = await this.fetchKeyPair();
+        // The sender is the identity that will control the asset.
+        const senderKeypair = await this.fetchKeyPair(options.controller);
         if (!senderKeypair) {
             throw new KeymasterError('No valid sender keypair');
         }
@@ -2133,8 +2136,8 @@ export default class Keymaster implements KeymasterInterface {
         throw new KeymasterError("ID can't decrypt ciphertext");
     }
 
-    async decryptMessage(did: string): Promise<string> {
-        return this.decryptResolvedMessage(await this.resolveDID(did));
+    async decryptMessage(did: string, identity?: string): Promise<string> {
+        return this.decryptResolvedMessage(await this.resolveDID(did), identity);
     }
 
     // Decrypts as the identity named, or the current identity.
@@ -2180,8 +2183,8 @@ export default class Keymaster implements KeymasterInterface {
         return this.encryptMessage(plaintext, did, options);
     }
 
-    async decryptJSON(did: string): Promise<unknown> {
-        return this.parseDecryptedJSON(await this.decryptMessage(did));
+    async decryptJSON(did: string, identity?: string): Promise<unknown> {
+        return this.parseDecryptedJSON(await this.decryptMessage(did, identity));
     }
 
     private async decryptResolvedJSON(msgDoc: DidCidDocument, identity?: string): Promise<unknown> {
@@ -2981,9 +2984,9 @@ export default class Keymaster implements KeymasterInterface {
         return ownerFound;
     }
 
-    async addToHeld(did: string): Promise<boolean> {
-        await this.mutateWallet((wallet) => {
-            const id = wallet.ids[wallet.current!];
+    async addToHeld(did: string, identity?: string): Promise<boolean> {
+        await this.mutateWallet(async (wallet) => {
+            const id = identity ? await this.fetchIdInfo(identity, wallet) : wallet.ids[wallet.current!];
             const held = new Set(id.held);
             held.add(did);
             id.held = Array.from(held);
@@ -3864,22 +3867,29 @@ export default class Keymaster implements KeymasterInterface {
         return doc.didDocumentRegistration?.type === 'agent';
     }
 
+    // An identity named in the options of a method that otherwise acts as the
+    // current identity. A service that shares a Keymaster names its own,
+    // because every caller of the wallet shares the current identity.
+    private namedIdentity(identity: unknown, field = 'identity'): string | undefined {
+        if (identity !== undefined && (typeof identity !== 'string' || identity === '')) {
+            throw new InvalidParameterError(field);
+        }
+
+        return identity;
+    }
+
     async bindCredential(
         subjectId: string,
-        options: {
-            schema?: string;
-            validFrom?: string;
-            validUntil?: string;
-            claims?: Record<string, unknown>;
-        } = {}
+        options: BindCredentialOptions = {}
     ): Promise<VerifiableCredential> {
         let { schema, validFrom, validUntil, claims } = options;
+        const identity = this.namedIdentity(options.identity);
 
         if (!validFrom) {
             validFrom = new Date().toISOString();
         }
 
-        const id = await this.fetchIdInfo();
+        const id = await this.fetchIdInfo(identity);
 
         let subjectURI: string;
         try {
@@ -3941,17 +3951,18 @@ export default class Keymaster implements KeymasterInterface {
         credential: Partial<VerifiableCredential>,
         options: IssueCredentialsOptions = {}
     ): Promise<string> {
-        const id = await this.fetchIdInfo();
+        const controller = this.namedIdentity(options.controller, 'controller');
+        const id = await this.fetchIdInfo(controller);
 
         if (options.schema && options.subject) {
-            credential = await this.bindCredential(options.subject, { schema: options.schema, claims: options.claims, ...options });
+            credential = await this.bindCredential(options.subject, { schema: options.schema, claims: options.claims, ...options, identity: controller });
         }
 
         if (credential.issuer !== id.did) {
             throw new InvalidParameterError('credential.issuer');
         }
 
-        const signed = await this.addProof(credential);
+        const signed = await this.addProof(credential, controller);
         const subjectId = credential.credentialSubject!.id;
 
         const did = this.isManagedDID(subjectId)
@@ -3975,7 +3986,7 @@ export default class Keymaster implements KeymasterInterface {
         // `id` is a standard optional property of a W3C Verifiable Credential,
         // so a verifier that knows nothing about Archon still reads it as the
         // credential's identifier.
-        await this.updateCredential(did, { ...credential, id: did } as VerifiableCredential);
+        await this.updateCredential(did, { ...credential, id: did } as VerifiableCredential, { identity: controller });
 
         return did;
     }
@@ -4093,10 +4104,12 @@ export default class Keymaster implements KeymasterInterface {
 
     async updateCredential(
         did: string,
-        credential: VerifiableCredential
+        credential: VerifiableCredential,
+        options: IdentityOptions = {}
     ): Promise<boolean> {
+        const identity = this.namedIdentity(options.identity);
         did = await this.lookupDID(did);
-        const originalVC = await this.decryptJSON(did);
+        const originalVC = await this.decryptJSON(did, identity);
 
         if (!this.isVerifiableCredential(originalVC)) {
             throw new InvalidParameterError("did is not a credential");
@@ -4109,10 +4122,10 @@ export default class Keymaster implements KeymasterInterface {
         }
 
         delete credential.proof;
-        const signed = await this.addProof(credential);
+        const signed = await this.addProof(credential, identity);
         const msg = JSON.stringify(signed);
 
-        const senderKeypair = await this.fetchKeyPair();
+        const senderKeypair = await this.fetchKeyPair(identity);
         if (!senderKeypair) {
             throw new KeymasterError('No valid sender keypair');
         }
@@ -4165,28 +4178,29 @@ export default class Keymaster implements KeymasterInterface {
         return issued;
     }
 
-    async acceptCredential(did: string): Promise<boolean> {
+    async acceptCredential(did: string, identity?: string): Promise<boolean> {
         try {
-            const id = await this.fetchIdInfo();
+            const id = await this.fetchIdInfo(identity);
             const credential = await this.lookupDID(did);
-            const vc = await this.decryptJSON(credential);
+            const vc = await this.decryptJSON(credential, identity);
 
             if (this.isVerifiableCredential(vc) &&
                 vc.credentialSubject?.id !== id.did) {
                 return false;
             }
 
-            return this.addToHeld(credential);
+            return this.addToHeld(credential, identity);
         }
         catch (error) {
             return false;
         }
     }
 
-    async getCredential(id: string): Promise<VerifiableCredential | null> {
+    async getCredential(id: string, options: IdentityOptions = {}): Promise<VerifiableCredential | null> {
+        const identity = this.namedIdentity(options.identity);
         const did = await this.lookupDID(id);
 
-        const vc = await this.decryptJSON(did);
+        const vc = await this.decryptJSON(did, identity);
 
         if (!this.isVerifiableCredential(vc)) {
             return null;
@@ -4470,11 +4484,8 @@ export default class Keymaster implements KeymasterInterface {
         options: VerifyResponseOptions = {}
     ): Promise<ChallengeResponse> {
         let { retries = 0, delay = 1000 } = options;
-        const { versionTime, versionSequence, identity } = options;
-
-        if (identity !== undefined && (typeof identity !== 'string' || identity === '')) {
-            throw new InvalidParameterError('identity');
-        }
+        const { versionTime, versionSequence } = options;
+        const identity = this.namedIdentity(options.identity);
 
         if (versionTime !== undefined && !Keymaster.isRfc3339DateTime(versionTime)) {
             throw new InvalidParameterError('versionTime');
@@ -4761,7 +4772,7 @@ export default class Keymaster implements KeymasterInterface {
     // Poll methods (see polls.ts)
     pollTemplate(): Promise<PollConfig> { return this.polls.pollTemplate(); }
     createPoll(config: PollConfig, options: VaultOptions = {}): Promise<string> { return this.polls.createPoll(config, options); }
-    getPoll(id: string): Promise<PollConfig | null> { return this.polls.getPoll(id); }
+    getPoll(id: string, identity?: string): Promise<PollConfig | null> { return this.polls.getPoll(id, identity); }
     testPoll(id: string): Promise<boolean> { return this.polls.testPoll(id); }
     listPolls(owner?: string): Promise<string[]> { return this.polls.listPolls(owner); }
     addPollVoter(pollId: string, memberId: string): Promise<boolean> { return this.polls.addPollVoter(pollId, memberId); }
@@ -4772,13 +4783,14 @@ export default class Keymaster implements KeymasterInterface {
     sendPoll(pollId: string): Promise<string> { return this.polls.sendPoll(pollId); }
     sendBallot(ballotDid: string, pollId: string): Promise<string> { return this.polls.sendBallot(ballotDid, pollId); }
     viewBallot(ballotDid: string): Promise<ViewBallotResult> { return this.polls.viewBallot(ballotDid); }
-    updatePoll(ballot: string): Promise<boolean> { return this.polls.updatePoll(ballot); }
+    updatePoll(ballot: string, identity?: string): Promise<boolean> { return this.polls.updatePoll(ballot, identity); }
     publishPoll(pollId: string, options: { reveal?: boolean } = {}): Promise<boolean> { return this.polls.publishPoll(pollId, options); }
     unpublishPoll(pollId: string): Promise<boolean> { return this.polls.unpublishPoll(pollId); }
 
     async createVault(options: VaultOptions = {}): Promise<string> {
-        const id = await this.fetchIdInfo();
-        const idKeypair = await this.fetchKeyPair();
+        const controller = this.namedIdentity(options.controller, 'controller');
+        const id = await this.fetchIdInfo(controller);
+        const idKeypair = await this.fetchKeyPair(controller);
         // version defaults to 1. To make version undefined (unit testing), set options.version to 0
         const version = typeof options.version === 'undefined'
             ? 1
@@ -4835,9 +4847,9 @@ export default class Keymaster implements KeymasterInterface {
         return this.cipher.hashMessage(vault.salt + suffix);
     }
 
-    private async decryptVault(vault: Vault) {
+    private async decryptVault(vault: Vault, identity?: string) {
         const wallet = await this.loadStoredWallet();
-        const id = await this.fetchIdInfo();
+        const id = await this.fetchIdInfo(identity);
         const myMemberId = this.generateSaltedId(vault, id.did);
         const myVaultKey = vault.keys[myMemberId];
 
@@ -4890,8 +4902,8 @@ export default class Keymaster implements KeymasterInterface {
         };
     }
 
-    private async checkVaultOwner(vaultId: string): Promise<string> {
-        const id = await this.fetchIdInfo();
+    private async checkVaultOwner(vaultId: string, identity?: string): Promise<string> {
+        const id = await this.fetchIdInfo(identity);
         const vaultDoc = await this.resolveDID(vaultId);
         const controller = vaultDoc.didDocument?.controller;
 
@@ -4910,14 +4922,14 @@ export default class Keymaster implements KeymasterInterface {
         vault.keys[memberKeyId] = memberKey;
     }
 
-    private async checkVaultVersion(vaultId: string, vault: Vault): Promise<void> {
+    private async checkVaultVersion(vaultId: string, vault: Vault, identity?: string): Promise<void> {
         if (vault.version === 1) {
             return;
         }
 
         if (!vault.version) {
-            const id = await this.fetchIdInfo();
-            const { privateJwk, members } = await this.decryptVault(vault);
+            const id = await this.fetchIdInfo(identity);
+            const { privateJwk, members } = await this.decryptVault(vault, identity);
 
             vault.version = 1;
             vault.keys = {};
@@ -4949,12 +4961,12 @@ export default class Keymaster implements KeymasterInterface {
         return did;
     }
 
-    async addVaultMember(vaultId: string, memberId: string): Promise<boolean> {
-        const owner = await this.checkVaultOwner(vaultId);
+    async addVaultMember(vaultId: string, memberId: string, identity?: string): Promise<boolean> {
+        const owner = await this.checkVaultOwner(vaultId, identity);
 
-        const idKeypair = await this.fetchKeyPair();
+        const idKeypair = await this.fetchKeyPair(identity);
         const vault = await this.getVault(vaultId);
-        const { privateJwk, config, members } = await this.decryptVault(vault);
+        const { privateJwk, config, members } = await this.decryptVault(vault, identity);
         const memberDoc = await this.resolveDID(memberId, { confirm: true });
         const memberDID = this.getAgentDID(memberDoc);
 
@@ -5047,22 +5059,22 @@ export default class Keymaster implements KeymasterInterface {
         return this.mergeData(vaultId, { vault });
     }
 
-    async listVaultMembers(vaultId: string): Promise<Record<string, any>> {
+    async listVaultMembers(vaultId: string, identity?: string): Promise<Record<string, any>> {
         const vault = await this.getVault(vaultId);
-        const { members, isOwner } = await this.decryptVault(vault);
+        const { members, isOwner } = await this.decryptVault(vault, identity);
 
         if (isOwner) {
-            await this.checkVaultVersion(vaultId, vault);
+            await this.checkVaultVersion(vaultId, vault, identity);
         }
 
         return members;
     }
 
-    async addVaultItem(vaultId: string, name: string, buffer: Buffer): Promise<boolean> {
-        await this.checkVaultOwner(vaultId);
+    async addVaultItem(vaultId: string, name: string, buffer: Buffer, identity?: string): Promise<boolean> {
+        await this.checkVaultOwner(vaultId, identity);
 
         const vault = await this.getVault(vaultId);
-        const { items } = await this.decryptVault(vault);
+        const { items } = await this.decryptVault(vault, identity);
         const validName = this.validateItemName(name);
         const encryptedData = this.cipher.encryptBytes(vault.publicJwk, buffer);
         const cid = await this.gatekeeper.addText(encryptedData);
@@ -5098,16 +5110,16 @@ export default class Keymaster implements KeymasterInterface {
         return this.mergeData(vaultId, { vault });
     }
 
-    async listVaultItems(vaultId: string, options?: ResolveDIDOptions): Promise<Record<string, any>> {
+    async listVaultItems(vaultId: string, options?: ResolveDIDOptions, identity?: string): Promise<Record<string, any>> {
         const vault = await this.getVault(vaultId, options);
-        const { items } = await this.decryptVault(vault);
+        const { items } = await this.decryptVault(vault, identity);
 
         return items;
     }
 
-    async getVaultItem(vaultId: string, name: string, options?: ResolveDIDOptions): Promise<Buffer | null> {
+    async getVaultItem(vaultId: string, name: string, options?: ResolveDIDOptions, identity?: string): Promise<Buffer | null> {
         const vault = await this.getVault(vaultId, options);
-        const { privateJwk, items } = await this.decryptVault(vault);
+        const { privateJwk, items } = await this.decryptVault(vault, identity);
 
         if (!items[name]) {
             return null;
@@ -5123,9 +5135,10 @@ export default class Keymaster implements KeymasterInterface {
         return Buffer.from(bytes);
     }
 
-    async listDmail(): Promise<Record<string, DmailItem>> {
+    async listDmail(options: IdentityOptions = {}): Promise<Record<string, DmailItem>> {
+        const identity = this.namedIdentity(options.identity);
         const wallet = await this.loadStoredWallet();
-        const id = await this.fetchIdInfo(undefined, wallet);
+        const id = await this.fetchIdInfo(identity, wallet);
         const list = id.dmail || {};
         const dmailList: Record<string, DmailItem> = {};
         const nameList = await this.listAliases({ includeIDs: true });
@@ -5135,7 +5148,7 @@ export default class Keymaster implements KeymasterInterface {
         }, {} as Record<string, string>);
 
         for (const did of Object.keys(list)) {
-            const message = await this.getDmailMessage(did);
+            const message = await this.getDmailMessage(did, undefined, identity);
 
             if (!message) {
                 continue; // Skip if no dmail found for this DID
@@ -5148,7 +5161,7 @@ export default class Keymaster implements KeymasterInterface {
             const date = docs.didDocumentMetadata?.updated ?? '';
             const to = message.to.map(did => didToName[did] ?? did);
             const cc = (message.cc ?? []).map(did => didToName[did] ?? did);
-            const attachments = await this.listDmailAttachments(did);
+            const attachments = await this.listDmailAttachments(did, undefined, identity);
 
             dmailList[did] = {
                 message,
@@ -5186,11 +5199,13 @@ export default class Keymaster implements KeymasterInterface {
 
     async fileDmail(
         did: string,
-        tags: string[]
+        tags: string[],
+        options: IdentityOptions = {}
     ): Promise<boolean> {
+        const identity = this.namedIdentity(options.identity);
         const verifiedTags = this.verifyTagList(tags);
         await this.mutateWallet(async (wallet) => {
-            const id = await this.fetchIdInfo(undefined, wallet);
+            const id = await this.fetchIdInfo(identity, wallet);
             if (!id.dmail) {
                 id.dmail = {};
             }
@@ -5294,20 +5309,21 @@ export default class Keymaster implements KeymasterInterface {
         message: DmailMessage,
         options: VaultOptions = {}
     ): Promise<string> {
+        const controller = this.namedIdentity(options.controller, 'controller');
         const dmail = await this.verifyDmail(message);
         const did = await this.createVault(options);
 
         for (const toDID of dmail.to) {
-            await this.addVaultMember(did, toDID);
+            await this.addVaultMember(did, toDID, controller);
         }
 
         for (const ccDID of dmail.cc) {
-            await this.addVaultMember(did, ccDID);
+            await this.addVaultMember(did, ccDID, controller);
         }
 
         const buffer = Buffer.from(JSON.stringify({ dmail }), 'utf-8');
-        await this.addVaultItem(did, DmailTags.DMAIL, buffer);
-        await this.fileDmail(did, [DmailTags.DRAFT]);
+        await this.addVaultItem(did, DmailTags.DMAIL, buffer, controller);
+        await this.fileDmail(did, [DmailTags.DRAFT], { identity: controller });
 
         return did;
     }
@@ -5330,8 +5346,9 @@ export default class Keymaster implements KeymasterInterface {
         return this.addVaultItem(did, DmailTags.DMAIL, buffer);
     }
 
-    async sendDmail(did: string): Promise<string | null> {
-        const dmail = await this.getDmailMessage(did);
+    async sendDmail(did: string, options: IdentityOptions = {}): Promise<string | null> {
+        const identity = this.namedIdentity(options.identity);
+        const dmail = await this.getDmailMessage(did, undefined, identity);
 
         if (!dmail) {
             return null;
@@ -5344,23 +5361,23 @@ export default class Keymaster implements KeymasterInterface {
             dids: [did],
         };
 
-        const notice = await this.createNotice(message, { registry, validUntil });
+        const notice = await this.createNotice(message, { registry, validUntil, controller: identity });
 
         if (notice) {
-            await this.fileDmail(did, [DmailTags.SENT]);
+            await this.fileDmail(did, [DmailTags.SENT], { identity });
         }
 
         return notice;
     }
 
-    async getDmailMessage(did: string, options?: ResolveDIDOptions): Promise<DmailMessage | null> {
+    async getDmailMessage(did: string, options?: ResolveDIDOptions, identity?: string): Promise<DmailMessage | null> {
         const isVault = await this.testVault(did, options);
 
         if (!isVault) {
             return null;
         }
 
-        const buffer = await this.getVaultItem(did, DmailTags.DMAIL, options);
+        const buffer = await this.getVaultItem(did, DmailTags.DMAIL, options, identity);
 
         if (!buffer) {
             return null;
@@ -5375,8 +5392,8 @@ export default class Keymaster implements KeymasterInterface {
         }
     }
 
-    async listDmailAttachments(did: string, options?: ResolveDIDOptions): Promise<Record<string, any>> {
-        let items = await this.listVaultItems(did, options);
+    async listDmailAttachments(did: string, options?: ResolveDIDOptions, identity?: string): Promise<Record<string, any>> {
+        let items = await this.listVaultItems(did, options, identity);
 
         delete items[DmailTags.DMAIL]; // Remove the dmail item itself from attachments
 
@@ -5386,13 +5403,16 @@ export default class Keymaster implements KeymasterInterface {
     async addDmailAttachment(
         did: string,
         name: string,
-        buffer: Buffer
+        buffer: Buffer,
+        options: IdentityOptions = {}
     ): Promise<boolean> {
+        const identity = this.namedIdentity(options.identity);
+
         if (name === DmailTags.DMAIL) {
             throw new InvalidParameterError('Cannot add attachment with reserved name "dmail"');
         }
 
-        return this.addVaultItem(did, name, buffer);
+        return this.addVaultItem(did, name, buffer, identity);
     }
 
     async removeDmailAttachment(
@@ -5413,14 +5433,14 @@ export default class Keymaster implements KeymasterInterface {
         return this.getVaultItem(did, name);
     }
 
-    async importDmail(did: string): Promise<boolean> {
-        const dmail = await this.getDmailMessage(did);
+    async importDmail(did: string, identity?: string): Promise<boolean> {
+        const dmail = await this.getDmailMessage(did, undefined, identity);
 
         if (!dmail) {
             return false;
         }
 
-        return this.fileDmail(did, [DmailTags.INBOX, DmailTags.UNREAD]);
+        return this.fileDmail(did, [DmailTags.INBOX, DmailTags.UNREAD], { identity });
     }
 
     async verifyDIDList(didList: string[]): Promise<string[]> {
@@ -5470,20 +5490,21 @@ export default class Keymaster implements KeymasterInterface {
 
     async addToNotices(
         did: string,
-        tags: string[]
+        tags: string[],
+        identity?: string
     ): Promise<boolean> {
         const verifiedTags = this.verifyTagList(tags);
         await this.mutateWallet(async (wallet) => {
-            const id = await this.fetchIdInfo(undefined, wallet);
+            const id = await this.fetchIdInfo(identity, wallet);
             if (!id.notices) id.notices = {};
             id.notices[did] = { tags: verifiedTags };
         });
         return true;
     }
 
-    async importNotice(did: string): Promise<boolean> {
+    async importNotice(did: string, identity?: string): Promise<boolean> {
         const wallet = await this.loadStoredWallet();
-        const id = await this.fetchIdInfo(undefined, wallet);
+        const id = await this.fetchIdInfo(identity, wallet);
 
         if (id.notices && id.notices[did]) {
             return true; // Already imported
@@ -5500,49 +5521,49 @@ export default class Keymaster implements KeymasterInterface {
         }
 
         for (const noticeDID of asset.notice.dids) {
-            const dmail = await this.getDmailMessage(noticeDID);
+            const dmail = await this.getDmailMessage(noticeDID, undefined, identity);
 
             if (dmail) {
-                const imported = await this.importDmail(noticeDID);
+                const imported = await this.importDmail(noticeDID, identity);
 
                 if (imported) {
-                    await this.addToNotices(did, [NoticeTags.DMAIL]);
+                    await this.addToNotices(did, [NoticeTags.DMAIL], identity);
                 }
 
                 continue;
             }
 
-            const isBallot = await this.polls.isBallot(noticeDID);
+            const isBallot = await this.polls.isBallot(noticeDID, identity);
 
             if (isBallot) {
                 let imported = false;
                 try {
-                    imported = await this.updatePoll(noticeDID);
+                    imported = await this.updatePoll(noticeDID, identity);
                 } catch { }
 
                 if (imported) {
-                    await this.addToNotices(did, [NoticeTags.BALLOT]);
+                    await this.addToNotices(did, [NoticeTags.BALLOT], identity);
                 }
 
                 continue;
             }
 
-            const poll = await this.getPoll(noticeDID);
+            const poll = await this.getPoll(noticeDID, identity);
 
             if (poll) {
                 const names = await this.listAliases();
                 if (!Object.values(names).includes(noticeDID)) {
                     await this.addUnaliasedPoll(noticeDID, poll.name);
                 }
-                await this.addToNotices(did, [NoticeTags.POLL]);
+                await this.addToNotices(did, [NoticeTags.POLL], identity);
 
                 continue;
             }
 
-            const isCredential = await this.acceptCredential(noticeDID);
+            const isCredential = await this.acceptCredential(noticeDID, identity);
 
             if (isCredential) {
-                await this.addToNotices(did, [NoticeTags.CREDENTIAL]);
+                await this.addToNotices(did, [NoticeTags.CREDENTIAL], identity);
                 continue;
             }
 
@@ -5552,8 +5573,8 @@ export default class Keymaster implements KeymasterInterface {
         return true;
     }
 
-    async searchNotices(): Promise<boolean> {
-        const id = await this.fetchIdInfo();
+    async searchNotices(identity?: string): Promise<boolean> {
+        const id = await this.fetchIdInfo(identity);
 
         if (!id.notices) {
             id.notices = {};
@@ -5582,7 +5603,7 @@ export default class Keymaster implements KeymasterInterface {
             }
 
             try {
-                await this.importNotice(notice);
+                await this.importNotice(notice, identity);
             } catch (error) {
                 continue; // Skip if notice is expired or invalid
             }
@@ -5591,9 +5612,9 @@ export default class Keymaster implements KeymasterInterface {
         return true;
     }
 
-    async cleanupNotices(): Promise<boolean> {
+    async cleanupNotices(identity?: string): Promise<boolean> {
         await this.mutateWallet(async (wallet) => {
-            const id = await this.fetchIdInfo(undefined, wallet);
+            const id = await this.fetchIdInfo(identity, wallet);
             if (!id.notices) {
                 return;
             }
@@ -5612,9 +5633,10 @@ export default class Keymaster implements KeymasterInterface {
         return true;
     }
 
-    async refreshNotices(): Promise<boolean> {
-        await this.searchNotices();
-        return this.cleanupNotices();
+    async refreshNotices(options: IdentityOptions = {}): Promise<boolean> {
+        const identity = this.namedIdentity(options.identity);
+        await this.searchNotices(identity);
+        return this.cleanupNotices(identity);
     }
 
     // Version 2, with every owned list, so it opens in any Keymaster.

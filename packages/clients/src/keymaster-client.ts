@@ -59,6 +59,8 @@ import {
     VaultOptions,
     ImageFileAsset,
     IssueCredentialsOptions,
+    IdentityOptions,
+    BindCredentialOptions,
     KeymasterClientOptions,
     KeymasterInterface,
     NodeCapabilities,
@@ -1629,13 +1631,7 @@ export default class KeymasterClient implements KeymasterInterface {
 
     async bindCredential(
         subject: string,
-        options?: {
-            schema?: string;
-            validFrom?: string;
-            validUntil?: string;
-            claims?: Record<string, unknown>;
-            types?: string[];
-        }
+        options?: BindCredentialOptions
     ): Promise<VerifiableCredential> {
         try {
             const response = await this.axios.post(`${this.API}/credentials/bind`, { subject, options });
@@ -1674,10 +1670,11 @@ export default class KeymasterClient implements KeymasterInterface {
 
     async updateCredential(
         did: string,
-        credential: VerifiableCredential
+        credential: VerifiableCredential,
+        options: IdentityOptions = {}
     ): Promise<boolean> {
         try {
-            const response = await this.axios.post(`${this.API}/credentials/issued/${segment(did)}`, { credential });
+            const response = await this.axios.post(`${this.API}/credentials/issued/${segment(did)}`, { credential, identity: options.identity });
             return response.data.ok;
         }
         catch (error) {
@@ -1705,9 +1702,9 @@ export default class KeymasterClient implements KeymasterInterface {
         }
     }
 
-    async getCredential(did: string): Promise<VerifiableCredential | null> {
+    async getCredential(did: string, options: IdentityOptions = {}): Promise<VerifiableCredential | null> {
         try {
-            const response = await this.axios.get(`${this.API}/credentials/held/${segment(did)}`);
+            const response = await this.axios.get(`${this.API}/credentials/held/${segment(did)}`, { params: { identity: options.identity } });
             return response.data.credential;
         }
         catch (error) {
@@ -2297,9 +2294,9 @@ export default class KeymasterClient implements KeymasterInterface {
         }
     }
 
-    async listDmail(): Promise<Record<string, DmailItem>> {
+    async listDmail(options: IdentityOptions = {}): Promise<Record<string, DmailItem>> {
         try {
-            const response = await this.axios.get(`${this.API}/dmail`);
+            const response = await this.axios.get(`${this.API}/dmail`, { params: { identity: options.identity } });
             return response.data.dmail;
         } catch (error) {
             throwError(error);
@@ -2332,9 +2329,9 @@ export default class KeymasterClient implements KeymasterInterface {
         }
     }
 
-    async sendDmail(did: string): Promise<string | null> {
+    async sendDmail(did: string, options: IdentityOptions = {}): Promise<string | null> {
         try {
-            const response = await this.axios.post(`${this.API}/dmail/${segment(did)}/send`);
+            const response = await this.axios.post(`${this.API}/dmail/${segment(did)}/send`, { identity: options.identity });
             return response.data.did;
         }
         catch (error) {
@@ -2344,10 +2341,11 @@ export default class KeymasterClient implements KeymasterInterface {
 
     async fileDmail(
         did: string,
-        tags: string[]
+        tags: string[],
+        options: IdentityOptions = {}
     ): Promise<boolean> {
         try {
-            const response = await this.axios.post(`${this.API}/dmail/${segment(did)}/file`, { tags });
+            const response = await this.axios.post(`${this.API}/dmail/${segment(did)}/file`, { tags, identity: options.identity });
             return response.data.ok;
         }
         catch (error) {
@@ -2399,13 +2397,13 @@ export default class KeymasterClient implements KeymasterInterface {
         }
     }
 
-    async addDmailAttachment(did: string, name: string, buffer: Buffer): Promise<boolean> {
+    async addDmailAttachment(did: string, name: string, buffer: Buffer, options: IdentityOptions = {}): Promise<boolean> {
         try {
             const response = await this.axios.post(`${this.API}/dmail/${segment(did)}/attachments`, buffer, {
                 headers: {
                     // eslint-disable-next-line
                     'Content-Type': 'application/octet-stream',
-                    'X-Options': JSON.stringify({ name }), // Pass name as a custom header
+                    'X-Options': JSON.stringify({ name, identity: options.identity }), // Pass name as a custom header
                 }
             });
             return response.data.ok;
@@ -2489,9 +2487,9 @@ export default class KeymasterClient implements KeymasterInterface {
         }
     }
 
-    async refreshNotices(): Promise<boolean> {
+    async refreshNotices(options: IdentityOptions = {}): Promise<boolean> {
         try {
-            const response = await this.axios.post(`${this.API}/notices/refresh`);
+            const response = await this.axios.post(`${this.API}/notices/refresh`, { identity: options.identity });
             return response.data.ok;
         }
         catch (error) {

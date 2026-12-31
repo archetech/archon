@@ -1933,9 +1933,9 @@ class Keymaster:
     def generate_ballot_key(self, vault: dict[str, Any], member_did: str) -> str:
         return self.generate_salted_id(vault, member_did)[: self.max_alias_length]
 
-    async def decrypt_vault(self, vault: dict[str, Any]) -> dict[str, Any]:
+    async def decrypt_vault(self, vault: dict[str, Any], identity: str | None = None) -> dict[str, Any]:
         wallet = await self._load_stored_wallet()
-        id_info = await self.fetch_id_info(None, wallet)
+        id_info = await self.fetch_id_info(identity, wallet)
         my_member_id = self.generate_salted_id(vault, id_info["did"])
         my_vault_key = vault.get("keys", {}).get(my_member_id)
 
@@ -1973,8 +1973,8 @@ class Keymaster:
             "items": items,
         }
 
-    async def check_vault_owner(self, vault_id: str) -> str:
-        id_info = await self.fetch_id_info()
+    async def check_vault_owner(self, vault_id: str, identity: str | None = None) -> str:
+        id_info = await self.fetch_id_info(identity)
         vault_doc = await self.resolve_did(vault_id)
         controller = vault_doc.get("didDocument", {}).get("controller")
 
@@ -1990,13 +1990,13 @@ class Keymaster:
         member_key_id = self.generate_salted_id(vault, member_did)
         vault.setdefault("keys", {})[member_key_id] = member_key
 
-    async def check_vault_version(self, vault_id: str, vault: dict[str, Any]) -> None:
+    async def check_vault_version(self, vault_id: str, vault: dict[str, Any], identity: str | None = None) -> None:
         if vault.get("version") == 1:
             return
 
         if not vault.get("version"):
-            id_info = await self.fetch_id_info()
-            decrypted = await self.decrypt_vault(vault)
+            id_info = await self.fetch_id_info(identity)
+            decrypted = await self.decrypt_vault(vault, identity)
 
             vault["version"] = 1
             vault["keys"] = {}
@@ -2301,8 +2301,9 @@ class Keymaster:
 
     async def create_vault(self, options: dict[str, Any] | None = None) -> str:
         options = deepcopy(options or {})
-        id_info = await self.fetch_id_info()
-        id_keypair = await self.fetch_key_pair()
+        controller = self._named_identity(options.get("controller"), "controller")
+        id_info = await self.fetch_id_info(controller)
+        id_keypair = await self.fetch_key_pair(controller)
         if not id_keypair:
             raise KeymasterError("No valid sender keypair")
         version = 1 if "version" not in options else (1 if options.get("version") == 1 else None)
@@ -2335,14 +2336,14 @@ class Keymaster:
         except Exception:
             return False
 
-    async def add_vault_member(self, vault_id: str, member_id: str) -> bool:
-        owner = await self.check_vault_owner(vault_id)
+    async def add_vault_member(self, vault_id: str, member_id: str, identity: str | None = None) -> bool:
+        owner = await self.check_vault_owner(vault_id, identity)
 
-        id_keypair = await self.fetch_key_pair()
+        id_keypair = await self.fetch_key_pair(identity)
         if not id_keypair:
             raise KeymasterError("No valid sender keypair")
         vault = await self.get_vault(vault_id)
-        decrypted = await self.decrypt_vault(vault)
+        decrypted = await self.decrypt_vault(vault, identity)
         member_doc = await self.resolve_did(member_id, {"confirm": True})
         member_did = self.get_agent_did(member_doc)
 
@@ -2432,20 +2433,20 @@ class Keymaster:
 
         return await self.merge_data(vault_id, {"vault": vault})
 
-    async def list_vault_members(self, vault_id: str) -> dict[str, Any]:
+    async def list_vault_members(self, vault_id: str, identity: str | None = None) -> dict[str, Any]:
         vault = await self.get_vault(vault_id)
-        decrypted = await self.decrypt_vault(vault)
+        decrypted = await self.decrypt_vault(vault, identity)
 
         if decrypted["isOwner"]:
-            await self.check_vault_version(vault_id, vault)
+            await self.check_vault_version(vault_id, vault, identity)
 
         return decrypted["members"]
 
-    async def add_vault_item(self, vault_id: str, name: str, buffer: bytes) -> bool:
-        await self.check_vault_owner(vault_id)
+    async def add_vault_item(self, vault_id: str, name: str, buffer: bytes, identity: str | None = None) -> bool:
+        await self.check_vault_owner(vault_id, identity)
 
         vault = await self.get_vault(vault_id)
-        decrypted = await self.decrypt_vault(vault)
+        decrypted = await self.decrypt_vault(vault, identity)
         valid_name = self.validate_alias(name, item=True)
         encrypted_data = encrypt_bytes(vault["publicJwk"], buffer)
         cid = await self.gatekeeper.add_text(encrypted_data)
@@ -2474,14 +2475,18 @@ class Keymaster:
         vault["sha256"] = hash_json(decrypted["items"])
         return await self.merge_data(vault_id, {"vault": vault})
 
-    async def list_vault_items(self, vault_id: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def list_vault_items(
+        self, vault_id: str, options: dict[str, Any] | None = None, identity: str | None = None
+    ) -> dict[str, Any]:
         vault = await self.get_vault(vault_id, options)
-        decrypted = await self.decrypt_vault(vault)
+        decrypted = await self.decrypt_vault(vault, identity)
         return decrypted["items"]
 
-    async def get_vault_item(self, vault_id: str, name: str, options: dict[str, Any] | None = None) -> bytes | None:
+    async def get_vault_item(
+        self, vault_id: str, name: str, options: dict[str, Any] | None = None, identity: str | None = None
+    ) -> bytes | None:
         vault = await self.get_vault(vault_id, options)
-        decrypted = await self.decrypt_vault(vault)
+        decrypted = await self.decrypt_vault(vault, identity)
         item = decrypted["items"].get(name)
         if not item:
             return None
@@ -3439,13 +3444,10 @@ class Keymaster:
             await self._save_loaded_wallet(wallet, overwrite=True)
         return removed
 
-    async def add_to_held(self, did: str) -> bool:
+    async def add_to_held(self, did: str, identity: str | None = None) -> bool:
         async with self._lock:
             wallet = await self._load_stored_wallet()
-            current = wallet.get("current")
-            if not current:
-                raise KeymasterError("No current ID")
-            id_info = wallet["ids"][current]
+            id_info = await self.fetch_id_info(identity, wallet)
             # dict.fromkeys keeps insertion order, as the TypeScript Set does;
             # a set would reorder held credentials per process.
             held = dict.fromkeys(id_info.get("held", []))
@@ -4227,7 +4229,8 @@ class Keymaster:
         options = options or {}
         encrypt_for_sender = options.get("encryptForSender", True)
         include_hash = options.get("includeHash", False)
-        sender_keypair = await self.fetch_key_pair()
+        # The sender is the identity that will control the asset.
+        sender_keypair = await self.fetch_key_pair(options.get("controller"))
         if not sender_keypair:
             raise KeymasterError("No valid sender keypair")
         receiver_doc = await self.resolve_did(receiver, {"confirm": "true"})
@@ -4239,8 +4242,8 @@ class Keymaster:
         }
         return await self.create_asset({"encrypted": encrypted}, options)
 
-    async def decrypt_message(self, did: str) -> str:
-        return await self._decrypt_resolved_message(await self.resolve_did(did))
+    async def decrypt_message(self, did: str, identity: str | None = None) -> str:
+        return await self._decrypt_resolved_message(await self.resolve_did(did), identity)
 
     # Decrypts as the identity named, or the current identity.
     async def _decrypt_resolved_message(self, msg_doc: dict[str, Any], identity: str | None = None) -> str:
@@ -4273,8 +4276,8 @@ class Keymaster:
     async def encrypt_json(self, value: Any, receiver: str, options: dict[str, Any] | None = None) -> str:
         return await self.encrypt_message(json.dumps(value, separators=(",", ":")), receiver, options or {})
 
-    async def decrypt_json(self, did: str) -> Any:
-        return json.loads(await self.decrypt_message(did))
+    async def decrypt_json(self, did: str, identity: str | None = None) -> Any:
+        return json.loads(await self.decrypt_message(did, identity))
 
     async def _decrypt_resolved_json(self, msg_doc: dict[str, Any], identity: str | None = None) -> Any:
         return json.loads(await self._decrypt_resolved_message(msg_doc, identity))
@@ -4380,13 +4383,13 @@ class Keymaster:
         await self.add_vault_item(vault_did, PollItems.POLL, buffer)
         return vault_did
 
-    async def get_poll(self, identifier: str) -> dict[str, Any] | None:
+    async def get_poll(self, identifier: str, identity: str | None = None) -> dict[str, Any] | None:
         is_vault = await self.test_vault(identifier)
         if not is_vault:
             return None
 
         try:
-            buffer = await self.get_vault_item(identifier, PollItems.POLL)
+            buffer = await self.get_vault_item(identifier, PollItems.POLL, None, identity)
             if not buffer:
                 return None
             return json.loads(buffer.decode("utf-8"))
@@ -4633,14 +4636,14 @@ class Keymaster:
 
         return result
 
-    async def update_poll(self, ballot: str) -> bool:
-        id_info = await self.fetch_id_info()
+    async def update_poll(self, ballot: str, identity: str | None = None) -> bool:
+        id_info = await self.fetch_id_info(identity)
         did_ballot = await self.lookup_did(ballot)
         ballot_doc = await self.resolve_did(did_ballot)
         voter_did = ballot_doc.get("didDocument", {}).get("controller")
 
         try:
-            ballot_data = await self.decrypt_json(did_ballot)
+            ballot_data = await self.decrypt_json(did_ballot, identity)
             if not ballot_data.get("poll") or ballot_data.get("vote") is None:
                 raise KeymasterError("Invalid parameter: ballot")
         except Exception as exc:
@@ -4649,7 +4652,7 @@ class Keymaster:
         did_poll = ballot_data["poll"]
         poll_doc = await self.resolve_did(did_poll)
         owner_did = poll_doc.get("didDocument", {}).get("controller")
-        config = await self.get_poll(did_poll)
+        config = await self.get_poll(did_poll, identity)
 
         if not config:
             raise KeymasterError("Cannot find poll related to ballot")
@@ -4657,7 +4660,7 @@ class Keymaster:
             raise KeymasterError("Invalid parameter: only owner can update a poll")
 
         vault = await self.get_vault(did_poll)
-        members = await self.list_vault_members(did_poll)
+        members = await self.list_vault_members(did_poll, identity)
         if not voter_did or (voter_did != id_info["did"] and voter_did not in members):
             raise KeymasterError("Invalid parameter: voter is not a poll member")
 
@@ -4672,7 +4675,7 @@ class Keymaster:
             raise KeymasterError("Invalid parameter: ballot.vote")
 
         ballot_key = self.generate_ballot_key(vault, voter_did)
-        await self.add_vault_item(did_poll, ballot_key, did_ballot.encode("utf-8"))
+        await self.add_vault_item(did_poll, ballot_key, did_ballot.encode("utf-8"), identity)
         return True
 
     async def publish_poll(self, poll_id: str, options: dict[str, Any] | None = None) -> bool:
@@ -4814,8 +4817,9 @@ class Keymaster:
         valid_from = options.get("validFrom") or (__import__("datetime").datetime.utcnow().isoformat() + "Z")
         valid_until = options.get("validUntil")
         claims = deepcopy(options.get("claims")) if isinstance(options.get("claims"), dict) else options.get("claims")
+        identity = self._named_identity(options.get("identity"))
 
-        id_info = await self.fetch_id_info()
+        id_info = await self.fetch_id_info(identity)
         try:
             subject_uri = await self.lookup_did(subject_id)
         except Exception:
@@ -4851,7 +4855,9 @@ class Keymaster:
 
     async def issue_credential(self, credential: dict[str, Any] | None, options: dict[str, Any] | None = None) -> str:
         options = options or {}
-        id_info = await self.fetch_id_info()
+        # `controller` names the identity that issues the credential.
+        controller = self._named_identity(options.get("controller"), "controller")
+        id_info = await self.fetch_id_info(controller)
 
         if options.get("schema") and options.get("subject"):
             credential = await self.bind_credential(
@@ -4861,13 +4867,14 @@ class Keymaster:
                     "claims": options.get("claims"),
                     "validFrom": options.get("validFrom"),
                     "validUntil": options.get("validUntil"),
+                    "identity": controller,
                 },
             )
 
         if not isinstance(credential, dict) or credential.get("issuer") != id_info["did"]:
             raise KeymasterError("Invalid parameter: credential.issuer")
 
-        signed = await self.add_proof(credential)
+        signed = await self.add_proof(credential, controller)
         subject_id = credential.get("credentialSubject", {}).get("id")
         if self.is_managed_did(subject_id):
             did = await self.encrypt_json(signed, subject_id, {**options, "includeHash": True})
@@ -4887,7 +4894,7 @@ class Keymaster:
         # that creates the asset, so it cannot be known before the asset exists.
         # That is only true of the create operation: updating appends to the
         # same chain and leaves the identifier alone.
-        await self.update_credential(did, {**credential, "id": did})
+        await self.update_credential(did, {**credential, "id": did}, {"identity": controller})
 
         return did
 
@@ -4957,22 +4964,23 @@ class Keymaster:
             names[name] = info["did"]
         return {did: name for name, did in names.items()}
 
-    async def list_dmail(self) -> dict[str, Any]:
+    async def list_dmail(self, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        identity = self._named_identity((options or {}).get("identity"))
         wallet = await self._load_stored_wallet()
-        id_info = await self.fetch_id_info(None, wallet)
+        id_info = await self.fetch_id_info(identity, wallet)
         dmail_map = id_info.get("dmail") or {}
         did_to_name = self.build_did_name_map(wallet)
         dmail_list: dict[str, Any] = {}
 
         for did, entry in dmail_map.items():
             try:
-                message = await self.get_dmail_message(did)
+                message = await self.get_dmail_message(did, None, identity)
                 if not message:
                     continue
 
                 docs = await self.resolve_did(did)
                 controller = docs.get("didDocument", {}).get("controller") or ""
-                attachments = await self.list_dmail_attachments(did)
+                attachments = await self.list_dmail_attachments(did, None, identity)
                 dmail_list[did] = {
                     "message": message,
                     "to": [did_to_name.get(item, item) for item in message.get("to", [])],
@@ -4988,15 +4996,12 @@ class Keymaster:
 
         return dmail_list
 
-    async def file_dmail(self, did: str, tags: list[str]) -> bool:
+    async def file_dmail(self, did: str, tags: list[str], options: dict[str, Any] | None = None) -> bool:
+        identity = self._named_identity((options or {}).get("identity"))
         verified_tags = self.verify_tag_list(tags)
         async with self._lock:
             wallet = await self._load_stored_wallet()
-            current = wallet.get("current")
-            if not current:
-                raise KeymasterError("No current ID")
-
-            id_info = wallet["ids"][current]
+            id_info = await self.fetch_id_info(identity, wallet)
             id_info.setdefault("dmail", {})
             id_info["dmail"][did] = {"tags": verified_tags}
             await self._save_loaded_wallet(wallet, overwrite=True)
@@ -5041,17 +5046,18 @@ class Keymaster:
         return verified
 
     async def create_dmail(self, message: dict[str, Any], options: dict[str, Any] | None = None) -> str:
+        controller = self._named_identity((options or {}).get("controller"), "controller")
         dmail = await self.verify_dmail(message)
         did = await self.create_vault(options or {})
 
         for recipient in dmail["to"]:
-            await self.add_vault_member(did, recipient)
+            await self.add_vault_member(did, recipient, controller)
         for recipient in dmail["cc"]:
-            await self.add_vault_member(did, recipient)
+            await self.add_vault_member(did, recipient, controller)
 
         buffer = json.dumps({"dmail": dmail}, separators=(",", ":")).encode("utf-8")
-        await self.add_vault_item(did, DmailTags.DMAIL, buffer)
-        await self.file_dmail(did, [DmailTags.DRAFT])
+        await self.add_vault_item(did, DmailTags.DMAIL, buffer, controller)
+        await self.file_dmail(did, [DmailTags.DRAFT], {"identity": controller})
         return did
 
     async def update_dmail(self, did: str, message: dict[str, Any]) -> bool:
@@ -5065,25 +5071,28 @@ class Keymaster:
         buffer = json.dumps({"dmail": dmail}, separators=(",", ":")).encode("utf-8")
         return await self.add_vault_item(did, DmailTags.DMAIL, buffer)
 
-    async def send_dmail(self, did: str) -> str | None:
-        dmail = await self.get_dmail_message(did)
+    async def send_dmail(self, did: str, options: dict[str, Any] | None = None) -> str | None:
+        identity = self._named_identity((options or {}).get("identity"))
+        dmail = await self.get_dmail_message(did, None, identity)
         if not dmail:
             return None
 
         valid_until = (__import__("datetime").datetime.utcnow() + __import__("datetime").timedelta(days=7)).isoformat() + "Z"
         notice = await self.create_notice(
             {"to": [*dmail["to"], *dmail["cc"]], "dids": [did]},
-            {"registry": self.ephemeral_registry, "validUntil": valid_until},
+            {"registry": self.ephemeral_registry, "validUntil": valid_until, "controller": identity},
         )
         if notice:
-            await self.file_dmail(did, [DmailTags.SENT])
+            await self.file_dmail(did, [DmailTags.SENT], {"identity": identity})
         return notice
 
-    async def get_dmail_message(self, did: str, options: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    async def get_dmail_message(
+        self, did: str, options: dict[str, Any] | None = None, identity: str | None = None
+    ) -> dict[str, Any] | None:
         if not await self.test_vault(did, options):
             return None
 
-        buffer = await self.get_vault_item(did, DmailTags.DMAIL, options)
+        buffer = await self.get_vault_item(did, DmailTags.DMAIL, options, identity)
         if not buffer:
             return None
 
@@ -5095,15 +5104,20 @@ class Keymaster:
         dmail = data.get("dmail") if isinstance(data, dict) else None
         return dmail if isinstance(dmail, dict) else None
 
-    async def list_dmail_attachments(self, did: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
-        items = await self.list_vault_items(did, options)
+    async def list_dmail_attachments(
+        self, did: str, options: dict[str, Any] | None = None, identity: str | None = None
+    ) -> dict[str, Any]:
+        items = await self.list_vault_items(did, options, identity)
         items.pop(DmailTags.DMAIL, None)
         return items
 
-    async def add_dmail_attachment(self, did: str, name: str, buffer: bytes) -> bool:
+    async def add_dmail_attachment(
+        self, did: str, name: str, buffer: bytes, options: dict[str, Any] | None = None
+    ) -> bool:
+        identity = self._named_identity((options or {}).get("identity"))
         if name == DmailTags.DMAIL:
             raise KeymasterError('Invalid parameter: Cannot add attachment with reserved name "dmail"')
-        return await self.add_vault_item(did, name, buffer)
+        return await self.add_vault_item(did, name, buffer, identity)
 
     async def remove_dmail_attachment(self, did: str, name: str) -> bool:
         if name == DmailTags.DMAIL:
@@ -5113,11 +5127,11 @@ class Keymaster:
     async def get_dmail_attachment(self, did: str, name: str) -> bytes | None:
         return await self.get_vault_item(did, name)
 
-    async def import_dmail(self, did: str) -> bool:
-        dmail = await self.get_dmail_message(did)
+    async def import_dmail(self, did: str, identity: str | None = None) -> bool:
+        dmail = await self.get_dmail_message(did, None, identity)
         if not dmail:
             return False
-        return await self.file_dmail(did, [DmailTags.INBOX, DmailTags.UNREAD])
+        return await self.file_dmail(did, [DmailTags.INBOX, DmailTags.UNREAD], {"identity": identity})
 
     async def verify_did_list(self, did_list: list[str]) -> list[str]:
         if not isinstance(did_list, list):
@@ -5144,9 +5158,9 @@ class Keymaster:
         verified_dids = await self.verify_did_list(dids)
         return {"to": verified_to, "dids": verified_dids}
 
-    async def is_ballot(self, ballot_did: str) -> bool:
+    async def is_ballot(self, ballot_did: str, identity: str | None = None) -> bool:
         try:
-            ballot = await self.decrypt_json(ballot_did)
+            ballot = await self.decrypt_json(ballot_did, identity)
         except Exception:
             return False
 
@@ -5166,23 +5180,19 @@ class Keymaster:
         notice = await self.verify_notice(message)
         return await self.merge_data(identifier, {"notice": notice})
 
-    async def add_to_notices(self, did: str, tags: list[str]) -> bool:
+    async def add_to_notices(self, did: str, tags: list[str], identity: str | None = None) -> bool:
         verified_tags = self.verify_tag_list(tags)
         async with self._lock:
             wallet = await self._load_stored_wallet()
-            current = wallet.get("current")
-            if not current:
-                raise KeymasterError("No current ID")
-
-            id_info = wallet["ids"][current]
+            id_info = await self.fetch_id_info(identity, wallet)
             notices = id_info.setdefault("notices", {})
             notices[did] = {"tags": verified_tags}
             await self._save_loaded_wallet(wallet, overwrite=True)
         return True
 
-    async def import_notice(self, did: str) -> bool:
+    async def import_notice(self, did: str, identity: str | None = None) -> bool:
         wallet = await self._load_stored_wallet()
-        id_info = await self.fetch_id_info(None, wallet)
+        id_info = await self.fetch_id_info(identity, wallet)
 
         if did in (id_info.get("notices") or {}):
             return True
@@ -5197,40 +5207,40 @@ class Keymaster:
             return False
 
         for notice_did in notice.get("dids") or []:
-            dmail = await self.get_dmail_message(notice_did)
+            dmail = await self.get_dmail_message(notice_did, None, identity)
             if dmail:
-                imported = await self.import_dmail(notice_did)
+                imported = await self.import_dmail(notice_did, identity)
                 if imported:
-                    await self.add_to_notices(did, [NoticeTags.DMAIL])
+                    await self.add_to_notices(did, [NoticeTags.DMAIL], identity)
                 continue
 
-            if await self.is_ballot(notice_did):
+            if await self.is_ballot(notice_did, identity):
                 imported = False
                 try:
-                    imported = await self.update_poll(notice_did)
+                    imported = await self.update_poll(notice_did, identity)
                 except Exception:
                     imported = False
 
                 if imported:
-                    await self.add_to_notices(did, [NoticeTags.BALLOT])
+                    await self.add_to_notices(did, [NoticeTags.BALLOT], identity)
                 continue
 
-            poll = await self.get_poll(notice_did)
+            poll = await self.get_poll(notice_did, identity)
             if poll:
-                await self.add_to_notices(did, [NoticeTags.POLL])
+                await self.add_to_notices(did, [NoticeTags.POLL], identity)
                 continue
 
-            accepted = await self.accept_credential(notice_did)
+            accepted = await self.accept_credential(notice_did, identity)
             if accepted:
-                await self.add_to_notices(did, [NoticeTags.CREDENTIAL])
+                await self.add_to_notices(did, [NoticeTags.CREDENTIAL], identity)
                 continue
 
             return False
 
         return True
 
-    async def search_notices(self) -> bool:
-        id_info = await self.fetch_id_info()
+    async def search_notices(self, identity: str | None = None) -> bool:
+        id_info = await self.fetch_id_info(identity)
         where = {"notice.to[*]": {"$in": [id_info["did"]]}}
 
         try:
@@ -5244,21 +5254,17 @@ class Keymaster:
                 continue
 
             try:
-                await self.import_notice(notice_did)
+                await self.import_notice(notice_did, identity)
             except Exception:
                 continue
 
         return True
 
-    async def cleanup_notices(self) -> bool:
+    async def cleanup_notices(self, identity: str | None = None) -> bool:
         changed = False
         async with self._lock:
             wallet = await self._load_stored_wallet()
-            current = wallet.get("current")
-            if not current:
-                raise KeymasterError("No current ID")
-
-            id_info = wallet["ids"][current]
+            id_info = await self.fetch_id_info(identity, wallet)
             notices = id_info.get("notices")
             if not notices:
                 return True
@@ -5278,9 +5284,10 @@ class Keymaster:
 
         return True
 
-    async def refresh_notices(self) -> bool:
-        await self.search_notices()
-        return await self.cleanup_notices()
+    async def refresh_notices(self, options: dict[str, Any] | None = None) -> bool:
+        identity = self._named_identity((options or {}).get("identity"))
+        await self.search_notices(identity)
+        return await self.cleanup_notices(identity)
 
     async def send_credential(self, did: str, options: dict[str, Any] | None = None) -> str | None:
         vc = await self.get_credential(did)
@@ -5293,9 +5300,12 @@ class Keymaster:
         message = {"to": [subject_id], "dids": [did]}
         return await self.create_notice(message, {"registry": self.ephemeral_registry, "validUntil": valid_until, **(options or {})})
 
-    async def update_credential(self, did: str, credential: dict[str, Any]) -> bool:
+    async def update_credential(
+        self, did: str, credential: dict[str, Any], options: dict[str, Any] | None = None
+    ) -> bool:
+        identity = self._named_identity((options or {}).get("identity"))
         did = await self.lookup_did(did)
-        original = await self.decrypt_json(did)
+        original = await self.decrypt_json(did, identity)
         if not self.is_verifiable_credential(original):
             raise KeymasterError("Invalid parameter: did is not a credential")
         if not isinstance(credential, dict) or not isinstance(credential.get("credentialSubject"), dict) or not credential["credentialSubject"].get("id"):
@@ -5303,9 +5313,9 @@ class Keymaster:
 
         unsigned = deepcopy(credential)
         unsigned.pop("proof", None)
-        signed = await self.add_proof(unsigned)
+        signed = await self.add_proof(unsigned, identity)
         message = json.dumps(signed, separators=(",", ":"))
-        sender_keypair = await self.fetch_key_pair()
+        sender_keypair = await self.fetch_key_pair(identity)
         if not sender_keypair:
             raise KeymasterError("No valid sender keypair")
 
@@ -5344,14 +5354,14 @@ class Keymaster:
                 pass
         return issued
 
-    async def accept_credential(self, did: str) -> bool:
+    async def accept_credential(self, did: str, identity: str | None = None) -> bool:
         try:
-            id_info = await self.fetch_id_info()
+            id_info = await self.fetch_id_info(identity)
             credential_did = await self.lookup_did(did)
-            vc = await self.decrypt_json(credential_did)
+            vc = await self.decrypt_json(credential_did, identity)
             if self.is_verifiable_credential(vc) and vc.get("credentialSubject", {}).get("id") != id_info["did"]:
                 return False
-            return await self.add_to_held(credential_did)
+            return await self.add_to_held(credential_did, identity)
         except Exception:
             return False
 
@@ -5420,9 +5430,10 @@ class Keymaster:
 
         return await self.accept_credential(credential_did)
 
-    async def get_credential(self, identifier: str) -> dict[str, Any] | None:
+    async def get_credential(self, identifier: str, options: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        identity = self._named_identity((options or {}).get("identity"))
         did = await self.lookup_did(identifier)
-        vc = await self.decrypt_json(did)
+        vc = await self.decrypt_json(did, identity)
         if not self.is_verifiable_credential(vc):
             return None
         return vc
@@ -5608,16 +5619,22 @@ class Keymaster:
 
         return doc
 
+    @staticmethod
+    def _named_identity(identity: Any, field: str = "identity") -> str | None:
+        """An identity named in the options of a method that otherwise acts as
+        the current identity. A service that shares a Keymaster names its own,
+        because every caller of the wallet shares the current identity."""
+        if identity is not None and (not isinstance(identity, str) or identity == ""):
+            raise KeymasterError(f"Invalid parameter: {field}")
+        return identity
+
     async def verify_response(self, response_did: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
         options = options or {}
         retries = options.get("retries") or 0
         delay = options.get("delay", 1000)
         version_time = options.get("versionTime")
         version_sequence = options.get("versionSequence")
-        identity = options.get("identity")
-
-        if identity is not None and (not isinstance(identity, str) or identity == ""):
-            raise KeymasterError("Invalid parameter: identity")
+        identity = self._named_identity(options.get("identity"))
 
         if version_time is not None and not self._is_rfc3339_date_time(version_time):
             raise KeymasterError("Invalid parameter: versionTime")
