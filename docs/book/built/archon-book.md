@@ -3547,11 +3547,11 @@ The `@didcid/*` packages an app uses carry versions of their own, published with
 
 # 12. Worked examples
 
-**At the end of this chapter** you have three complete apps to start from: a community that admits members with a credential, an API that charges in ecash for each call, and a site that publishes on Memeplex for its users.
+**At the end of this chapter** you have four complete apps to start from: a community that admits members with a credential, an API that charges in ecash for each call, a site that publishes on Memeplex for its users, and a notary that proves a document existed by a given time.
 
 **Needs:** chapters 4 to 9. The paid API needs a node with a Cashu mint, such as the test stack the book's examples run against (see [Reading the examples](README.md#reading-the-examples)).
 
-**Examples:** `community.ts` in `examples/12-community/` and `site.ts` in `examples/12-publishing/`, run in-process; `paid-api.ts` in `examples/12-paid-api/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does.
+**Examples:** `community.ts` in `examples/12-community/`, `site.ts` in `examples/12-publishing/` and `notary.ts` in `examples/12-notary/`, run in-process; `paid-api.ts` in `examples/12-paid-api/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does.
 
 Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates an asset (a challenge, a credential, a vault, a dmail) and `identity` or the identity's name when it acts on one (checking an answer, binding a credential, a vault's items, sending dmail, receiving ecash), so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11). Some calls still take no identity and act as the current one, such as `removeVaultMember` and `rotateVaultKey`, which the community uses to expel a member; an app that uses them on a shared service is exposed to another caller changing the current identity, which is why each app here has a wallet of its own.
 
@@ -4230,6 +4230,139 @@ Alice's posts: [
 ```
 
 A site that keeps running needs what the example leaves out: a store for sessions and challenges, a per-user limit on how often it publishes, since each post is an operation anchored on a chain, and a way for users to see and move what it holds for them. Memepool (`services/memepool`) is such a site, built from these same parts.
+
+## A notary
+
+A DID anchored on a chain gives an app a time that nobody can move earlier, including whoever created the DID. A version's `didDocumentMetadata.timestamp.upperBound` is the block that anchored it (chapter 3), so whatever that version holds existed by that block. The notary uses this to prove that a document existed by a given time without anyone having to trust the notary: the user stamps the document by creating an asset that holds its SHA-256 hash on `BTC:mainnet`, and anyone with the document and the stamp's DID checks it on any node.
+
+The check reads the stamp's first version, the creation, with `versionSequence: 1`. The asset's controller can change it later, but every version is kept, so a later change gets a later block and leaves the first version's time as it was. The check does not rely on `confirmed`, because a creation counts as confirmed from the start; a stamp that no block has anchored yet has no upper bound, and proves nothing about time until it has one. The example anchors the stamp itself with `anchor` from [`node.ts`](../../book/examples/09-publishing/node.ts); on a node, the chain mediator anchors it in its next batch, which on Bitcoin takes as long as the node takes to fill and confirm a batch.
+
+```ts
+import { createHash } from 'node:crypto';
+import type Keymaster from '@didcid/keymaster';
+import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
+import type { Book } from '../book.js';
+import { anchor } from '../09-publishing/node.js';
+
+// The chain whose blocks give the time. A version's upper bound is the block
+// that anchored it, so the stamp must be created on a chain registry.
+const REGISTRY = 'BTC:mainnet';
+
+function sha256(document: Buffer): string {
+    return createHash('sha256').update(document).digest('hex');
+}
+
+// Stamps a document: creates an asset holding its hash on the chain. The
+// document itself stays with the user; only its hash is public.
+export async function stamp(keymaster: Keymaster, document: Buffer): Promise<string> {
+    return keymaster.createAsset({ notarized: { sha256: sha256(document) } }, { registry: REGISTRY });
+}
+
+export interface Block {
+    height: number;
+    time: string;
+}
+
+export interface Existed {
+    // The block that anchored the stamp: the document existed by then.
+    by: Block;
+    // The latest block the stamp's creator said they had seen, if any. This
+    // is the creator's choice, so it shows only that the stamp was made after
+    // that block at the earliest, and says nothing about the document.
+    after?: Block;
+}
+
+// Checks a document against a stamp, from the stamp's DID alone, on any node.
+// It reads the stamp's first version, the creation, so a later change to the
+// asset cannot change the time it reports.
+export async function check(gatekeeper: GatekeeperInterface, did: string, document: Buffer): Promise<Existed | null> {
+    const first = await gatekeeper.resolveDID(did, { versionSequence: 1 });
+    const data = first.didDocumentData as { notarized?: { sha256?: unknown } } | undefined;
+
+    if (first.didDocumentRegistration?.registry !== REGISTRY || data?.notarized?.sha256 !== sha256(document)) {
+        return null;
+    }
+
+    // A creation counts as confirmed from the start, so `confirmed` does not
+    // say it is anchored. Only the upper bound does.
+    const { upperBound, lowerBound } = first.didDocumentMetadata?.timestamp ?? {};
+    if (!upperBound) {
+        return null;
+    }
+
+    return {
+        by: { height: upperBound.height, time: upperBound.timeISO },
+        after: lowerBound && { height: lowerBound.height, time: lowerBound.timeISO },
+    };
+}
+
+// Prints which blocks a check reports.
+const blocks = (existed: Existed | null) => existed && { by: existed.by.height, after: existed.after?.height };
+
+export default async function notary({ keymaster, newKeymaster, gatekeeper, log }: Book) {
+    await keymaster.createId('Alice');
+    const contract = Buffer.from('Alice agrees to deliver 40 jars of honey by June.');
+
+    // Alice stamps her document. Until a block anchors the stamp, it proves
+    // nothing about time.
+    const did = await stamp(keymaster, contract);
+    log('Before anchoring:', blocks(await check(gatekeeper, did, contract)));
+
+    // On a node, the chain mediator anchors the stamp in its next batch.
+    await anchor(gatekeeper, REGISTRY);
+    log('After anchoring:', blocks(await check(gatekeeper, did, contract)));
+
+    // Any other document fails, even one differing by a character.
+    log('Another document:', blocks(await check(gatekeeper, did, Buffer.from('Alice agrees to deliver 400 jars of honey by June.'))));
+
+    // Alice changes the asset later, and that change is anchored in a later
+    // block. The stamp's first version, and the time it reports, stay as
+    // they were.
+    await keymaster.mergeData(did, { notarized: { sha256: sha256(Buffer.from('a different document')) } });
+    await anchor(gatekeeper, REGISTRY);
+    const latest = await gatekeeper.resolveDID(did);
+    log('Latest version:', latest.didDocumentMetadata?.versionSequence, 'anchored in block', latest.didDocumentMetadata?.timestamp?.upperBound?.height);
+    log('Checked again:', blocks(await check(gatekeeper, did, contract)));
+
+    // Anyone with a copy of the document can stamp it too, so a stamp shows
+    // that the document's hash existed by its block, not who wrote it, and not
+    // that it did not exist earlier.
+    const bobsWallet = await newKeymaster();
+    await bobsWallet.createId('Bob');
+    const copy = await stamp(bobsWallet, contract);
+    await anchor(gatekeeper, REGISTRY);
+    const bobs = await check(gatekeeper, copy, contract);
+    // Bob's stamp was made after block 2, the latest his Keymaster knew of,
+    // so it has a lower bound too.
+    log('Bob\'s stamp:', blocks(bobs));
+    log('Signed by Bob:', (await gatekeeper.resolveDID(copy)).didDocument?.controller === (await bobsWallet.fetchIdInfo()).did);
+}
+```
+
+*`12-notary/notary.ts`*
+
+Output:
+
+```text
+Before anchoring: null
+After anchoring: {
+  "by": 1
+}
+Another document: null
+Latest version: 2 anchored in block 2
+Checked again: {
+  "by": 1
+}
+Bob's stamp: {
+  "by": 3,
+  "after": 2
+}
+Signed by Bob: true
+```
+
+A stamp proves only that the hash existed by the block. It does not show who wrote the document, since anyone with a copy can stamp it, as Bob does in the example, and it does not show that the document did not exist earlier. A version may also have a `lowerBound`: Keymaster names the latest block it knows of when it creates the operation, and nobody can name a block before it exists, so the stamp was made after that block. The creator chooses which block to name, though, so the lower bound limits only how early the stamp could have been made, and says nothing about the document. Only the hash is public, so a document that must stay private stays with the user; a short or guessable document can be found from its hash, and the user adds a random value to such a document before stamping it.
+
+A production notary has no server at all: stamping and checking are a few lines in the user's own wallet or app. What it adds is waiting for the anchor, and keeping the DID with the document, since the stamp cannot be found from the document alone.
 
 
 # 13. Security
