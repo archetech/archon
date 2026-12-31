@@ -17,7 +17,11 @@ export default async function findAndFollow({ keymaster, gatekeeper, log }: Book
 
     // The view the app keeps: the current data of each gardener.
     const view = new Map<string, unknown>();
-    const gardens = (data: unknown) => ((data as { topics?: string[] } | undefined)?.topics ?? []).includes('gardening');
+    // Public data is any JSON its controller chose, so check its shape.
+    const gardens = (data: unknown) => {
+        const topics = (data as { topics?: unknown } | undefined)?.topics;
+        return Array.isArray(topics) && topics.includes('gardening');
+    };
     const apply = async (dids: string[]) => {
         for (const [did, versions] of zip(dids, await gatekeeper.resolveVersions(dids))) {
             // A DID with no history (removed meanwhile) is absent from the view.

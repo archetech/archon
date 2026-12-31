@@ -307,7 +307,7 @@ A wallet knows the DIDs it created and the ones it was given. An app that lists 
 
 Both read only `didDocumentData`, the current version of each DID, and both return DIDs in the order the node first indexed them. To read what the DIDs say, resolve them.
 
-`resolveVersions(dids)` (`POST /api/v1/dids/versions`) returns every version of each DID, oldest first, each exactly what `resolveDID` returns for that `versionSequence`, and an empty list for a DID the node cannot resolve. The route takes at most 100 DIDs, each named once; the client takes any number, asks for each distinct DID once in batches of 100, and answers every position of the list it was given. An app that needs a DID's history reads it from here and applies its own rules to the versions, rather than reading the node's events and applying their operations itself, which would repeat what resolution does.
+`resolveVersions(dids)` (`POST /api/v1/dids/versions`) returns every version of each DID, oldest first, each what `resolveDID` returns for that `versionSequence` without its `didResolutionMetadata`, and an empty list for a DID the node cannot resolve. The route takes at most 100 DIDs, each named once; the client takes any number, asks for each distinct DID once in batches of 100, and answers every position of the list it was given. An app that needs a DID's history reads it from here and applies its own rules to the versions, rather than reading the node's events and applying their operations itself, which would repeat what resolution does.
 
 `resolveVersionId(versionId)` (`GET /api/v1/versions/:versionId`) reads a version from its version ID alone, without the DID: the node finds the DID the operation targets and answers what `resolveDID(did, { versionId })` answers. A version ID the DID's history does not contain is `notFound`.
 
@@ -342,7 +342,11 @@ export default async function findAndFollow({ keymaster, gatekeeper, log }: Book
 
     // The view the app keeps: the current data of each gardener.
     const view = new Map<string, unknown>();
-    const gardens = (data: unknown) => ((data as { topics?: string[] } | undefined)?.topics ?? []).includes('gardening');
+    // Public data is any JSON its controller chose, so check its shape.
+    const gardens = (data: unknown) => {
+        const topics = (data as { topics?: unknown } | undefined)?.topics;
+        return Array.isArray(topics) && topics.includes('gardening');
+    };
     const apply = async (dids: string[]) => {
         for (const [did, versions] of zip(dids, await gatekeeper.resolveVersions(dids))) {
             // A DID with no history (removed meanwhile) is absent from the view.
