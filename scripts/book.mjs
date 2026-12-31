@@ -24,6 +24,7 @@ export const EXAMPLES = path.join(BOOK, 'examples');
 export const BUILT = path.join(BOOK, 'built');
 export const NOT_RUN = path.join(ROOT, 'tests/book/not-run.json');
 export const STACK = path.join(ROOT, 'tests/book/stack.json');
+export const CHAIN = path.join(ROOT, 'tests/book/chain.json');
 
 const MARKER = /^<!-- example: (\S+) -->$/gm;
 const CHAPTER = /^\d\d-[a-z0-9-]+\.md$/;
@@ -48,6 +49,13 @@ export function notRun() {
 // The examples that run against the test stack rather than in-process.
 export function stackExamples() {
     return JSON.parse(readFileSync(STACK, 'utf-8'));
+}
+
+// The Python examples in stack.json that anchor on BTC:mainnet, which the
+// test stack has no chain for. They run in the same suite, which has Python,
+// against the book's test node (tests/book/chain-node.ts) instead.
+export function chainExamples() {
+    return JSON.parse(readFileSync(CHAIN, 'utf-8'));
 }
 
 export function outputPath(example) {

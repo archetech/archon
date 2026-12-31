@@ -1,0 +1,19 @@
+Published: {
+  "kind": "post",
+  "title": "Notes on anchoring",
+  "summary": "Why a publication waits for its block.",
+  "content": {
+    "cid": "<cid 1>",
+    "type": "text/markdown",
+    "bytes": 64
+  },
+  "v": 1,
+  "author": "did:cid:…1"
+}
+Author is Alice: true
+Before its block: not in the indexer
+Anchored: published, create attributed
+Edited: published, create attributed, update pending
+Edit anchored: published, create attributed, update attributed
+Withdrawn: withdrawn, create attributed, update attributed, delete attributed
+On hyperswarm: Invalid parameter: options.registry: hyperswarm is not a registry an object may be published on (BTC:mainnet, ZEC:mainnet, ETH:mainnet, SOL:mainnet-beta)

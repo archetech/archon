@@ -1,15 +1,12 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import Gatekeeper from '@didcid/gatekeeper';
 import Keymaster from '@didcid/keymaster';
 import CipherNode from '@didcid/cipher/node';
-import DbJsonMemory from '@didcid/gatekeeper/db/json-memory';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import MemoryClient from '@didcid/ipfs/memory';
-import type { Operation } from '@didcid/clients/gatekeeper-types';
-import { createEvents } from '../../services/mediators/hyperswarm/src/events.ts';
 import { allExamples, build, BUILT, EXAMPLES, notRun, stackExamples } from '../../scripts/book.mjs';
 import { expectRecorded, runExample } from './harness.ts';
+import { newBookNode } from './book-node.ts';
 
 // Runs the book's examples in-process, each against a new in-memory node, and
 // compares what each prints with the output recorded beside it, which
@@ -23,32 +20,6 @@ const run = examples.filter(example => !(example in skipped) && !onStack.include
 
 let ipfs: MemoryClient;
 
-// A node whose Hyperswarm mediator has already shared each operation and
-// merged it back, as a running node's mediator does within seconds, so an
-// update on hyperswarm is confirmed when the example reads it.
-class BookNode extends Gatekeeper {
-    async updateDID(operation: Operation): Promise<boolean> {
-        const ok = await super.updateDID(operation);
-        await this.merge();
-        return ok;
-    }
-
-    async deleteDID(operation: Operation): Promise<boolean> {
-        const ok = await super.deleteDID(operation);
-        await this.merge();
-        return ok;
-    }
-
-    private async merge() {
-        const queue = await this.getQueue('hyperswarm');
-        if (queue.length) {
-            await this.clearQueue('hyperswarm', queue);
-            await this.importBatch(createEvents(queue));
-            await this.processEvents();
-        }
-    }
-}
-
 beforeAll(async () => {
     // What an app reads from its configuration (02-setup/library.ts).
     process.env.ARCHON_PASSPHRASE ||= 'book example passphrase';
@@ -60,10 +31,8 @@ afterAll(async () => {
     await ipfs.stop();
 });
 
-// BTC:mainnet is there for chapter 9's examples, which anchor what they
-// publish on it themselves, as its mediator would (09-publishing/node.ts).
 function newNode() {
-    const gatekeeper = new BookNode({ db: new DbJsonMemory('book'), ipfs, registries: ['local', 'hyperswarm', 'BTC:mainnet'] });
+    const gatekeeper = newBookNode(ipfs);
     const cipher = new CipherNode();
     const newKeymaster = async () => {
         const keymaster = new Keymaster({ gatekeeper, wallet: new WalletJsonMemory(), cipher, passphrase: 'passphrase' });

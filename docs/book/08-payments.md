@@ -4,7 +4,7 @@
 
 **It needs** chapter 3, and chapter 7 for payments to a DID. Every example needs a node with Drawbridge: Lightning needs the node's Lightning service, and Cashu its mint, or another mint.
 
-**Examples:** `cashu.ts` and `cashu-to-did.ts`, run against a node, and `lightning.ts` and `l402.ts`, which run against regtest Lightning in `tests/cashu-regtest` rather than in the book's tests, in `examples/08-payments/`.
+**Examples:** `cashu.ts` and `cashu-to-did.ts`, run against a node, and `lightning.ts` and `l402.ts`, which run against regtest Lightning in `tests/cashu-regtest` rather than in the book's tests, in `examples/08-payments/`. `cashu.py` is `cashu.ts` in Python, run against a node.
 
 ## Lightning
 
@@ -67,6 +67,10 @@ Keymaster never contacts a mint the identity has not added: it refuses a token f
 A NUT-18 payment request (`creqA…`, or `creqB…`) names an amount and the mints it accepts. `decodeCashuRequest(request)` reports the amount, the mints, and which of them the identity holds, without paying. `payCashuRequest(request, { max })` sends a token for the amount from that mint and returns it for the app to hand over; it refuses a request for more than `max`.
 
 <!-- example: 08-payments/cashu.ts -->
+
+In Python, where Keymaster reads payment requests and does not make them, Bob's app encodes the request itself, as CBOR in `creqA` form:
+
+<!-- example: 08-payments/cashu.py -->
 
 ### Paying a DID
 
