@@ -4602,10 +4602,16 @@ export class SharedFolder {
     unshare(members: string[]): Promise<void> {
         return this.inTurn(async () => {
             this.unfinished = true;
+            // Each returns false for a change the node did not accept (and a
+            // removal of the owner), which leaves the removal unfinished too.
             for (const member of members) {
-                await this.keymaster.removeVaultMember(this.did, member);
+                if (!await this.keymaster.removeVaultMember(this.did, member)) {
+                    throw new Error(`could not remove ${member}`);
+                }
             }
-            await this.keymaster.rotateVaultKey(this.did);
+            if (!await this.keymaster.rotateVaultKey(this.did)) {
+                throw new Error('could not rotate the key');
+            }
             this.unfinished = false;
         });
     }
