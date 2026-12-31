@@ -3063,7 +3063,7 @@ node-runner (`./setup-node`) is a web app for running the full stack: it edits `
 
 The Keymaster service has one wallet, which holds the node's identity (`ARCHON_NODE_ID`) among others, and that wallet has one current identity, which every caller of the service shares and any caller can change. A service that signs as an identity of its own, and an app that runs one, should not change the shared current identity, because another caller can change it back in between. Memepool keeps its key in a wallet of its own (`data/memepool/wallet.json`) for this reason.
 
-Herald uses the node's Keymaster service by default (`ARCHON_HERALD_KEYMASTER_URL`): its identity, `ARCHON_HERALD_NAME`, is one of the identities in the node's wallet, and Herald names it when it creates and verifies sign-in challenges. Herald can have a wallet of its own instead: set the URL empty and give it a passphrase, and it keeps its wallet in `data/herald/wallet.json`:
+Herald uses the node's Keymaster service by default (`ARCHON_HERALD_KEYMASTER_URL`): its identity, `ARCHON_HERALD_NAME`, is one of the identities in the node's wallet, and Herald names it in every call it makes as that identity, for sign-in challenges, name credentials and the email bridge's dmail, and never changes the current identity. Herald can have a wallet of its own instead: set the URL empty and give it a passphrase, and it keeps its wallet in `data/herald/wallet.json`:
 
 ```env
 ARCHON_HERALD_KEYMASTER_URL=
@@ -3114,7 +3114,7 @@ The `@didcid/*` packages an app uses carry versions of their own, published with
 
 **Examples:** `community.ts` in `examples/12-community/` and `site.ts` in `examples/12-publishing/`, run in-process; `paid-api.ts` in `examples/12-paid-api/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does.
 
-Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates a challenge, `identity` when it checks the answer and the identity's name when it adds a mint and receives ecash, so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11). Other calls take no identity and act as the current one, such as `createVault` and `encryptJSON`, whose `controller` option names the asset's controller but not the key they encrypt with; an app that uses them on a shared service is exposed to another caller changing the current identity, which is why each app here has a wallet of its own.
+Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates an asset (a challenge, a credential, a vault, a dmail) and `identity` or the identity's name when it acts on one (checking an answer, binding a credential, a vault's items, sending dmail, receiving ecash), so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11). Some calls still take no identity and act as the current one, such as `removeVaultMember` and `rotateVaultKey`, which the community uses to expel a member; an app that uses them on a shared service is exposed to another caller changing the current identity, which is why each app here has a wallet of its own.
 
 ## A credential-gated community
 
@@ -3155,10 +3155,10 @@ export class Community {
             type: 'object',
             properties: { member: { type: 'string' } },
             required: ['member'],
-        });
+        }, { controller: name });
         // A public list of members, and a vault only they and the community read.
-        const members = await keymaster.createGroup(`${name} members`);
-        const vault = await keymaster.createVault();
+        const members = await keymaster.createGroup(`${name} members`, { controller: name });
+        const vault = await keymaster.createVault({ controller: name });
         return new Community(keymaster, name, did, schema, members, vault);
     }
 
@@ -3191,10 +3191,11 @@ export class Community {
                 throw new Error('already a member');
             }
             const credential = await this.keymaster.issueCredential(
-                await this.keymaster.bindCredential(user, { schema: this.schema, claims: { member: this.name } }),
+                await this.keymaster.bindCredential(user, { schema: this.schema, claims: { member: this.name }, identity: this.name }),
+                { controller: this.name },
             );
             await this.keymaster.addGroupMember(this.members, user);
-            await this.keymaster.addVaultMember(this.vaultDid, user);
+            await this.keymaster.addVaultMember(this.vaultDid, user, this.name);
             this.credentials.set(user, credential);
             return credential;
         });
@@ -3234,7 +3235,7 @@ export class Community {
     }
 
     async share(name: string, text: string): Promise<void> {
-        await this.inTurn(() => this.keymaster.addVaultItem(this.vaultDid, name, Buffer.from(text)));
+        await this.inTurn(() => this.keymaster.addVaultItem(this.vaultDid, name, Buffer.from(text), this.name));
     }
 
     // What a signed-in user may read. The community checks the list at each
@@ -3245,14 +3246,14 @@ export class Community {
         if (!session || session.expires <= Date.now() || !await this.keymaster.testGroup(this.members, session.did)) {
             throw new Error('members only');
         }
-        const item = await this.keymaster.getVaultItem(this.vaultDid, name);
+        const item = await this.keymaster.getVaultItem(this.vaultDid, name, undefined, this.name);
         return item ? item.toString() : 'no such item';
     }
 
     // Sends a dmail to every member on the list.
     async announce(subject: string, body: string): Promise<void> {
         const { members } = (await this.keymaster.getGroup(this.members))!;
-        await this.keymaster.sendDmail(await this.keymaster.createDmail({ to: members, subject, body }));
+        await this.keymaster.sendDmail(await this.keymaster.createDmail({ to: members, subject, body }, { controller: this.name }), { identity: this.name });
     }
 
     // Ends a membership. The community removes the member from the vault and
