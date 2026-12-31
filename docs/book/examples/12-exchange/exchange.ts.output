@@ -1,0 +1,28 @@
+Listed: [
+  {
+    "price": 40,
+    "adultsOnly": false
+  },
+  {
+    "price": 60,
+    "adultsOnly": true
+  }
+]
+The print is held by: Alice
+Held by, version by version: [
+  "Carol",
+  "Exchange",
+  "Alice"
+]
+Bob buys the wine: this item is for adults: show a credential that you are over 18
+Bob buys the wine with a credential not yet valid: this item is for adults: show a credential that you are over 18
+What her credential says: {
+  "id": "did:cid:…1",
+  "over18": true
+}
+Alice buys the wine: bought
+The wine is held by: Alice
+Bob lists the vase: the exchange does not hold this item for you
+Alice buys the vase: payment refused - still listed: true
+The vase is held by: Carol
+Owed to Carol: 100 items owed: 0 payments unsettled: 0
