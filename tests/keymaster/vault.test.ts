@@ -270,6 +270,136 @@ describe('removeVaultMember', () => {
     });
 });
 
+describe('rotateVaultKey', () => {
+    it('should give the vault a new key that a removed member cannot read', async () => {
+        const alice = await keymaster.createId('Alice');
+        const carol = await keymaster.createId('Carol');
+        await keymaster.createId('Bob');
+        const did = await keymaster.createVault();
+        const small = Buffer.from('small item');
+        const large = Buffer.alloc(16 * 1024, 'x');
+
+        await keymaster.addVaultMember(did, alice);
+        await keymaster.addVaultMember(did, carol);
+        await keymaster.addVaultItem(did, 'small.txt', small);
+        await keymaster.addVaultItem(did, 'large.bin', large);
+
+        const before = await keymaster.resolveDID(did);
+        const versionSequence = Number(before.didDocumentMetadata!.versionSequence);
+        const oldVault = await keymaster.getVault(did);
+
+        await keymaster.removeVaultMember(did, alice);
+        expect((await keymaster.getVault(did)).publicJwk).toStrictEqual(oldVault.publicJwk);
+
+        const ok = await keymaster.rotateVaultKey(did);
+        expect(ok).toBe(true);
+
+        const later = Buffer.from('added after Alice left');
+        await keymaster.addVaultItem(did, 'later.txt', later);
+
+        const vault = await keymaster.getVault(did);
+        expect(vault.publicJwk).not.toStrictEqual(oldVault.publicJwk);
+        expect(Object.keys(vault.keys).length).toBe(2);
+
+        // The owner and the remaining member read old and new items
+        for (const name of ['Bob', 'Carol']) {
+            await keymaster.setCurrentId(name);
+            expect(await keymaster.getVaultItem(did, 'small.txt')).toStrictEqual(small);
+            expect(await keymaster.getVaultItem(did, 'large.bin')).toStrictEqual(large);
+            expect(await keymaster.getVaultItem(did, 'later.txt')).toStrictEqual(later);
+        }
+
+        await keymaster.setCurrentId('Bob');
+        expect(Object.keys(await keymaster.listVaultMembers(did))).toStrictEqual([carol]);
+
+        // Alice still has her copy of the old key in the earlier version
+        await keymaster.setCurrentId('Alice');
+        const oldItem = await keymaster.getVaultItem(did, 'small.txt', { versionSequence });
+        expect(oldItem).toStrictEqual(small);
+
+        // but the old key does not open the vault as it is now
+        const withOldKey = { ...vault, publicJwk: oldVault.publicJwk, keys: oldVault.keys };
+        await expect((keymaster as any).decryptVault(withOldKey)).rejects.toThrow();
+
+        try {
+            await keymaster.getVaultItem(did, 'later.txt');
+            throw new ExpectedExceptionError();
+        } catch (error: any) {
+            expect(error.message).toBe('Keymaster: No access to vault');
+        }
+    });
+
+    it('should rotate the key of a vault with secret members', async () => {
+        const alice = await keymaster.createId('Alice');
+        const carol = await keymaster.createId('Carol');
+        await keymaster.createId('Bob');
+        const did = await keymaster.createVault({ secretMembers: true });
+        const small = Buffer.from('small item');
+
+        await keymaster.addVaultMember(did, alice);
+        await keymaster.addVaultMember(did, carol);
+        await keymaster.addVaultItem(did, 'small.txt', small);
+        const oldVault = await keymaster.getVault(did);
+
+        await keymaster.removeVaultMember(did, alice);
+        await keymaster.rotateVaultKey(did);
+
+        const vault = await keymaster.getVault(did);
+        expect(vault.publicJwk).not.toStrictEqual(oldVault.publicJwk);
+        expect(Object.keys(await keymaster.listVaultMembers(did))).toStrictEqual([carol]);
+
+        await keymaster.setCurrentId('Carol');
+        expect(await keymaster.getVaultItem(did, 'small.txt')).toStrictEqual(small);
+        expect(await keymaster.listVaultMembers(did)).toStrictEqual({});
+    });
+
+    it('should rotate the key of a legacy vault', async () => {
+        const alice = await keymaster.createId('Alice');
+        const carol = await keymaster.createId('Carol');
+        await keymaster.createId('Bob');
+        const did = await keymaster.createVault({ version: 0 });
+        const small = Buffer.from('small item');
+
+        await keymaster.addVaultMember(did, alice);
+        await keymaster.addVaultMember(did, carol);
+        await keymaster.addVaultItem(did, 'small.txt', small);
+
+        await keymaster.removeVaultMember(did, alice);
+        await keymaster.rotateVaultKey(did);
+
+        await keymaster.setCurrentId('Carol');
+        expect(await keymaster.getVaultItem(did, 'small.txt')).toStrictEqual(small);
+
+        await keymaster.setCurrentId('Alice');
+        await expect(keymaster.getVaultItem(did, 'small.txt')).rejects.toThrow('No access to vault');
+    });
+
+    it('should give a member added after a rotation only the new key', async () => {
+        const alice = await keymaster.createId('Alice');
+        await keymaster.createId('Bob');
+        const did = await keymaster.createVault();
+        const small = Buffer.from('small item');
+
+        await keymaster.addVaultItem(did, 'small.txt', small);
+        const versionSequence = Number((await keymaster.resolveDID(did)).didDocumentMetadata!.versionSequence);
+        await keymaster.rotateVaultKey(did);
+        await keymaster.addVaultMember(did, alice);
+
+        await keymaster.setCurrentId('Alice');
+        expect(await keymaster.getVaultItem(did, 'small.txt')).toStrictEqual(small);
+        await expect(keymaster.getVaultItem(did, 'small.txt', { versionSequence })).rejects.toThrow('No access to vault');
+    });
+
+    it('should throw an exception if not owner', async () => {
+        await keymaster.createId('Bob');
+        const did = await keymaster.createVault();
+
+        await keymaster.createId('Alice');
+
+        await expect(keymaster.rotateVaultKey(did)).rejects.toThrow('Keymaster: Only vault owner can modify the vault');
+    });
+});
+
 describe('listVaultMembers', () => {
     it('should return an empty list of members on creation', async () => {
         await keymaster.createId('Bob');

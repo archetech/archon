@@ -494,6 +494,7 @@ def test_vaults():
     assert_equal(keymaster.remove_vault_item(vault_id, name), True)
 
     assert_equal(keymaster.remove_vault_member(vault_id, member_did), True)
+    assert_equal(keymaster.rotate_vault_key(vault_id), True)
 
 
 def test_notices_create_update_and_refresh():

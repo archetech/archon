@@ -14,7 +14,7 @@ The community issues each member a credential (chapter 5), keeps a public list o
 
 Two things keep a visitor out, and the app needs both. Signing in gives the user a session token, and the app finds out who a request is from by that token, never from a DID the request names. The app reads the vault only for a signed-in user who is on the list at the moment of the read, and the vault's encryption refuses anyone the community did not add, so a visitor who reads the vault from the node directly gets nothing either.
 
-Ending a membership revokes the credential, so it no longer matches at sign-in, and takes the member off the list, which ends the sessions they already had, since each read checks the list. `removeVaultMember` does not change the vault's key ([#2361](https://github.com/archetech/archon/issues/2361)), and a former member may have kept it, so the community moves to a new vault first: it adds the other members, copies the items shared so far, and shares everything after that there; only then does it take the member off the list and revoke the credential. Admitting, sharing and expelling take turns, so none of them works on a vault another is replacing.
+Ending a membership revokes the credential, so it no longer matches at sign-in, and takes the member off the list, which ends the sessions they already had, since each read checks the list. The community first removes the member from the vault and rotates the vault's key, so the member has no key to what is shared afterwards (chapter 6), and then takes them off the list and revokes the credential. Admitting, sharing and expelling take turns, because each reads the vault and writes a new version of it, and one must not write over another's.
 
 <!-- example: 12-community/community.ts -->
 

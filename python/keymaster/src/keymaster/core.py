@@ -2357,6 +2357,12 @@ class Keymaster:
         return await self.merge_data(vault_id, {"vault": vault})
 
     async def remove_vault_member(self, vault_id: str, member_id: str) -> bool:
+        """Take the member off the vault's member list and remove their copy of
+        the vault key from the current version.
+
+        Earlier versions of the vault still hold that copy, so the member can
+        still read items added later until the owner calls rotate_vault_key.
+        """
         owner = await self.check_vault_owner(vault_id)
 
         id_keypair = await self.fetch_key_pair()
@@ -2374,6 +2380,56 @@ class Keymaster:
         public_jwk = id_keypair["publicJwk"] if decrypted["config"].get("secretMembers") else vault["publicJwk"]
         vault["members"] = encrypt_message(public_jwk, json.dumps(decrypted["members"], separators=(",", ":")))
         vault.setdefault("keys", {}).pop(self.generate_salted_id(vault, member_did), None)
+        return await self.merge_data(vault_id, {"vault": vault})
+
+    async def rotate_vault_key(self, vault_id: str) -> bool:
+        """Give the vault a new key pair.
+
+        Encrypts every item, the item list, the member list and the config
+        again, and gives a copy of the new private key to the owner and each
+        current member, in one new version. A member removed earlier keeps the
+        old key, which opens only what the vault held before this version.
+        """
+        await self.check_vault_owner(vault_id)
+
+        id_info = await self.fetch_id_info()
+        id_keypair = await self.fetch_key_pair()
+        if not id_keypair:
+            raise KeymasterError("No valid sender keypair")
+        vault = await self.get_vault(vault_id)
+        decrypted = await self.decrypt_vault(vault)
+        vault_keypair = generate_jwk_pair()
+        new_items: dict[str, Any] = {}
+
+        for name, item in decrypted["items"].items():
+            encrypted_data = item.get("data") or await self.gatekeeper.get_text(item["cid"])
+            if not encrypted_data:
+                raise KeymasterError(f"Failed to retrieve data for item '{name}' (CID: {item['cid']})")
+
+            payload = decrypt_bytes(decrypted["privateJwk"], encrypted_data)
+            reencrypted = encrypt_bytes(vault_keypair["publicJwk"], payload)
+            new_item = {key: value for key, value in item.items() if key != "data"}
+            new_item["cid"] = await self.gatekeeper.add_text(reencrypted)
+            if len(reencrypted) < self.max_data_length:
+                new_item["data"] = reencrypted
+            new_items[name] = new_item
+
+        config = decrypted["config"]
+        members = decrypted["members"]
+        members_jwk = id_keypair["publicJwk"] if config.get("secretMembers") else vault_keypair["publicJwk"]
+
+        vault["publicJwk"] = vault_keypair["publicJwk"]
+        vault["config"] = encrypt_message(id_keypair["publicJwk"], json.dumps(config, separators=(",", ":")))
+        vault["members"] = encrypt_message(members_jwk, json.dumps(members, separators=(",", ":")))
+        vault["items"] = encrypt_message(vault_keypair["publicJwk"], json.dumps(new_items, separators=(",", ":")))
+        vault["sha256"] = hash_json(new_items)
+        vault["keys"] = {}
+
+        await self.add_member_key(vault, id_info["did"], vault_keypair["privateJwk"])
+
+        for did in members.keys():
+            await self.add_member_key(vault, did, vault_keypair["privateJwk"])
+
         return await self.merge_data(vault_id, {"vault": vault})
 
     async def list_vault_members(self, vault_id: str) -> dict[str, Any]:
@@ -4358,7 +4414,11 @@ class Keymaster:
     async def remove_poll_voter(self, poll_id: str, member_id: str) -> bool:
         if not await self.get_poll(poll_id):
             raise KeymasterError("Invalid parameter: pollId")
-        return await self.remove_vault_member(poll_id, member_id)
+        # A new key keeps the removed voter from reading ballots and results
+        # added later.
+        if not await self.remove_vault_member(poll_id, member_id):
+            return False
+        return await self.rotate_vault_key(poll_id)
 
     async def list_poll_voters(self, poll_id: str) -> dict[str, Any]:
         if not await self.get_poll(poll_id):

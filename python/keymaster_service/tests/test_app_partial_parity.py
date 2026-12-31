@@ -600,6 +600,10 @@ class StubService:
         self.calls.append(("remove_vault_member", identifier, member))
         return True
 
+    async def rotate_vault_key(self, identifier: str) -> bool:
+        self.calls.append(("rotate_vault_key", identifier))
+        return True
+
     async def list_vault_members(self, identifier: str):
         self.calls.append(("list_vault_members", identifier))
         return {"did:test:alice": {"added": "2026-04-04T13:00:00.000Z"}}
@@ -1476,6 +1480,7 @@ def test_vault_handlers(stub_service: StubService):
     added_member = run(app_module.add_vault_member("did:test:vault", {"memberId": "did:test:alice"}))
     listed_members = run(app_module.list_vault_members("did:test:vault"))
     removed_member = run(app_module.remove_vault_member("did:test:vault", "did:test:alice"))
+    rotated = run(app_module.rotate_vault_key("did:test:vault"))
     added_item = run(app_module.add_vault_item("did:test:vault", request, b"abc"))
     listed_items = run(app_module.list_vault_items("did:test:vault", empty_request))
     fetched_item = run(app_module.get_vault_item("did:test:vault", "doc.txt", empty_request))
@@ -1487,6 +1492,7 @@ def test_vault_handlers(stub_service: StubService):
     assert added_member == {"ok": True}
     assert listed_members == {"members": {"did:test:alice": {"added": "2026-04-04T13:00:00.000Z"}}}
     assert removed_member == {"ok": True}
+    assert rotated == {"ok": True}
     assert added_item == {"ok": True}
     assert listed_items == {"items": {"doc.txt": {"cid": "cid-1", "bytes": 3}}}
     assert fetched_item.content == b"abc"
@@ -1499,6 +1505,7 @@ def test_vault_handlers(stub_service: StubService):
         ("add_vault_member", "did:test:vault", "did:test:alice"),
         ("list_vault_members", "did:test:vault"),
         ("remove_vault_member", "did:test:vault", "did:test:alice"),
+        ("rotate_vault_key", "did:test:vault"),
         ("add_vault_item", "did:test:vault", "doc.txt", b"abc"),
         ("list_vault_items", "did:test:vault", None),
         ("get_vault_item", "did:test:vault", "doc.txt", None),

@@ -112,6 +112,34 @@ def test_poll_voter_management_uses_vault_membership():
     assert run(keymaster.list_poll_voters(poll_id)) == {}
 
 
+def test_poll_keeps_counting_votes_after_a_voter_is_removed():
+    clients = make_poll_clients()
+
+    run(clients.owner.create_id("Bob"))
+    alice = run(clients.voter.create_id("Alice"))
+    carol = run(clients.outsider.create_id("Carol"))
+    template = run(clients.owner.poll_template())
+    poll_id = run(clients.owner.create_poll(template))
+
+    run(clients.owner.add_poll_voter(poll_id, alice))
+    run(clients.owner.add_poll_voter(poll_id, carol))
+    run(clients.owner.update_poll(run(clients.voter.vote_poll(poll_id, 1))))
+    run(clients.owner.update_poll(run(clients.outsider.vote_poll(poll_id, 2))))
+
+    run(clients.owner.remove_poll_voter(poll_id, alice))
+
+    view = run(clients.outsider.view_poll(poll_id))
+    assert view["isEligible"] is True
+    assert view["hasVoted"] is True
+
+    run(clients.owner.update_poll(run(clients.outsider.vote_poll(poll_id, 1))))
+    run(clients.owner.update_poll(run(clients.owner.vote_poll(poll_id, 3))))
+
+    assert len(run(clients.owner.view_poll(poll_id))["ballots"]) == 3
+    with pytest.raises(KeymasterError, match="Invalid parameter: pollId"):
+        run(clients.voter.view_poll(poll_id))
+
+
 def test_poll_voter_management_rejects_non_poll_ids():
     testbed = make_testbed()
     keymaster = testbed.keymaster

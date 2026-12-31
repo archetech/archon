@@ -4971,6 +4971,10 @@ export default class Keymaster implements KeymasterInterface {
         return this.mergeData(vaultId, { vault });
     }
 
+    // Takes the member off the vault's member list and removes their copy of
+    // the vault key from the current version. Earlier versions of the vault
+    // still hold that copy, so the member can still read items added later
+    // until the owner calls rotateVaultKey.
     async removeVaultMember(vaultId: string, memberId: string): Promise<boolean> {
         const owner = await this.checkVaultOwner(vaultId);
 
@@ -4991,6 +4995,54 @@ export default class Keymaster implements KeymasterInterface {
 
         const memberKeyId = this.generateSaltedId(vault, memberDID);
         delete vault.keys[memberKeyId];
+
+        return this.mergeData(vaultId, { vault });
+    }
+
+    // Gives the vault a new key pair, encrypts every item, the item list, the
+    // member list and the config again, and gives a copy of the new private
+    // key to the owner and each current member, in one new version. A member
+    // removed earlier keeps the old key, which opens only what the vault held
+    // before this version.
+    async rotateVaultKey(vaultId: string): Promise<boolean> {
+        await this.checkVaultOwner(vaultId);
+
+        const id = await this.fetchIdInfo();
+        const idKeypair = await this.fetchKeyPair();
+        const vault = await this.getVault(vaultId);
+        const { privateJwk, config, members, items } = await this.decryptVault(vault);
+        const vaultKeypair = this.cipher.generateRandomJwk();
+        const newItems: Record<string, any> = {};
+
+        for (const [name, item] of Object.entries(items as Record<string, any>)) {
+            const encryptedData = item.data || await this.gatekeeper.getText(item.cid);
+
+            if (!encryptedData) {
+                throw new KeymasterError(`Failed to retrieve data for item '${name}' (CID: ${item.cid})`);
+            }
+
+            const bytes = this.cipher.decryptBytes(privateJwk, encryptedData, vault.publicJwk);
+            const reencrypted = this.cipher.encryptBytes(vaultKeypair.publicJwk, bytes);
+            const cid = await this.gatekeeper.addText(reencrypted);
+            const data = reencrypted.length < this.maxDataLength ? reencrypted : undefined;
+
+            newItems[name] = { ...item, cid, data };
+        }
+
+        const membersJwk = config.secretMembers ? idKeypair!.publicJwk : vaultKeypair.publicJwk;
+
+        vault.publicJwk = vaultKeypair.publicJwk;
+        vault.config = this.cipher.encryptMessage(idKeypair!.publicJwk, JSON.stringify(config));
+        vault.members = this.cipher.encryptMessage(membersJwk, JSON.stringify(members));
+        vault.items = this.cipher.encryptMessage(vaultKeypair.publicJwk, JSON.stringify(newItems));
+        vault.sha256 = this.cipher.hashJSON(newItems);
+        vault.keys = {};
+
+        await this.addMemberKey(vault, id.did, vaultKeypair.privateJwk);
+
+        for (const did of Object.keys(members)) {
+            await this.addMemberKey(vault, did, vaultKeypair.privateJwk);
+        }
 
         return this.mergeData(vaultId, { vault });
     }

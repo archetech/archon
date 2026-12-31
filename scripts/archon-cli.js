@@ -1873,10 +1873,23 @@ program
 
 program
     .command('remove-vault-member <id> <member>')
-    .description('Remove a member from a vault')
+    .description('Remove a member from a vault; they can still read items added later until rotate-vault-key')
     .action(async (id, member) => {
         try {
             const ok = await keymaster.removeVaultMember(id, member);
+            reportWrite(ok);
+        }
+        catch (error) {
+            fail(error.error || error);
+        }
+    });
+
+program
+    .command('rotate-vault-key <id>')
+    .description('Give a vault a new key that removed members do not have')
+    .action(async (id) => {
+        try {
+            const ok = await keymaster.rotateVaultKey(id);
             reportWrite(ok);
         }
         catch (error) {

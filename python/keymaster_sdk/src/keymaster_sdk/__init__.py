@@ -126,6 +126,7 @@ from .keymaster_sdk import (
     resolve_did,
     rename_id,
     revoke_credential,
+    rotate_vault_key,
     revoke_did,
     revoke_grant,
     rotate_keys,
