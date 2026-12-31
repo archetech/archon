@@ -4,11 +4,11 @@
 
 **At the end of this chapter** you have three complete apps to start from: a community that admits members with a credential, an API that charges in ecash for each call, and a site that publishes on Memeplex for its users.
 
-**Needs:** chapters 4 to 9. The paid API needs a node with a Cashu mint, such as the test stack (chapter 2).
+**Needs:** chapters 4 to 9. The paid API needs a node with a Cashu mint, such as the test stack the book's examples run against (see [Reading the examples](README.md#reading-the-examples)).
 
 **Examples:** `community.ts` in `examples/12-community/` and `site.ts` in `examples/12-publishing/`, run in-process; `paid-api.ts` in `examples/12-paid-api/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does.
 
-Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates a challenge and `identity` when it checks the answer, so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11).
+Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates an asset (a challenge, a credential, a vault, a dmail) and `identity` or the identity's name when it acts on one (checking an answer, binding a credential, a vault's items, sending dmail, receiving ecash), so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11). Some calls still take no identity and act as the current one, such as `removeVaultMember` and `rotateVaultKey`, which the community uses to expel a member; an app that uses them on a shared service is exposed to another caller changing the current identity, which is why each app here has a wallet of its own.
 
 ## A credential-gated community
 
@@ -49,10 +49,10 @@ export class Community {
             type: 'object',
             properties: { member: { type: 'string' } },
             required: ['member'],
-        });
+        }, { controller: name });
         // A public list of members, and a vault only they and the community read.
-        const members = await keymaster.createGroup(`${name} members`);
-        const vault = await keymaster.createVault();
+        const members = await keymaster.createGroup(`${name} members`, { controller: name });
+        const vault = await keymaster.createVault({ controller: name });
         return new Community(keymaster, name, did, schema, members, vault);
     }
 
@@ -85,10 +85,11 @@ export class Community {
                 throw new Error('already a member');
             }
             const credential = await this.keymaster.issueCredential(
-                await this.keymaster.bindCredential(user, { schema: this.schema, claims: { member: this.name } }),
+                await this.keymaster.bindCredential(user, { schema: this.schema, claims: { member: this.name }, identity: this.name }),
+                { controller: this.name },
             );
             await this.keymaster.addGroupMember(this.members, user);
-            await this.keymaster.addVaultMember(this.vaultDid, user);
+            await this.keymaster.addVaultMember(this.vaultDid, user, this.name);
             this.credentials.set(user, credential);
             return credential;
         });
@@ -128,7 +129,7 @@ export class Community {
     }
 
     async share(name: string, text: string): Promise<void> {
-        await this.inTurn(() => this.keymaster.addVaultItem(this.vaultDid, name, Buffer.from(text)));
+        await this.inTurn(() => this.keymaster.addVaultItem(this.vaultDid, name, Buffer.from(text), this.name));
     }
 
     // What a signed-in user may read. The community checks the list at each
@@ -139,14 +140,14 @@ export class Community {
         if (!session || session.expires <= Date.now() || !await this.keymaster.testGroup(this.members, session.did)) {
             throw new Error('members only');
         }
-        const item = await this.keymaster.getVaultItem(this.vaultDid, name);
+        const item = await this.keymaster.getVaultItem(this.vaultDid, name, undefined, this.name);
         return item ? item.toString() : 'no such item';
     }
 
     // Sends a dmail to every member on the list.
     async announce(subject: string, body: string): Promise<void> {
         const { members } = (await this.keymaster.getGroup(this.members))!;
-        await this.keymaster.sendDmail(await this.keymaster.createDmail({ to: members, subject, body }));
+        await this.keymaster.sendDmail(await this.keymaster.createDmail({ to: members, subject, body }, { controller: this.name }), { identity: this.name });
     }
 
     // Ends a membership. The community removes the member from the vault and
@@ -246,11 +247,13 @@ Alice reads in her old session: refused (members only)
 Alice reads the vault directly: refused (Keymaster: No access to vault)
 ```
 
+The example keeps its sessions, its pending challenges and the credential it issued to each member in memory, so a restart signs everyone out and leaves it unable to expel anyone, since it no longer knows which credential to revoke. A community that keeps running stores them, and the vault's DID, where they survive a restart. It also inherits chapter 4's limit on sign-in: a challenge relayed to a member can be answered by them for someone else.
+
 ## A paid API
 
 The API signs its caller in once, with a challenge (chapter 4), and gives it a bearer token. Each call without payment is answered `402` with a Cashu payment request (chapter 8) for the price, single use and from the API's mint only. The caller reads the request, pays at most what it agreed to with `payCashuRequest`, and calls again with the token in a header.
 
-The API redeems the token with `receiveCashu` before it answers. Redeeming is the check: the mint refuses a token already spent, and Keymaster refuses one from a mint the API's wallet has not added. What reached the balance must cover the price, after any fee the mint takes for redeeming; ecash redeemed for a call that is then refused stays with the API. The answer goes back as an asset encrypted to the caller (chapter 6), so only the caller and the API can read it.
+The API redeems the token with `receiveCashu` before it answers. Redeeming is the check: the mint refuses a token already spent, and Keymaster refuses one from a mint the API's wallet has not added. What reached the balance must cover the price, after any fee the mint takes for redeeming; ecash redeemed for a call that is then refused stays with the API. The answer goes back as an asset encrypted to the caller (chapter 6), so only the caller and the API can read it. Encrypting creates an asset on the node, which can fail after the token is redeemed, so when that fails the API records that it owes the caller a forecast, and the caller's next request collects it without paying again. The example keeps that record in memory, so a restart forgets it; an API that keeps running stores it. It does not encrypt before redeeming, because then every refused token would leave an asset on the node.
 
 ```ts
 import { randomBytes } from 'node:crypto';
@@ -275,7 +278,7 @@ const PRICE = 5;
 
 export async function startApi(keymaster: Keymaster) {
     await keymaster.createId(NAME);
-    const { url: mint } = await keymaster.addCashu();
+    const { url: mint } = await keymaster.addCashu(NAME);
 
     // Challenges not answered yet, and bearer tokens, each with when it ends.
     // Both are pruned whenever one is added, so unanswered challenges and
@@ -323,12 +326,31 @@ export async function startApi(keymaster: Keymaster) {
         res.json({ token });
     });
 
+    // How many forecasts each caller paid for and has not received. Kept in
+    // memory, so a restart forgets them; a real API stores them.
+    const owed = new Map<string, number>();
+    const owe = (did: string, change: number) => {
+        const count = (owed.get(did) ?? 0) + change;
+        if (count > 0) owed.set(did, count); else owed.delete(did);
+    };
+
     app.post('/forecast', async (req, res) => {
         const bearer = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
         const session = sessions.get(bearer);
         if (!session || session.expires <= Date.now()) {
             sessions.delete(bearer);
             res.status(401).json({ error: 'sign in first' });
+            return;
+        }
+
+        // A forecast already paid for and not delivered is answered without
+        // another payment.
+        const answer = { place: req.body?.place, forecast: 'Light rain in the afternoon.' };
+        if (owed.has(session.did)) {
+            // Claimed before anything is awaited, so two requests cannot
+            // collect the same forecast.
+            owe(session.did, -1);
+            await answerOrOwe(res, answer, session.did);
             return;
         }
 
@@ -359,7 +381,7 @@ export async function startApi(keymaster: Keymaster) {
         // what reached the balance has to cover the price.
         let received;
         try {
-            received = await keymaster.receiveCashu(payment);
+            received = await keymaster.receiveCashu(payment, NAME);
         }
         catch (error) {
             res.status(402).json({ error: `payment refused: ${(error as Error).message}` });
@@ -370,9 +392,20 @@ export async function startApi(keymaster: Keymaster) {
             return;
         }
 
-        const answer = { place: req.body?.place, forecast: 'Light rain in the afternoon.' };
-        res.json({ answer: await keymaster.encryptJSON(answer, session.did) });
+        await answerOrOwe(res, answer, session.did);
     });
+
+    // The caller has paid. If the answer cannot be made now, the API owes it,
+    // and the caller's next request collects it without paying again.
+    async function answerOrOwe(res: express.Response, answer: object, did: string) {
+        try {
+            res.json({ answer: await keymaster.encryptJSON(answer, did, { controller: NAME }) });
+        }
+        catch {
+            owe(did, 1);
+            res.status(503).json({ error: 'paid, but the answer could not be made; ask again without paying' });
+        }
+    }
 
     const server = app.listen(0, '127.0.0.1');
     await new Promise(resolve => server.once('listening', resolve));

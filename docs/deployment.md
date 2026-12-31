@@ -845,6 +845,30 @@ These run once and exit. If a rune file already exists, they skip creation; a fa
 
 The `./data/cln-mainnet/` directory contains your Lightning wallet, channels, and keys. **Back this up regularly.** Losing this data means losing funds.
 
+**Never restore an older copy of the database over a node that has run since.** Each channel payment revokes the channel's previous state, and the database is the record of which states are revoked. An older database broadcast after a channel update is a revoked state, and the peer can claim the whole channel. Core Lightning's [backup guide](https://docs.corelightning.org/docs/backup) discourages snapshots of the database for this reason.
+
+- Copy the database, `bitcoin/lightningd.sqlite3`, only while the node is stopped (`docker compose stop cln-mainnet-node`); a copy taken while lightningd writes can be corrupt. Check it with `echo 'PRAGMA integrity_check;' | sqlite3 <copy>`, which prints `ok`.
+- Keep `bitcoin/bitcoin/hsm_secret`, which holds the on-chain funds and does not change, and `bitcoin/bitcoin/emergency.recover`, the static channel backup, which changes whenever a channel is opened.
+- If the database is lost and only an older copy remains, do not start the node with that copy. Start it with `hsm_secret` and `emergency.recover` alone and ask each peer in that file to force-close its channel. The container refuses to start with an `hsm_secret` and no database, so that a missing database is never replaced by an empty one by accident (see Troubleshooting); for a recovery, create the empty database yourself. If the disk was lost, put `hsm_secret` and the latest `emergency.recover` back in `data/cln-mainnet/bitcoin/bitcoin/` first.
+
+  ```bash
+  docker compose stop cln-mainnet-node
+  # The container writes data/cln-mainnet/ as its own user, hence sudo; each step
+  # stops the next if it fails, so the node never starts on the old database.
+  db=data/cln-mainnet/bitcoin/lightningd.sqlite3
+  if sudo test -e $db; then sudo mv $db $db.old; fi &&
+    sudo test ! -e $db && sudo touch $db &&
+    docker compose up -d cln-mainnet-node
+  ```
+
+  The container can wait several minutes for Tor before it starts lightningd, so wait until `docker compose exec cln-mainnet-node lightning-cli --lightning-dir=/data/lightning/bitcoin --network=bitcoin getinfo` answers, then run:
+
+  ```bash
+  docker compose exec cln-mainnet-node lightning-cli --lightning-dir=/data/lightning/bitcoin --network=bitcoin emergencyrecover
+  ```
+
+  The new database holds no channels; each peer that honours the request closes its channel on chain, and the funds arrive in the node's on-chain wallet once those transactions confirm. The [recovery guide](https://docs.corelightning.org/docs/recovery) calls this a last resort: it depends on the peers, and channels opened after `emergency.recover` was copied are not covered.
+
 ### Upgrading from the cl-hive image
 
 Earlier releases ran CLN v25.12 in `ghcr.io/lightning-goats/cl-hive-node`, which is no longer maintained. That image also ran cl-hive, cl-revenue-ops (automatic fees and rebalancing), Boltz and vitality; none of them run now. The upgrade keeps the node's identity, channels, wallet location and onion address, and every CLN setting cl-hive applied. Per-channel fees already set stay as they are; nothing adjusts them any more.
@@ -913,7 +937,7 @@ docker compose start cashu-mint
 
 **Never switch a `fakewallet` mint to `cln`.** Its ecash was issued without payment, and would become redeemable for the node's real sats. A mint initialized with another backend refuses to start while `ARCHON_CASHU_MINT_BACKEND` is `cln`, because Drawbridge would then accept its tokens as payment. Start a new mint instead: stop it, move `./data/cashu-mint/` aside (keeping its `.gitkeep`), set the backend and start again.
 
-**Back up `./data/cashu-mint/`.** `seed` derives the mint's keys and `cdk-mintd.sqlite` records which ecash has been spent; restoring a mint needs both. Losing them leaves the mint unable to honour ecash it issued.
+**Back up `./data/cashu-mint/`.** `seed` derives the mint's keys and `cdk-mintd.sqlite` records which ecash has been spent; restoring a mint needs both. Losing them leaves the mint unable to honour ecash it issued. Copy the database only while the mint is stopped (`docker compose stop cashu-mint`), and never restore an older copy over a mint that has run since: it lacks the spends made after it was taken, so the mint would redeem that ecash a second time, paying out from the node's Lightning funds.
 
 Not provided yet: cdk's management RPC, and with it live keyset rotation (`rotate-next-keyset`), which needs TLS material and the separate `cdk-mint-cli`. The mint's WebSocket subscriptions (NUT-17) are not proxied, so Drawbridge removes NUT-17 from the mint info it serves and wallets poll instead.
 
@@ -1081,7 +1105,7 @@ In `tor` mode the node announces only its onion; in `clearnet` mode it announces
 
 The entrypoint stops with a message rather than start a node in a state that could lose funds or leak its address:
 
-- **`hsm_secret exists but … lightningd.sqlite3 does not`**: the wallet is missing from where the node keeps it. Restore it from backup; starting anyway would create a node with the right identity and none of its channels.
+- **`hsm_secret exists but … lightningd.sqlite3 does not`**: the wallet is missing from where the node keeps it. Restore it only from a copy taken after the node last ran, and otherwise recover through the peers as "Important: Back Up Lightning Data" describes; starting anyway would create a node with the right identity and none of its channels.
 - **`tor did not resolve`**: `tor` or `hybrid` mode without the `tor` profile.
 - **`the P2P port is published on …`**: `tor` mode with `ARCHON_CLN_P2P_BIND` set beyond loopback.
 

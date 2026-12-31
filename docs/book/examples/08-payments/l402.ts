@@ -1,5 +1,34 @@
 import type { Book } from '../book.js';
 
+// Lightning payments not settled yet, by payment hash, with the macaroon each
+// one pays for. A real app keeps these where they survive a restart.
+const pendingPayments = new Map<string, string>();
+
+// A payment is settled once it has failed, or succeeded with the preimage
+// that proves it. The status is optional in the answer, so a payment without
+// a preimage that has not failed is still pending.
+const pending = (status: { preimage?: string, status?: string }) => !status.preimage && status.status !== 'failed';
+
+// Checks the payments that were still pending, and returns an Authorization
+// header for each that has succeeded since: with its macaroon, it is still a
+// credential for the request it paid for. Payments that failed are dropped.
+export async function settledPayments(wallet: Book['keymaster']): Promise<string[]> {
+    const settled: string[] = [];
+    for (const [paymentHash, macaroon] of pendingPayments) {
+        // A payment that never reached the Lightning wallet is answered with
+        // an error; it stays listed, and the others are still checked.
+        const status = await wallet.checkLightningPayment(paymentHash).catch(() => undefined);
+        if (!status || pending(status)) {
+            continue;
+        }
+        pendingPayments.delete(paymentHash);
+        if (status.preimage) {
+            settled.push(`L402 ${macaroon}:${status.preimage}`);
+        }
+    }
+    return settled;
+}
+
 // Alice's app makes a request to a node whose Drawbridge charges for its API,
 // and pays the price with Cashu if the node takes it, or with Lightning.
 // Alice's wallet has a Lightning wallet and the paid node's mint, added with
@@ -52,10 +81,28 @@ export default async function l402({ keymaster, stack, log }: Book) {
         if (!decoded.expires || Date.parse(decoded.expires) <= Date.now()) {
             throw new Error('The invoice has expired or states no expiry');
         }
-        const { paymentHash } = await wallet.payLightningInvoice(challenge.invoice);
-        const status = await wallet.checkLightningPayment(paymentHash);
-        if (!status.paid || !status.preimage) {
-            throw new Error('The payment did not complete');
+        // A payment can stay pending while it finds a route, and a pending
+        // payment can still succeed, so the app checks until it settles. It
+        // keeps the macaroon with the payment hash before paying, so that a
+        // payment still pending when it stops checking, or one whose call
+        // to pay never returned, can be used later.
+        if (!decoded.payment_hash || !challenge.macaroon) {
+            throw new Error('The node sent no payment hash or macaroon');
+        }
+        const paymentHash = decoded.payment_hash;
+        pendingPayments.set(paymentHash, challenge.macaroon);
+        await wallet.payLightningInvoice(challenge.invoice);
+        let status = await wallet.checkLightningPayment(paymentHash);
+        for (let check = 1; check < 30 && pending(status); check++) {
+            await new Promise(resolve => setTimeout(resolve, 2000));
+            status = await wallet.checkLightningPayment(paymentHash);
+        }
+        if (pending(status)) {
+            throw new Error('The payment is still pending; settledPayments checks it again later');
+        }
+        pendingPayments.delete(paymentHash);
+        if (!status.preimage) {
+            throw new Error('The payment failed');
         }
         // The macaroon and the preimage together are the credential. The app
         // keeps them to reuse until the macaroon expires, and never logs them.

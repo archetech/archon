@@ -140,7 +140,7 @@ It then assigns the kept credentials to the requests, one each, by schema and is
 
 What it does not check: a credential's `validFrom` and `validUntil`, and the claims themselves. A verifier that cares reads them from `vps`.
 
-Two things follow from Keymaster doing this as the current identity. The challenge is created by the current identity and the response is encrypted to it, so `verifyResponse` works only while that identity is current. On a shared Keymaster service, whose current identity every caller shares (chapter 2), the verifier names nothing and relies on nobody else changing it. And a challenge and a response are created to expire an hour later, after which a node may remove them, so a verifier keeps the result of a check, not the response's DID.
+Two things follow. The challenge is created by an identity of the verifier's and the response is encrypted to it, so `verifyResponse` has to decrypt it as that same identity. By default both calls act as the current identity; on a shared Keymaster service, whose current identity every caller shares (chapter 2), a verifier names its identity instead, as `controller` in `createChallenge`'s options and `identity` in `verifyResponse`'s, so that another caller changing the current identity in between does not break the check. Chapter 12's apps do this. And a challenge and a response are created to expire an hour later, after which a node may remove them, so a verifier keeps the result of a check, not the response's DID.
 
 ## Updating and revoking
 

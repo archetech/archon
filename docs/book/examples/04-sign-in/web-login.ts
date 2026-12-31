@@ -33,7 +33,7 @@ export default async function webLogin({ keymaster, newKeymaster, log }: Book) {
     app.use(express.json());
 
     app.get('/challenge', async (req, res) => {
-        const challenge = await keymaster.createChallenge({ callback: `${base}/callback` });
+        const challenge = await keymaster.createChallenge({ callback: `${base}/callback`, description: 'Sign in to the example app' });
         const mark = randomBytes(32).toString('base64url');
         asked.set(mark, challenge);
         res.cookie('asked', mark, { httpOnly: true, sameSite: 'strict' });

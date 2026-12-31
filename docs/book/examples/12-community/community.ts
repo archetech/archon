@@ -28,10 +28,10 @@ export class Community {
             type: 'object',
             properties: { member: { type: 'string' } },
             required: ['member'],
-        });
+        }, { controller: name });
         // A public list of members, and a vault only they and the community read.
-        const members = await keymaster.createGroup(`${name} members`);
-        const vault = await keymaster.createVault();
+        const members = await keymaster.createGroup(`${name} members`, { controller: name });
+        const vault = await keymaster.createVault({ controller: name });
         return new Community(keymaster, name, did, schema, members, vault);
     }
 
@@ -64,10 +64,11 @@ export class Community {
                 throw new Error('already a member');
             }
             const credential = await this.keymaster.issueCredential(
-                await this.keymaster.bindCredential(user, { schema: this.schema, claims: { member: this.name } }),
+                await this.keymaster.bindCredential(user, { schema: this.schema, claims: { member: this.name }, identity: this.name }),
+                { controller: this.name },
             );
             await this.keymaster.addGroupMember(this.members, user);
-            await this.keymaster.addVaultMember(this.vaultDid, user);
+            await this.keymaster.addVaultMember(this.vaultDid, user, this.name);
             this.credentials.set(user, credential);
             return credential;
         });
@@ -107,7 +108,7 @@ export class Community {
     }
 
     async share(name: string, text: string): Promise<void> {
-        await this.inTurn(() => this.keymaster.addVaultItem(this.vaultDid, name, Buffer.from(text)));
+        await this.inTurn(() => this.keymaster.addVaultItem(this.vaultDid, name, Buffer.from(text), this.name));
     }
 
     // What a signed-in user may read. The community checks the list at each
@@ -118,14 +119,14 @@ export class Community {
         if (!session || session.expires <= Date.now() || !await this.keymaster.testGroup(this.members, session.did)) {
             throw new Error('members only');
         }
-        const item = await this.keymaster.getVaultItem(this.vaultDid, name);
+        const item = await this.keymaster.getVaultItem(this.vaultDid, name, undefined, this.name);
         return item ? item.toString() : 'no such item';
     }
 
     // Sends a dmail to every member on the list.
     async announce(subject: string, body: string): Promise<void> {
         const { members } = (await this.keymaster.getGroup(this.members))!;
-        await this.keymaster.sendDmail(await this.keymaster.createDmail({ to: members, subject, body }));
+        await this.keymaster.sendDmail(await this.keymaster.createDmail({ to: members, subject, body }, { controller: this.name }), { identity: this.name });
     }
 
     // Ends a membership. The community removes the member from the vault and
