@@ -54,10 +54,8 @@ Who sees what:
 
 ## Files and images
 
-`createFile(bytes, { filename })` stores the bytes on the node's IPFS and creates an asset that names them: their CID, the file name, the type found from the bytes, and the size. `getFile(did)` reads the asset and the bytes, and `updateFile(did, bytes)` stores new bytes under the same DID, where earlier versions still name the earlier bytes. `createImage(bytes)` does the same for an image and also records its width and height, and refuses bytes that are not an image. For data too large to hold in memory, `createFileStream(stream)` stores it as it is read.
+Chapter 4 covers files stored by CID: file assets (`createFile`, `createFileStream`, `getFile`), reading a file a byte range at a time, offering it as a download, and the size limits of each route. `createImage(bytes)` creates an image asset the same way and also records its width and height, and refuses bytes that are not an image; `getImage(did)` reads it back.
 
-The bytes are stored as they are, not encrypted: anyone with the CID can read them. Encrypt private data before storing it, or keep it in a vault.
-
-A node limits the size of what it stores and serves through its buffered routes. The Gatekeeper accepts a buffered upload (`addData`, `addText`) up to `ARCHON_GATEKEEPER_UPLOAD_LIMIT` and serves a buffered read (`getData`, `getText`) up to `ARCHON_GATEKEEPER_DOWNLOAD_LIMIT`, both 10 MB unless its operator sets them, and a Keymaster service accepts a binary upload, such as an image, up to `ARCHON_KEYMASTER_UPLOAD_LIMIT`, also 10 MB. A streamed file is stored without these limits: `createFileStream`, and a Keymaster service's `/files` route that calls it, store through the Gatekeeper's `/ipfs/stream` upload, which has no size limit. Reading a file back with `getFile` is a buffered read, so the download limit still applies; only a direct read of the Gatekeeper's `/ipfs/stream/:cid` route has no limit.
+The bytes are stored as they are, not encrypted: anyone with the CID can read them. Encrypt private data before storing it, or keep it in a vault. A Keymaster service accepts a binary upload, such as an image, up to `ARCHON_KEYMASTER_UPLOAD_LIMIT`, 10 MB unless its operator sets it.
 
 <!-- example: 07-shared-data/file.ts -->

@@ -11,6 +11,7 @@ This book walks a developer from an empty project to a working app on Archon. Ea
 - [1. What a decentralized app is on Archon](01-decentralized-apps.md): DIDs as accounts the user owns, nodes and registries, agents and assets, and what an app keeps.
 - [2. Setup](02-setup.md): choosing a node and a Keymaster, wallet storage and the packages.
 - [3. Identity](03-identity.md): creating and resolving identities, names in a wallet, public data, keys, backups and repair.
+- [4. Data](04-pointers.md): a DID as a pointer to data that only its controller can change, and storing, reading, streaming and downloading content by CID.
 - [5. Sign-in](05-sign-in.md): challenges and responses, getting a challenge to a wallet, Herald and sessions.
 - [6. Credentials](06-credentials.md): schemas, issuing, holding, asking for, revoking and verifying credentials.
 - [7. Shared data](07-shared-data.md): groups, vaults, encryption for one DID, polls, files and images.

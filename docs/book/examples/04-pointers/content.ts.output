@@ -1,0 +1,6 @@
+Text: "# Release notes\n\nOffline mode.\n"
+The same text again has the same CID: true
+Bytes: 89504e470d0a1a0a
+Read with a limit of 10 bytes: Content too large: more than 10 bytes
+Now: "# Release notes\n\nOffline mode, and faster sync.\n"
+Version 1: "# Release notes\n\nOffline mode.\n"

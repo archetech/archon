@@ -1,0 +1,27 @@
+Latest: {
+  "version": "1.2.0",
+  "notes": "Offline mode."
+} version 3 confirmed: true
+First: {
+  "version": "1.0.0",
+  "notes": "First release."
+}
+Before the third: {
+  "version": "1.1.0",
+  "notes": "Faster sync."
+}
+By its version ID: {
+  "version": "1.1.0",
+  "notes": "Faster sync."
+}
+History: [
+  "1.0.0",
+  "1.1.0",
+  "1.2.0"
+]
+The reader changes it: Unknown ID
+An altered update accepted: false
+Still: {
+  "version": "1.2.0",
+  "notes": "Offline mode."
+}
