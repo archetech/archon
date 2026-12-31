@@ -1,0 +1,29 @@
+Alice sees: [
+  {
+    "name": "notes.txt",
+    "bytes": 29,
+    "type": "text/plain"
+  },
+  {
+    "name": "survey.csv",
+    "bytes": 2097152,
+    "type": "text/plain"
+  }
+]
+Alice reads the survey, unchanged: true
+Alice reads the new plan: Move the hives on Friday.
+Bob reads the new plan: refused (Keymaster: No access to vault)
+Bob reads the notes in the old version: Survey the east meadow first.
+Bob looks for the plan in the old version: not in this version
+The vault on the node: [
+  "version",
+  "publicJwk",
+  "salt",
+  "config",
+  "members",
+  "keys",
+  "items",
+  "sha256"
+]
+Key copies: 2
+Names visible in the vault: []

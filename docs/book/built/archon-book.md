@@ -3547,11 +3547,11 @@ The `@didcid/*` packages an app uses carry versions of their own, published with
 
 # 12. Worked examples
 
-**At the end of this chapter** you have five complete apps to start from: a community that admits members with a credential, an API that charges in ecash for each call, a site that publishes on Memeplex for its users, a notary that proves a document existed by a given time, and a provenance record that passes from hand to hand with an item.
+**At the end of this chapter** you have six complete apps to start from: a community that admits members with a credential, an API that charges in ecash for each call, a site that publishes on Memeplex for its users, a notary that proves a document existed by a given time, a provenance record that passes from hand to hand with an item, and a folder of encrypted files shared with chosen identities.
 
 **Needs:** chapters 4 to 9. The paid API needs a node with a Cashu mint, such as the test stack the book's examples run against (see [Reading the examples](README.md#reading-the-examples)).
 
-**Examples:** `community.ts` in `examples/12-community/`, `site.ts` in `examples/12-publishing/`, `notary.ts` in `examples/12-notary/` and `provenance.ts` in `examples/12-provenance/`, run in-process; `paid-api.ts` in `examples/12-paid-api/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does.
+**Examples:** `community.ts` in `examples/12-community/`, `site.ts` in `examples/12-publishing/`, `notary.ts` in `examples/12-notary/`, `provenance.ts` in `examples/12-provenance/` and `file-sharing.ts` in `examples/12-file-sharing/`, run in-process; `paid-api.ts` in `examples/12-paid-api/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does.
 
 Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates an asset (a challenge, a credential, a vault, a dmail) and `identity` or the identity's name when it acts on one (checking an answer, binding a credential, a vault's items, sending dmail, receiving ecash), so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11). Some calls still take no identity and act as the current one, such as `removeVaultMember` and `rotateVaultKey`, which the community uses to expel a member; an app that uses them on a shared service is exposed to another caller changing the current identity, which is why each app here has a wallet of its own.
 
@@ -4535,6 +4535,183 @@ The seller adds a record after selling it: Unknown ID
 The history proves who signed each step, not that what they wrote is true: a shipper that writes "kept cold" has signed that claim, nothing more. It shows only what holders chose to write, since a holder can add nothing, and it does not stop a holder from transferring the item to anyone, including someone the next buyer has never heard of. What it rules out is a step written in someone else's name: once the seller has transferred the item, the seller's Keymaster cannot sign an update of it (`Unknown ID`, since the item's controller is no longer in the seller's wallet), and the node refuses an update signed by anyone but the current holder.
 
 A production version knows its parties: the buyer checks that the maker is the maker it expects, for example by a credential the maker holds (chapter 5), since anyone can create an asset that claims to describe a jar of honey. It also ties the item to the physical thing, such as a label carrying the DID, which no record on the node can do.
+
+## Encrypted file sharing
+
+A vault (chapter 6) is a shared folder: its owner adds files and chooses who can read them, and each member reads them from their own wallet, with no server in between. The folder below holds one vault. Every file is encrypted to the vault's key and stored on the node, and the vault's item list, which names each file with its size, type and hash, is encrypted too, so the node sees neither names nor contents. A small file's ciphertext, under 8 KB, is also kept in the vault's own data, so reading it needs no second request.
+
+The folder runs on a wallet of its own, like the community, because `removeVaultMember` and `rotateVaultKey` act as the wallet's current identity. Its changes take turns, since each reads the vault and writes a new version of it.
+
+```ts
+import type Keymaster from '@didcid/keymaster';
+import type { Book } from '../book.js';
+
+// A shared folder: a vault that its owner fills with files and shares with
+// other identities, who read it from their own wallets. Only the owner adds
+// files and changes who can read them; a member only reads.
+//
+// The folder runs on a wallet of its own. It names its identity where
+// Keymaster lets it, but removing a member and rotating the key act as the
+// wallet's current identity, so that identity must be the folder's.
+export class SharedFolder {
+    private constructor(
+        private readonly keymaster: Keymaster,
+        private readonly owner: string,
+        readonly did: string,
+    ) {}
+
+    static async create(keymaster: Keymaster, owner: string): Promise<SharedFolder> {
+        return new SharedFolder(keymaster, owner, await keymaster.createVault({ controller: owner }));
+    }
+
+    // Changes to the vault take turns: each reads the vault and writes a new
+    // version of it, and one must not write over another's.
+    private turn: Promise<unknown> = Promise.resolve();
+    private inTurn<T>(work: () => Promise<T>): Promise<T> {
+        const next = this.turn.then(work);
+        this.turn = next.catch(() => undefined);
+        return next;
+    }
+
+    // Stores a file. Its bytes are encrypted to the vault's key and stored on
+    // the node; the vault's item list, also encrypted, names it.
+    put(name: string, bytes: Buffer): Promise<void> {
+        return this.inTurn(async () => {
+            await this.keymaster.addVaultItem(this.did, name, bytes, this.owner);
+        });
+    }
+
+    share(member: string): Promise<void> {
+        return this.inTurn(async () => {
+            await this.keymaster.addVaultMember(this.did, member, this.owner);
+        });
+    }
+
+    // Stops sharing with several identities at once. Removing a member takes
+    // their copy of the key out of the vault's current version, but earlier
+    // versions still hold it, so the vault gets a new key afterwards. The
+    // rotation stores every file again, so it runs once, after the last
+    // removal. Until it succeeds, a removed member can read anything added;
+    // after a failure the folder adds nothing and calls this again. Removing
+    // someone already removed throws no error; it only writes the member
+    // list again.
+    unshare(members: string[]): Promise<void> {
+        return this.inTurn(async () => {
+            for (const member of members) {
+                await this.keymaster.removeVaultMember(this.did, member);
+            }
+            await this.keymaster.rotateVaultKey(this.did);
+        });
+    }
+}
+
+// What a member sees: each file's name, size and type.
+async function listing(wallet: Keymaster, folder: string, options = {}) {
+    const items = await wallet.listVaultItems(folder, options);
+    return Object.entries(items).map(([name, item]) => ({ name, bytes: item.bytes, type: item.type }));
+}
+
+const tryRead = (wallet: Keymaster, folder: string, name: string, options = {}) =>
+    wallet.getVaultItem(folder, name, options).then(
+        bytes => bytes ? bytes.toString('utf8').slice(0, 40) : 'not in this version',
+        (error: Error) => `refused (${error.message})`,
+    );
+
+export default async function fileSharing({ keymaster, newKeymaster, gatekeeper, log }: Book) {
+    await keymaster.createId('Dana');
+    const folder = await SharedFolder.create(keymaster, 'Dana');
+
+    const users = new Map<string, { wallet: Keymaster, did: string }>();
+    for (const name of ['Alice', 'Bob', 'Carol']) {
+        const wallet = await newKeymaster();
+        users.set(name, { wallet, did: await wallet.createId(name) });
+    }
+    const alice = users.get('Alice')!;
+    const bob = users.get('Bob')!;
+
+    for (const { did } of users.values()) {
+        await folder.share(did);
+    }
+
+    // A short note and a 2 MB survey file. The vault keeps a small file's
+    // ciphertext in its own data; every file's ciphertext is also stored on
+    // the node, where the vault names it by CID.
+    const survey = Buffer.alloc(2 * 1024 * 1024, 'transect 4, plot 12, 31 bees\n');
+    await folder.put('notes.txt', Buffer.from('Survey the east meadow first.'));
+    await folder.put('survey.csv', survey);
+
+    log('Alice sees:', await listing(alice.wallet, folder.did));
+    const read = await alice.wallet.getVaultItem(folder.did, 'survey.csv');
+    log('Alice reads the survey, unchanged:', read?.equals(survey));
+
+    // The version before anyone is removed, which Bob may have read.
+    const before = Number((await gatekeeper.resolveDID(folder.did)).didDocumentMetadata?.versionSequence);
+
+    // Dana stops sharing with Bob and Carol, with one rotation, and adds a
+    // file afterwards.
+    await folder.unshare([bob.did, users.get('Carol')!.did]);
+    await folder.put('plan.txt', Buffer.from('Move the hives on Friday.'));
+
+    log('Alice reads the new plan:', await tryRead(alice.wallet, folder.did, 'plan.txt'));
+    log('Bob reads the new plan:', await tryRead(bob.wallet, folder.did, 'plan.txt'));
+
+    // Bob keeps what was shared with him: the version he could read still
+    // opens with his copy of the old key. The new plan is not in it.
+    const old = { versionSequence: before };
+    log('Bob reads the notes in the old version:', await tryRead(bob.wallet, folder.did, 'notes.txt', old));
+    log('Bob looks for the plan in the old version:', await tryRead(bob.wallet, folder.did, 'plan.txt', old));
+
+    // What anyone reading the vault's DID sees: its public key and salt, the
+    // encrypted config, members and items, a hash of the item list, and one
+    // key copy for the owner and each member. No file names.
+    const vault = ((await gatekeeper.resolveDID(folder.did)).didDocumentData as { vault: Record<string, unknown> }).vault;
+    log('The vault on the node:', Object.keys(vault));
+    log('Key copies:', Object.keys(vault.keys as object).length);
+    log('Names visible in the vault:', ['notes.txt', 'survey.csv', 'plan.txt'].filter(name => JSON.stringify(vault).includes(name)));
+}
+```
+
+*`12-file-sharing/file-sharing.ts`*
+
+Output:
+
+```text
+Alice sees: [
+  {
+    "name": "notes.txt",
+    "bytes": 29,
+    "type": "text/plain"
+  },
+  {
+    "name": "survey.csv",
+    "bytes": 2097152,
+    "type": "text/plain"
+  }
+]
+Alice reads the survey, unchanged: true
+Alice reads the new plan: Move the hives on Friday.
+Bob reads the new plan: refused (Keymaster: No access to vault)
+Bob reads the notes in the old version: Survey the east meadow first.
+Bob looks for the plan in the old version: not in this version
+The vault on the node: [
+  "version",
+  "publicJwk",
+  "salt",
+  "config",
+  "members",
+  "keys",
+  "items",
+  "sha256"
+]
+Key copies: 2
+Names visible in the vault: []
+```
+
+Stopping sharing with someone takes two steps. `removeVaultMember` takes their copy of the key out of the vault's current version, but earlier versions keep it, so the folder then calls `rotateVaultKey`, which gives the vault a new key and stores every file again encrypted to it. That costs as much as the folder is large, so the folder removes several members and rotates once. A former member keeps what they could read before: the earlier versions still open with their old key, and anything they downloaded is theirs. What they cannot read is anything added after the rotation. If the rotation fails, the folder adds nothing until a second call has finished it (chapter 13).
+
+A file goes through the node's buffered routes, so its size is limited by the node: `ARCHON_GATEKEEPER_UPLOAD_LIMIT` and `ARCHON_GATEKEEPER_DOWNLOAD_LIMIT`, 10 MB by default, apply to the ciphertext, which is base64url text about a third larger than the file, so the largest file is about 7.5 MB. A vault item cannot be streamed or read by byte range: it is encrypted as one AES-GCM message, whose tag covers the whole of it, so a range of the ciphertext cannot be decrypted or checked on its own, and the Keymaster reads and decrypts the whole item. An app that needs larger files, or ranges, splits a file into parts and stores each as its own item, encrypted and checked separately. A file meant for anyone is better stored unencrypted with `createFile` or `createFileStream` (chapter 6), which the node streams with byte ranges.
+
+The node and anyone reading the vault's DID see what chapter 6 lists: the number of key copies, which is the number of members plus one, when each version was made, and the size of the vault's data, which grows with the small files kept in it. Members see each other, since the member list is encrypted to the vault's key; `createVault({ secretMembers: true })` hides it from them. A production folder keeps the DID of each folder's vault, and the members it shares with, where it can find them after a restart.
 
 
 # 13. Security
