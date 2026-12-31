@@ -53,8 +53,10 @@ async function fund(wallet, sats) {
 // LNbits creates every invoice with one CLN rune limited to 120 uses a minute, which
 // CLN enforces as half a second between uses: an invoice created sooner after the
 // last is refused with "Not permitted: too soon". The examples create invoices one
-// after another, so each call that creates one waits a second after the last.
-let lastInvoice = 0;
+// after another, so each call that creates one waits a second after the last. The
+// harness creates an invoice just before it starts this script, so the first call
+// waits a second from the start too.
+let lastInvoice = Date.now();
 
 async function spaced(create) {
     const wait = lastInvoice + 1000 - Date.now();
