@@ -14,7 +14,7 @@ A node's Drawbridge can offer Lightning wallets, kept by the node's Lightning se
 
 - `addLightning()` creates a wallet for the current identity on the node, and keeps its keys in the Archon wallet under the node's address: an admin key, which spends, and an invoice key, which creates invoices and checks them. The node holds the funds, so its operator can spend or lose them; keep in such a wallet only what you would leave with that operator.
 - `createLightningInvoice(amount, memo)` returns a BOLT11 invoice, `paymentRequest`, and its `paymentHash`.
-- `decodeLightningInvoice(invoice)` reads an invoice without paying it: its amount, description, network, creation and expiry times, and payment hash. It gives `expiry` and `expires` only when the invoice states an expiry; one that does not expires an hour after it was created, as BOLT11 says.
+- `decodeLightningInvoice(invoice)` reads an invoice without paying it: its amount, description, network, creation and expiry times, and payment hash. It gives `expiry` and `expires` only when the invoice states an expiry; one that does not expire an hour after it was created, as BOLT11 says.
 - `payLightningInvoice(invoice)` pays any invoice it is given, for whatever amount the invoice names. An app decodes it first and checks it.
 - `checkLightningPayment(paymentHash)` says whether a payment completed, with its preimage, which proves it.
 - `getLightningBalance()` and `getLightningPayments()` read the wallet. `removeLightning()` deletes an empty, unpublished wallet; with `force` it forgets every wallet the identity holds, whatever they hold.
