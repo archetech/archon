@@ -1962,10 +1962,26 @@ import type { Book } from '../book.js';
 // Alice's wallet has a Lightning wallet and the paid node's mint, added with
 // addCashuMint and funded.
 // Lightning payments not settled yet, by payment hash, with the macaroon each
-// one pays for. The app checks them again later, and a payment that has
-// succeeded by then, with this macaroon, is still a credential for the
-// request. A real app keeps these where they survive a restart.
-export const pendingPayments = new Map<string, string>();
+// one pays for. A real app keeps these where they survive a restart.
+const pendingPayments = new Map<string, string>();
+
+// Checks the payments that were still pending, and returns an Authorization
+// header for each that has succeeded since: with its macaroon, it is still a
+// credential for the request it paid for. Payments that failed are dropped.
+export async function settledPayments(wallet: Book['keymaster']): Promise<string[]> {
+    const settled: string[] = [];
+    for (const [paymentHash, macaroon] of pendingPayments) {
+        const status = await wallet.checkLightningPayment(paymentHash);
+        if (status.status === 'pending') {
+            continue;
+        }
+        pendingPayments.delete(paymentHash);
+        if (status.paid && status.preimage) {
+            settled.push(`L402 ${macaroon}:${status.preimage}`);
+        }
+    }
+    return settled;
+}
 
 export default async function l402({ keymaster, stack, log }: Book) {
     const wallet = keymaster;
@@ -2027,7 +2043,7 @@ export default async function l402({ keymaster, stack, log }: Book) {
             status = await wallet.checkLightningPayment(paymentHash);
         }
         if (status.status === 'pending') {
-            throw new Error('The payment is still pending; check it again later');
+            throw new Error('The payment is still pending; settledPayments checks it again later');
         }
         pendingPayments.delete(paymentHash);
         if (!status.paid || !status.preimage) {
@@ -3040,10 +3056,10 @@ The rest can be rebuilt. The Gatekeeper's database comes back from peers for `hy
 
 Two of these must never be restored from an older copy over a node that has run since, as a shortcut or to undo an upgrade:
 
-- **Lightning's database,** `data/cln-mainnet/lightningd.sqlite3`. Each channel payment revokes the channel's previous state. A node restored from an older database can broadcast a revoked state, and the peer can then claim the whole channel. Core Lightning's [backup guide](https://docs.corelightning.org/docs/backup) discourages snapshots of the database for this reason.
+- **Lightning's database,** `data/cln-mainnet/bitcoin/lightningd.sqlite3`. Each channel payment revokes the channel's previous state. A node restored from an older database can broadcast a revoked state, and the peer can then claim the whole channel. Core Lightning's [backup guide](https://docs.corelightning.org/docs/backup) discourages snapshots of the database for this reason.
 - **The mint's database,** `data/cashu-mint/cdk-mintd.sqlite`. It records which ecash has been spent. An older copy lacks the spends made since, so the mint would redeem that ecash again, paying out from the node's Lightning funds.
 
-Copy either one only while its service is stopped (`docker compose stop cln-mainnet-node`, `docker compose stop cashu-mint`), because a copy taken while it writes can be corrupt; for the Lightning database, check the copy with `echo 'PRAGMA integrity_check;' | sqlite3 <copy>`, which prints `ok`. A copy is a record of that moment, safe to restore only to a node that has done nothing since. For Lightning, also keep `data/cln-mainnet/bitcoin/hsm_secret`, which holds the on-chain funds and does not change, and `data/cln-mainnet/bitcoin/emergency.recover`, which changes whenever a channel is opened. If the database is lost and only an older copy remains, do not start the node with that copy: start it with `hsm_secret` and `emergency.recover` alone and run `lightning-cli emergencyrecover`, which asks each peer to close its channel; Core Lightning's [recovery guide](https://docs.corelightning.org/docs/recovery) calls this a last resort, since it depends on the peers. The [deployment guide](../../deployment.md) has the details.
+Copy either one only while its service is stopped (`docker compose stop cln-mainnet-node`, `docker compose stop cashu-mint`), because a copy taken while it writes can be corrupt; for the Lightning database, check the copy with `echo 'PRAGMA integrity_check;' | sqlite3 <copy>`, which prints `ok`. A copy is a record of that moment, safe to restore only to a node that has done nothing since. For Lightning, also keep `data/cln-mainnet/bitcoin/bitcoin/hsm_secret`, which holds the on-chain funds and does not change, and `data/cln-mainnet/bitcoin/bitcoin/emergency.recover`, which changes whenever a channel is opened. If the database is lost and only an older copy remains, do not start the node with that copy: start it with `hsm_secret` and `emergency.recover` alone and run `lightning-cli emergencyrecover`, which asks each peer to close its channel. The node's container refuses to start with an `hsm_secret` and no database, so that it never starts empty by accident; for a recovery, create an empty database file first, as the deployment guide shows. Core Lightning's [recovery guide](https://docs.corelightning.org/docs/recovery) calls this a last resort, since it depends on the peers. The [deployment guide](../../deployment.md) has the details.
 
 ## Monitoring
 
@@ -3328,7 +3344,7 @@ The example keeps its sessions, its pending challenges and the credential it iss
 
 The API signs its caller in once, with a challenge (chapter 4), and gives it a bearer token. Each call without payment is answered `402` with a Cashu payment request (chapter 8) for the price, single use and from the API's mint only. The caller reads the request, pays at most what it agreed to with `payCashuRequest`, and calls again with the token in a header.
 
-The API redeems the token with `receiveCashu` before it answers. Redeeming is the check: the mint refuses a token already spent, and Keymaster refuses one from a mint the API's wallet has not added. What reached the balance must cover the price, after any fee the mint takes for redeeming; ecash redeemed for a call that is then refused stays with the API. The answer goes back as an asset encrypted to the caller (chapter 6), so only the caller and the API can read it. The API encrypts it before redeeming the token, because encrypting creates an asset on the node, and if that failed after the redemption the caller would have paid for nothing.
+The API redeems the token with `receiveCashu` before it answers. Redeeming is the check: the mint refuses a token already spent, and Keymaster refuses one from a mint the API's wallet has not added. What reached the balance must cover the price, after any fee the mint takes for redeeming; ecash redeemed for a call that is then refused stays with the API. The answer goes back as an asset encrypted to the caller (chapter 6), so only the caller and the API can read it. Encrypting creates an asset on the node, which can fail after the token is redeemed, so the API records that it owes the caller a forecast until the answer is sent, and the caller's next request collects it without paying again. It does not encrypt before redeeming, because then every refused token would leave an asset on the node.
 
 ```ts
 import { randomBytes } from 'node:crypto';
@@ -3401,12 +3417,24 @@ export async function startApi(keymaster: Keymaster) {
         res.json({ token });
     });
 
+    // Callers who paid for a forecast they have not received yet.
+    const owed = new Set<string>();
+
     app.post('/forecast', async (req, res) => {
         const bearer = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
         const session = sessions.get(bearer);
         if (!session || session.expires <= Date.now()) {
             sessions.delete(bearer);
             res.status(401).json({ error: 'sign in first' });
+            return;
+        }
+
+        // A forecast already paid for and not delivered is answered without
+        // another payment.
+        const answer = { place: req.body?.place, forecast: 'Light rain in the afternoon.' };
+        if (owed.has(session.did)) {
+            res.json({ answer: await keymaster.encryptJSON(answer, session.did) });
+            owed.delete(session.did);
             return;
         }
 
@@ -3433,11 +3461,6 @@ export async function startApi(keymaster: Keymaster) {
             return;
         }
 
-        // The answer is prepared, and encrypted to the caller, before the
-        // token is redeemed, so that a failure here costs the caller nothing.
-        const answer = { place: req.body?.place, forecast: 'Light rain in the afternoon.' };
-        const encrypted = await keymaster.encryptJSON(answer, session.did);
-
         // Redeeming the token checks with the mint that it is unspent, and
         // what reached the balance has to cover the price.
         let received;
@@ -3453,7 +3476,11 @@ export async function startApi(keymaster: Keymaster) {
             return;
         }
 
-        res.json({ answer: encrypted });
+        // The caller has paid. If the answer cannot be made now, the API owes
+        // it, and the caller's next request collects it without paying again.
+        owed.add(session.did);
+        res.json({ answer: await keymaster.encryptJSON(answer, session.did) });
+        owed.delete(session.did);
     });
 
     const server = app.listen(0, '127.0.0.1');

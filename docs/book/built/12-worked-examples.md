@@ -268,7 +268,7 @@ The example keeps its sessions, its pending challenges and the credential it iss
 
 The API signs its caller in once, with a challenge (chapter 4), and gives it a bearer token. Each call without payment is answered `402` with a Cashu payment request (chapter 8) for the price, single use and from the API's mint only. The caller reads the request, pays at most what it agreed to with `payCashuRequest`, and calls again with the token in a header.
 
-The API redeems the token with `receiveCashu` before it answers. Redeeming is the check: the mint refuses a token already spent, and Keymaster refuses one from a mint the API's wallet has not added. What reached the balance must cover the price, after any fee the mint takes for redeeming; ecash redeemed for a call that is then refused stays with the API. The answer goes back as an asset encrypted to the caller (chapter 6), so only the caller and the API can read it. The API encrypts it before redeeming the token, because encrypting creates an asset on the node, and if that failed after the redemption the caller would have paid for nothing.
+The API redeems the token with `receiveCashu` before it answers. Redeeming is the check: the mint refuses a token already spent, and Keymaster refuses one from a mint the API's wallet has not added. What reached the balance must cover the price, after any fee the mint takes for redeeming; ecash redeemed for a call that is then refused stays with the API. The answer goes back as an asset encrypted to the caller (chapter 6), so only the caller and the API can read it. Encrypting creates an asset on the node, which can fail after the token is redeemed, so the API records that it owes the caller a forecast until the answer is sent, and the caller's next request collects it without paying again. It does not encrypt before redeeming, because then every refused token would leave an asset on the node.
 
 ```ts
 import { randomBytes } from 'node:crypto';
@@ -341,12 +341,24 @@ export async function startApi(keymaster: Keymaster) {
         res.json({ token });
     });
 
+    // Callers who paid for a forecast they have not received yet.
+    const owed = new Set<string>();
+
     app.post('/forecast', async (req, res) => {
         const bearer = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
         const session = sessions.get(bearer);
         if (!session || session.expires <= Date.now()) {
             sessions.delete(bearer);
             res.status(401).json({ error: 'sign in first' });
+            return;
+        }
+
+        // A forecast already paid for and not delivered is answered without
+        // another payment.
+        const answer = { place: req.body?.place, forecast: 'Light rain in the afternoon.' };
+        if (owed.has(session.did)) {
+            res.json({ answer: await keymaster.encryptJSON(answer, session.did) });
+            owed.delete(session.did);
             return;
         }
 
@@ -373,11 +385,6 @@ export async function startApi(keymaster: Keymaster) {
             return;
         }
 
-        // The answer is prepared, and encrypted to the caller, before the
-        // token is redeemed, so that a failure here costs the caller nothing.
-        const answer = { place: req.body?.place, forecast: 'Light rain in the afternoon.' };
-        const encrypted = await keymaster.encryptJSON(answer, session.did);
-
         // Redeeming the token checks with the mint that it is unspent, and
         // what reached the balance has to cover the price.
         let received;
@@ -393,7 +400,11 @@ export async function startApi(keymaster: Keymaster) {
             return;
         }
 
-        res.json({ answer: encrypted });
+        // The caller has paid. If the answer cannot be made now, the API owes
+        // it, and the caller's next request collects it without paying again.
+        owed.add(session.did);
+        res.json({ answer: await keymaster.encryptJSON(answer, session.did) });
+        owed.delete(session.did);
     });
 
     const server = app.listen(0, '127.0.0.1');

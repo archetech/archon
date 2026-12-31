@@ -68,12 +68,24 @@ export async function startApi(keymaster: Keymaster) {
         res.json({ token });
     });
 
+    // Callers who paid for a forecast they have not received yet.
+    const owed = new Set<string>();
+
     app.post('/forecast', async (req, res) => {
         const bearer = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
         const session = sessions.get(bearer);
         if (!session || session.expires <= Date.now()) {
             sessions.delete(bearer);
             res.status(401).json({ error: 'sign in first' });
+            return;
+        }
+
+        // A forecast already paid for and not delivered is answered without
+        // another payment.
+        const answer = { place: req.body?.place, forecast: 'Light rain in the afternoon.' };
+        if (owed.has(session.did)) {
+            res.json({ answer: await keymaster.encryptJSON(answer, session.did) });
+            owed.delete(session.did);
             return;
         }
 
@@ -100,11 +112,6 @@ export async function startApi(keymaster: Keymaster) {
             return;
         }
 
-        // The answer is prepared, and encrypted to the caller, before the
-        // token is redeemed, so that a failure here costs the caller nothing.
-        const answer = { place: req.body?.place, forecast: 'Light rain in the afternoon.' };
-        const encrypted = await keymaster.encryptJSON(answer, session.did);
-
         // Redeeming the token checks with the mint that it is unspent, and
         // what reached the balance has to cover the price.
         let received;
@@ -120,7 +127,11 @@ export async function startApi(keymaster: Keymaster) {
             return;
         }
 
-        res.json({ answer: encrypted });
+        // The caller has paid. If the answer cannot be made now, the API owes
+        // it, and the caller's next request collects it without paying again.
+        owed.add(session.did);
+        res.json({ answer: await keymaster.encryptJSON(answer, session.did) });
+        owed.delete(session.did);
     });
 
     const server = app.listen(0, '127.0.0.1');

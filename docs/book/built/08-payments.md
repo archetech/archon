@@ -103,10 +103,26 @@ import type { Book } from '../book.js';
 // Alice's wallet has a Lightning wallet and the paid node's mint, added with
 // addCashuMint and funded.
 // Lightning payments not settled yet, by payment hash, with the macaroon each
-// one pays for. The app checks them again later, and a payment that has
-// succeeded by then, with this macaroon, is still a credential for the
-// request. A real app keeps these where they survive a restart.
-export const pendingPayments = new Map<string, string>();
+// one pays for. A real app keeps these where they survive a restart.
+const pendingPayments = new Map<string, string>();
+
+// Checks the payments that were still pending, and returns an Authorization
+// header for each that has succeeded since: with its macaroon, it is still a
+// credential for the request it paid for. Payments that failed are dropped.
+export async function settledPayments(wallet: Book['keymaster']): Promise<string[]> {
+    const settled: string[] = [];
+    for (const [paymentHash, macaroon] of pendingPayments) {
+        const status = await wallet.checkLightningPayment(paymentHash);
+        if (status.status === 'pending') {
+            continue;
+        }
+        pendingPayments.delete(paymentHash);
+        if (status.paid && status.preimage) {
+            settled.push(`L402 ${macaroon}:${status.preimage}`);
+        }
+    }
+    return settled;
+}
 
 export default async function l402({ keymaster, stack, log }: Book) {
     const wallet = keymaster;
@@ -168,7 +184,7 @@ export default async function l402({ keymaster, stack, log }: Book) {
             status = await wallet.checkLightningPayment(paymentHash);
         }
         if (status.status === 'pending') {
-            throw new Error('The payment is still pending; check it again later');
+            throw new Error('The payment is still pending; settledPayments checks it again later');
         }
         pendingPayments.delete(paymentHash);
         if (!status.paid || !status.preimage) {

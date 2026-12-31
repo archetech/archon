@@ -845,11 +845,21 @@ These run once and exit. If a rune file already exists, they skip creation; a fa
 
 The `./data/cln-mainnet/` directory contains your Lightning wallet, channels, and keys. **Back this up regularly.** Losing this data means losing funds.
 
-**Never restore an older copy of the database over a node that has run since.** Each channel payment revokes the channel's previous state, and the database (`lightningd.sqlite3`) is the record of which states are revoked. An older database broadcast after a channel update is a revoked state, and the peer can claim the whole channel. Core Lightning's [backup guide](https://docs.corelightning.org/docs/backup) discourages snapshots of the database for this reason.
+**Never restore an older copy of the database over a node that has run since.** Each channel payment revokes the channel's previous state, and the database is the record of which states are revoked. An older database broadcast after a channel update is a revoked state, and the peer can claim the whole channel. Core Lightning's [backup guide](https://docs.corelightning.org/docs/backup) discourages snapshots of the database for this reason.
 
-- Copy the database only while the node is stopped (`docker compose stop cln-mainnet-node`); a copy taken while lightningd writes can be corrupt. Check it with `echo 'PRAGMA integrity_check;' | sqlite3 <copy>`, which prints `ok`.
-- Keep `bitcoin/hsm_secret`, which holds the on-chain funds and does not change, and `bitcoin/emergency.recover`, the static channel backup, which changes whenever a channel is opened.
-- If the database is lost and only an older copy remains, do not start the node with that copy. Start it with `hsm_secret` and `emergency.recover` alone and run `lightning-cli emergencyrecover`, which asks each peer in that file to force-close its channel. The [recovery guide](https://docs.corelightning.org/docs/recovery) calls this a last resort: it depends on the peers, and channels opened after `emergency.recover` was copied are not covered.
+- Copy the database, `bitcoin/lightningd.sqlite3`, only while the node is stopped (`docker compose stop cln-mainnet-node`); a copy taken while lightningd writes can be corrupt. Check it with `echo 'PRAGMA integrity_check;' | sqlite3 <copy>`, which prints `ok`.
+- Keep `bitcoin/bitcoin/hsm_secret`, which holds the on-chain funds and does not change, and `bitcoin/bitcoin/emergency.recover`, the static channel backup, which changes whenever a channel is opened.
+- If the database is lost and only an older copy remains, do not start the node with that copy. Start it with `hsm_secret` and `emergency.recover` alone and ask each peer in that file to force-close its channel. The container refuses to start with an `hsm_secret` and no database, so that a missing database is never replaced by an empty one by accident (see Troubleshooting); for a recovery, create the empty database yourself:
+
+  ```bash
+  docker compose stop cln-mainnet-node
+  mv data/cln-mainnet/bitcoin/lightningd.sqlite3 data/cln-mainnet/bitcoin/lightningd.sqlite3.old 2>/dev/null
+  touch data/cln-mainnet/bitcoin/lightningd.sqlite3   # lightningd creates a new database in an empty file
+  docker compose up -d cln-mainnet-node
+  docker compose exec cln-mainnet-node lightning-cli --lightning-dir=/data/lightning/bitcoin --network=bitcoin emergencyrecover
+  ```
+
+  The new database holds no channels; each peer that honours the request closes its channel on chain, and the funds arrive in the node's on-chain wallet once those transactions confirm. The [recovery guide](https://docs.corelightning.org/docs/recovery) calls this a last resort: it depends on the peers, and channels opened after `emergency.recover` was copied are not covered.
 
 ### Upgrading from the cl-hive image
 
@@ -1087,7 +1097,7 @@ In `tor` mode the node announces only its onion; in `clearnet` mode it announces
 
 The entrypoint stops with a message rather than start a node in a state that could lose funds or leak its address:
 
-- **`hsm_secret exists but … lightningd.sqlite3 does not`**: the wallet is missing from where the node keeps it. Restore it from backup; starting anyway would create a node with the right identity and none of its channels.
+- **`hsm_secret exists but … lightningd.sqlite3 does not`**: the wallet is missing from where the node keeps it. Restore it only from a copy taken after the node last ran, and otherwise recover through the peers as "Important: Back Up Lightning Data" describes; starting anyway would create a node with the right identity and none of its channels.
 - **`tor did not resolve`**: `tor` or `hybrid` mode without the `tor` profile.
 - **`the P2P port is published on …`**: `tor` mode with `ARCHON_CLN_P2P_BIND` set beyond loopback.
 
