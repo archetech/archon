@@ -1684,6 +1684,9 @@ export class Exchange {
     // Items whose payment has an unknown outcome, kept off sale until it is
     // settled.
     private readonly unsettled = new Map<string, { listing: Listing, buyer: string, reference: string }>();
+    // Items whose payment is being taken or settled now. Nothing else is done
+    // with such an item until that finishes.
+    private readonly busy = new Set<string>();
     // What the exchange owes each seller for what it sold.
     private readonly payouts = new Map<string, number>();
 
@@ -1772,7 +1775,7 @@ export class Exchange {
         if (!seller || seller !== responder) {
             throw new Error('the exchange does not hold this item for you');
         }
-        if (this.listings.has(item) || this.owed.has(item) || this.unsettled.has(item)) {
+        if (this.listings.has(item) || this.owed.has(item) || this.unsettled.has(item) || this.busy.has(item)) {
             throw new Error('already listed or sold');
         }
         this.listings.set(item, { item, seller, price, adultsOnly });
@@ -1822,47 +1825,52 @@ export class Exchange {
         // Only a payment refused puts it back: one whose outcome is not known
         // keeps it off sale until it is settled, so that it is not sold twice.
         this.listings.delete(item);
-        const reference = randomUUID();
-        let outcome;
+        this.busy.add(item);
         try {
-            outcome = await this.payments.take(responder, listing.price, reference);
-        } catch (error) {
-            this.unsettled.set(item, { listing, buyer: responder, reference });
-            throw error;
+            const reference = randomUUID();
+            let outcome;
+            try {
+                outcome = await this.payments.take(responder, listing.price, reference);
+            } catch (error) {
+                this.unsettled.set(item, { listing, buyer: responder, reference });
+                throw error;
+            }
+            this.record(item, listing, responder, outcome);
+        } finally {
+            this.busy.delete(item);
         }
-        await this.paid(item, listing, responder, outcome);
+        await this.deliver(item);
     }
 
     // Asks again what became of a payment whose outcome was not known, by its
     // reference, and sells or relists the item accordingly.
     async settle(item: string): Promise<void> {
         const pending = this.unsettled.get(item);
-        if (!pending) {
+        // Marked busy before anything is awaited, so two calls at once cannot
+        // both settle it, and the seller cannot list it meanwhile.
+        if (!pending || this.busy.has(item)) {
             return;
         }
-        // Taken off before anything is awaited, so two calls at once cannot
-        // both settle it; it goes back if the outcome is still not known.
-        this.unsettled.delete(item);
-        let outcome;
+        this.busy.add(item);
         try {
-            outcome = await this.payments.outcome(pending.reference);
-        } catch (error) {
-            this.unsettled.set(item, pending);
-            throw error;
+            const outcome = await this.payments.outcome(pending.reference);
+            this.unsettled.delete(item);
+            this.record(item, pending.listing, pending.buyer, outcome);
+        } finally {
+            this.busy.delete(item);
         }
-        await this.paid(item, pending.listing, pending.buyer, outcome);
+        await this.deliver(item);
     }
 
-    private async paid(item: string, listing: Listing, buyer: string, outcome: 'paid' | 'refused'): Promise<void> {
+    // Puts a refused item back on sale, or records a paid one as owed to its
+    // buyer and its price as owed to the seller.
+    private record(item: string, listing: Listing, buyer: string, outcome: 'paid' | 'refused'): void {
         if (outcome === 'refused') {
             this.listings.set(item, listing);
             throw new Error('payment refused');
         }
-        // Paid: the item is owed to the buyer from now on, and the seller is
-        // owed the price.
         this.owed.set(item, buyer);
         this.payouts.set(listing.seller, (this.payouts.get(listing.seller) ?? 0) + listing.price);
-        await this.deliver(item);
     }
 
     // Transfers an item that was paid for. Nobody else can move it while the
