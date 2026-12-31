@@ -47,15 +47,14 @@ export async function startChainNode(): Promise<ChainNode> {
         httpLogging: false,
     });
     const app = express();
-    app.post('/book/anchor', async (_req, res) => {
-        await anchor(gatekeeper);
-        res.json(true);
+    // Express 4 does not pass on a rejected promise, so each handler does.
+    app.post('/book/anchor', (_req, res, next) => {
+        anchor(gatekeeper).then(() => res.json(true), next);
     });
     // A running indexer reads the node's changes every few seconds; this one
     // reads them before each answer, so it has always caught up.
-    app.use('/memeplex', async (_req, _res, next) => {
-        await sync.poll();
-        next();
+    app.use('/memeplex', (_req, _res, next) => {
+        sync.poll().then(() => next(), next);
     }, createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version: { version: 'book', commit: 'book' } }));
     app.use(node);
 
