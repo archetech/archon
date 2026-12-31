@@ -456,11 +456,11 @@ A Keymaster service runs as either port, the TypeScript one or the Python one, a
 
 # 3. Identity
 
-**At the end of this chapter** you can create an identity, read it back at any version, give DIDs names in a wallet, publish data on an identity, back up a wallet and recover it from its recovery phrase, and check that a wallet can still sign for an identity.
+**At the end of this chapter** you can create an identity, read it back at any version, give DIDs names in a wallet, publish data on an identity, back up a wallet and recover it from its recovery phrase, check that a wallet can still sign for an identity, and find DIDs by their public data and follow the changes to them on a node.
 
 **It needs** a Keymaster with a wallet, connected to a node. Chapter 2 explains how to get one; the examples here are given one.
 
-**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts` and `repair.ts`, all in `examples/03-identity/`.
+**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts` and `find-and-follow.ts`, all in `examples/03-identity/`.
 
 ## Creating an identity
 
@@ -749,6 +749,157 @@ Signing key: #key-2
   "issues": [],
   "changes": null,
   "canRepair": false
+}
+```
+
+## Finding DIDs and following changes
+
+A wallet knows the DIDs it created and the ones it was given. An app that lists DIDs by what they say, such as every identity that lists gardening among its topics, asks the node. These are methods of the Gatekeeper client the Keymaster was built on, `GatekeeperClient` or `DrawbridgeClient`, and the node's routes are public.
+
+- `queryDocs(where)` (`POST /api/v1/query`) returns the DIDs whose public data matches. `where` has one key, a path into `didDocumentData`, whose value is `{ $in: [...] }`: a DID matches when the value at the path equals one of the values listed. In a path, `a.b` follows members and numeric segments index arrays, `a[*]` takes any element of an array and `a[*].b` the member `b` of any element, and `a.*` takes any key of an object and `a.*.b` the member `b` of any of its values. Only the first key of `where` is read, and `$in` is the only operator.
+- `searchDocs(q)` (`GET /api/v1/search?q=`) returns the DIDs whose public data, written as JSON, contains the text `q`. It is a substring test, so it suits a quick lookup rather than an app's queries.
+
+Both read only `didDocumentData`, the current version of each DID, and both return DIDs in the order the node first indexed them. To read what the DIDs say, resolve them.
+
+`resolveVersions(dids)` (`POST /api/v1/dids/versions`) returns every version of each DID, oldest first, each what `resolveDID` returns for that `versionSequence` without its `didResolutionMetadata`, and an empty list for a DID the node cannot resolve. The route takes at most 100 DIDs, each named once; the client takes any number, asks for each distinct DID once in batches of 100, and answers every position of the list it was given. An app that needs a DID's history reads it from here and applies its own rules to the versions, rather than reading the node's events and applying their operations itself, which would repeat what resolution does.
+
+`resolveVersionId(versionId)` (`GET /api/v1/versions/:versionId`) reads a version from its version ID alone, without the DID: the node finds the DID the operation targets and answers what `resolveDID(did, { versionId })` answers. A version ID the DID's history does not contain is `notFound`.
+
+To keep such a view current, an app follows the node's changes. `listChanges({ since, limit })` (`GET /api/v1/changes`) lists the DIDs whose histories changed on the node after the sequence `since`, in the order the node changed them, each DID once at its latest change, at most `limit` (1 to 1000) a page. The answer also has the node's latest `sequence` and an `epoch`. Asked without `since`, it lists nothing and gives only those two, which is where an app starts:
+
+1. Ask without `since`, and keep the epoch and sequence.
+2. Find and read what the view needs, with `queryDocs` and `resolveVersions`.
+3. Ask with `since` set to the sequence kept, read the DIDs listed again with `resolveVersions`, update the view, and keep the sequence of the last change listed. Ask again while a page comes back full.
+4. When the epoch differs from the one kept, the node has rebuilt its histories, at a restart or a reset, and the sequences kept mean nothing: discard the page and start again from step 1.
+
+Sequences and epochs belong to one node and one build of its histories. Never compare them across nodes, and an app that switches to another node starts again from step 1. Follow this feed, not the node's events feed (`listEvents`), which is ordered by the time of each event, so a change that arrives late can sort anywhere in it.
+
+A DID that changed can stop matching, and a DID the app has not seen can start to. The feed lists every DID that changed, so the app tests each against its own rule, as the example does, rather than asking `queryDocs` again for each page.
+
+```ts
+import type { Book } from '../book.js';
+
+export default async function findAndFollow({ keymaster, gatekeeper, log }: Book) {
+    const alice = await keymaster.createId('Alice');
+    await keymaster.mergeData(alice, { name: 'Alice', topics: ['gardening', 'bees'] });
+
+    const bob = await keymaster.createId('Bob');
+    await keymaster.mergeData(bob, { name: 'Bob', topics: ['chess'] });
+
+    // The node's query matches public data. `topics[*]` matches any element
+    // of the array at didDocumentData.topics.
+    const query = { 'topics[*]': { $in: ['gardening'] } };
+    log('Gardeners:', await gatekeeper.queryDocs(query));
+
+    // Text search matches anywhere in the JSON of the public data.
+    log('Search for "chess":', await gatekeeper.searchDocs('chess'));
+
+    // The view the app keeps: the current data of each gardener.
+    const view = new Map<string, unknown>();
+    // Public data is any JSON its controller chose, so check its shape.
+    const gardens = (data: unknown) => {
+        const topics = (data as { topics?: unknown } | undefined)?.topics;
+        return Array.isArray(topics) && topics.includes('gardening');
+    };
+    const apply = async (dids: string[]) => {
+        for (const [did, versions] of zip(dids, await gatekeeper.resolveVersions(dids))) {
+            // A DID with no history (removed meanwhile) is absent from the view.
+            const data = versions.at(-1)?.didDocumentData;
+            if (gardens(data)) view.set(did, data);
+            else view.delete(did);
+        }
+    };
+
+    // Reading everything: where the node stands first, then the query, so a
+    // DID that changes in between is also in the feed after that sequence.
+    // Asked without `since`, the changes feed returns only an epoch and its
+    // latest sequence.
+    const sync = async () => {
+        const start = await gatekeeper.listChanges();
+        view.clear();
+        await apply(await gatekeeper.queryDocs(query));
+        return start;
+    };
+    let { epoch, sequence } = await sync();
+    log('View:', [...view.keys()]);
+
+    // Bob takes up gardening. Alice adds a topic.
+    await keymaster.mergeData(bob, { topics: ['chess', 'gardening'] });
+    await keymaster.mergeData(alice, { topics: ['gardening', 'bees', 'compost'] });
+
+    // Follow the feed from the sequence held, a page at a time.
+    for (;;) {
+        const page = await gatekeeper.listChanges({ since: sequence, limit: 1000 });
+
+        if (page.epoch !== epoch) {
+            // The node rebuilt its histories, so the sequences held mean
+            // nothing now: read everything again and follow from there.
+            log('New epoch: reading everything again');
+            ({ epoch, sequence } = await sync());
+            continue;
+        }
+
+        const dids = page.changes.map(change => change.did);
+        log('Changed since', sequence, ':', dids.length, 'DIDs');
+        await apply(dids);
+
+        if (page.changes.length) sequence = page.changes[page.changes.length - 1].sequence;
+        if (page.changes.length < 1000) break;
+    }
+
+    log('View:', Object.fromEntries(view));
+
+    // A version ID alone is enough to read that version: the node finds the
+    // DID its operation targets.
+    const [aliceVersions] = await gatekeeper.resolveVersions([alice]);
+    const second = aliceVersions[1].didDocumentMetadata!.versionId!;
+    const version = await gatekeeper.resolveVersionId(second);
+    log('Version', version.didDocumentMetadata?.versionSequence, 'of', version.didDocument?.id, ':', version.didDocumentData);
+}
+
+function zip<A, B>(as: A[], bs: B[]): [A, B][] {
+    return as.map((a, index) => [a, bs[index]]);
+}
+```
+
+*`03-identity/find-and-follow.ts`*
+
+Output:
+
+```text
+Gardeners: [
+  "did:cid:…1"
+]
+Search for "chess": [
+  "did:cid:…2"
+]
+View: [
+  "did:cid:…1"
+]
+Changed since 8 : 2 DIDs
+View: {
+  "did:cid:…1": {
+    "name": "Alice",
+    "topics": [
+      "gardening",
+      "bees",
+      "compost"
+    ]
+  },
+  "did:cid:…2": {
+    "name": "Bob",
+    "topics": [
+      "chess",
+      "gardening"
+    ]
+  }
+}
+Version 2 of did:cid:…1 : {
+  "name": "Alice",
+  "topics": [
+    "gardening",
+    "bees"
+  ]
 }
 ```
 

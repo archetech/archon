@@ -1,10 +1,10 @@
 # 3. Identity
 
-**At the end of this chapter** you can create an identity, read it back at any version, give DIDs names in a wallet, publish data on an identity, back up a wallet and recover it from its recovery phrase, and check that a wallet can still sign for an identity.
+**At the end of this chapter** you can create an identity, read it back at any version, give DIDs names in a wallet, publish data on an identity, back up a wallet and recover it from its recovery phrase, check that a wallet can still sign for an identity, and find DIDs by their public data and follow the changes to them on a node.
 
 **It needs** a Keymaster with a wallet, connected to a node. Chapter 2 explains how to get one; the examples here are given one.
 
-**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts` and `repair.ts`, all in `examples/03-identity/`.
+**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts` and `find-and-follow.ts`, all in `examples/03-identity/`.
 
 ## Creating an identity
 
@@ -78,3 +78,29 @@ A backup reflects the wallet when it was made. Make a new one after creating an 
 A DID document can end up in a state where the wallet cannot sign for it, for example when a document edited by hand no longer lists its signing key under `capabilityInvocation`. `checkDID(did)` reports such problems as `issues`, says whether the wallet can fix them (`canRepair`) and, if it can, the change it would make (`changes`). `repairDID(did)` makes that change. A healthy identity has no issues. For the wallet as a whole, `checkWallet()` counts the DIDs it holds that no longer resolve or were deleted, and `fixWallet()` removes the deleted ones.
 
 <!-- example: 03-identity/repair.ts -->
+
+## Finding DIDs and following changes
+
+A wallet knows the DIDs it created and the ones it was given. An app that lists DIDs by what they say, such as every identity that lists gardening among its topics, asks the node. These are methods of the Gatekeeper client the Keymaster was built on, `GatekeeperClient` or `DrawbridgeClient`, and the node's routes are public.
+
+- `queryDocs(where)` (`POST /api/v1/query`) returns the DIDs whose public data matches. `where` has one key, a path into `didDocumentData`, whose value is `{ $in: [...] }`: a DID matches when the value at the path equals one of the values listed. In a path, `a.b` follows members and numeric segments index arrays, `a[*]` takes any element of an array and `a[*].b` the member `b` of any element, and `a.*` takes any key of an object and `a.*.b` the member `b` of any of its values. Only the first key of `where` is read, and `$in` is the only operator.
+- `searchDocs(q)` (`GET /api/v1/search?q=`) returns the DIDs whose public data, written as JSON, contains the text `q`. It is a substring test, so it suits a quick lookup rather than an app's queries.
+
+Both read only `didDocumentData`, the current version of each DID, and both return DIDs in the order the node first indexed them. To read what the DIDs say, resolve them.
+
+`resolveVersions(dids)` (`POST /api/v1/dids/versions`) returns every version of each DID, oldest first, each what `resolveDID` returns for that `versionSequence` without its `didResolutionMetadata`, and an empty list for a DID the node cannot resolve. The route takes at most 100 DIDs, each named once; the client takes any number, asks for each distinct DID once in batches of 100, and answers every position of the list it was given. An app that needs a DID's history reads it from here and applies its own rules to the versions, rather than reading the node's events and applying their operations itself, which would repeat what resolution does.
+
+`resolveVersionId(versionId)` (`GET /api/v1/versions/:versionId`) reads a version from its version ID alone, without the DID: the node finds the DID the operation targets and answers what `resolveDID(did, { versionId })` answers. A version ID the DID's history does not contain is `notFound`.
+
+To keep such a view current, an app follows the node's changes. `listChanges({ since, limit })` (`GET /api/v1/changes`) lists the DIDs whose histories changed on the node after the sequence `since`, in the order the node changed them, each DID once at its latest change, at most `limit` (1 to 1000) a page. The answer also has the node's latest `sequence` and an `epoch`. Asked without `since`, it lists nothing and gives only those two, which is where an app starts:
+
+1. Ask without `since`, and keep the epoch and sequence.
+2. Find and read what the view needs, with `queryDocs` and `resolveVersions`.
+3. Ask with `since` set to the sequence kept, read the DIDs listed again with `resolveVersions`, update the view, and keep the sequence of the last change listed. Ask again while a page comes back full.
+4. When the epoch differs from the one kept, the node has rebuilt its histories, at a restart or a reset, and the sequences kept mean nothing: discard the page and start again from step 1.
+
+Sequences and epochs belong to one node and one build of its histories. Never compare them across nodes, and an app that switches to another node starts again from step 1. Follow this feed, not the node's events feed (`listEvents`), which is ordered by the time of each event, so a change that arrives late can sort anywhere in it.
+
+A DID that changed can stop matching, and a DID the app has not seen can start to. The feed lists every DID that changed, so the app tests each against its own rule, as the example does, rather than asking `queryDocs` again for each page.
+
+<!-- example: 03-identity/find-and-follow.ts -->
