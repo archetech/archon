@@ -14,10 +14,14 @@ import type { Book } from '../book.js';
 export default async function files({ keymaster, gatekeeper, log }: Book) {
     await keymaster.createId('Publisher');
 
-    // 1,000 rows of a dataset, uploaded as a stream: createFileStream does
-    // not hold the whole file in memory.
-    const rows = Array.from({ length: 1000 }, (_, i) => `${i},${(i * 7) % 100}\n`);
-    const dataset = await keymaster.createFileStream(Readable.from(rows.map(row => Buffer.from(row))), {
+    // 1,000 rows of a dataset, made one at a time and uploaded as a stream:
+    // createFileStream does not hold the whole file in memory.
+    async function* rows() {
+        for (let i = 0; i < 1000; i++) {
+            yield Buffer.from(`${i},${(i * 7) % 100}\n`);
+        }
+    }
+    const dataset = await keymaster.createFileStream(Readable.from(rows()), {
         filename: 'readings.csv',
         contentType: 'text/csv',
     });

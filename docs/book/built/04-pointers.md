@@ -186,7 +186,7 @@ Still: {
 }
 ```
 
-Two things limit what goes on a DID. It is public: anyone who can reach a node that has it reads every version, so private data goes in a vault or an encrypted asset (chapter 7). And it is small: the data travels in the signed operation, which both Gatekeepers refuse when its JSON is longer than 65,536 characters. Anything larger goes on IPFS, and the DID holds its CID.
+Two things limit what goes on a DID. It is public: anyone who can reach a node that has it reads every version, so private data goes in a vault or an encrypted asset (chapter 7). And it is small: the data travels in the signed operation, which both Gatekeepers refuse when the whole operation, as compact JSON, is longer than 65,536 UTF-16 code units (a character outside the Basic Multilingual Plane, such as most emoji, counts as two). Anything larger goes on IPFS, and the DID holds its CID.
 
 ## Content by CID
 
@@ -285,10 +285,14 @@ import type { Book } from '../book.js';
 export default async function files({ keymaster, gatekeeper, log }: Book) {
     await keymaster.createId('Publisher');
 
-    // 1,000 rows of a dataset, uploaded as a stream: createFileStream does
-    // not hold the whole file in memory.
-    const rows = Array.from({ length: 1000 }, (_, i) => `${i},${(i * 7) % 100}\n`);
-    const dataset = await keymaster.createFileStream(Readable.from(rows.map(row => Buffer.from(row))), {
+    // 1,000 rows of a dataset, made one at a time and uploaded as a stream:
+    // createFileStream does not hold the whole file in memory.
+    async function* rows() {
+        for (let i = 0; i < 1000; i++) {
+            yield Buffer.from(`${i},${(i * 7) % 100}\n`);
+        }
+    }
+    const dataset = await keymaster.createFileStream(Readable.from(rows()), {
         filename: 'readings.csv',
         contentType: 'text/csv',
     });
