@@ -1240,6 +1240,15 @@ export class ClubVote {
     // organiser is not added: a poll's owner is always one of its voters.
     static async open(keymaster: Keymaster, organiser: string, members: string, question: string, options: string[], deadline: Date): Promise<ClubVote> {
         const self = (await keymaster.fetchIdInfo(organiser)).did;
+        // The organiser votes too, so only a member may open the vote.
+        const group = await keymaster.getGroup(members);
+        if (!group) {
+            throw new Error(`no group ${members}`);
+        }
+        if (!group.members.includes(self)) {
+            throw new Error('only a member can open a vote');
+        }
+
         const poll = await keymaster.createPoll({
             version: 2,
             name: 'club-vote',
@@ -1248,7 +1257,7 @@ export class ClubVote {
             deadline: deadline.toISOString(),
         }, { controller: organiser });
 
-        for (const member of (await keymaster.getGroup(members))?.members ?? []) {
+        for (const member of group.members) {
             if (member !== self) {
                 await keymaster.addPollVoter(poll, member);
             }
