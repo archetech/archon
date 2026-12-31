@@ -105,9 +105,9 @@ const { router: heraldRouter, startDmailPollLoop } = createHeraldRoutes(ctx);
 app.use(heraldRouter);
 
 
+// Herald names its identity in every call and leaves the Keymaster's current
+// identity alone, which other callers of a shared Keymaster rely on.
 async function initServiceIdentity(): Promise<void> {
-    const currentId = await ctx.keymaster.getCurrentId();
-
     try {
         const docs = await ctx.keymaster.resolveDID(SERVICE_NAME);
         if (!docs.didDocument?.id) {
@@ -118,10 +118,15 @@ async function initServiceIdentity(): Promise<void> {
     }
     catch (error) {
         console.log(`Creating ID ${SERVICE_NAME}`);
+        // Creating an identity makes it the current one, so the identity
+        // that was current is put back.
+        const currentId = await ctx.keymaster.getCurrentId();
         ctx.serviceDID = await ctx.keymaster.createId(SERVICE_NAME);
-    }
 
-    await ctx.keymaster.setCurrentId(SERVICE_NAME);
+        if (currentId) {
+            await ctx.keymaster.setCurrentId(currentId);
+        }
+    }
 
     // Publish the service name as a DID property so it's discoverable
     const docs = await ctx.keymaster.resolveDID(SERVICE_NAME);
@@ -135,10 +140,6 @@ async function initServiceIdentity(): Promise<void> {
         console.warn('Warning: ARCHON_HERALD_OWNER_DID not set — no user will have owner access');
     } else {
         console.log(`Owner: ${OWNER_DID}`);
-    }
-
-    if (currentId) {
-        await ctx.keymaster.setCurrentId(currentId);
     }
 }
 

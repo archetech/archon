@@ -45,6 +45,14 @@ def set_api_key(api_key: str):
     remove_custom_header("Authorization")
 
 
+def _identity(options):
+    """The identity to act as, from options such as {"identity": "Herald"}.
+    A service that shares a Keymaster names its own identity, because every
+    caller of the wallet shares the current one."""
+    identity = (options or {}).get("identity")
+    return {} if identity is None else {"identity": identity}
+
+
 def proxy_request(method, url, **kwargs):
     """
     Send a request to the specified URL and handle any HTTP errors.
@@ -402,19 +410,20 @@ def send_credential(did, options=None):
     return response["did"]
 
 
-def update_credential(did, credential):
+def update_credential(did, credential, options=None):
     response = proxy_request(
         "POST",
         f"{_keymaster_api}/credentials/issued/{did}",
-        json={"credential": credential},
+        json={"credential": credential, **_identity(options)},
     )
     return response["ok"]
 
 
-def get_credential(did):
+def get_credential(did, options=None):
     response = proxy_request(
         "GET",
         f"{_keymaster_api}/credentials/held/{did}",
+        params=_identity(options),
     )
     return response["credential"]
 
@@ -762,11 +771,8 @@ def revoke_did(did):
     return response["ok"]
 
 
-def list_dmail(owner=None):
-    url = f"{_keymaster_api}/dmail"
-    if owner:
-        url = f"{url}?owner={owner}"
-    response = proxy_request("GET", url)
+def list_dmail(options=None):
+    response = proxy_request("GET", f"{_keymaster_api}/dmail", params=_identity(options))
     return response["dmail"]
 
 
@@ -809,16 +815,16 @@ def remove_dmail(identifier):
     return response["ok"]
 
 
-def send_dmail(identifier):
-    response = proxy_request("POST", f"{_keymaster_api}/dmail/{identifier}/send")
+def send_dmail(identifier, options=None):
+    response = proxy_request("POST", f"{_keymaster_api}/dmail/{identifier}/send", json=_identity(options))
     return response["did"]
 
 
-def file_dmail(identifier, tags):
+def file_dmail(identifier, tags, options=None):
     response = proxy_request(
         "POST",
         f"{_keymaster_api}/dmail/{identifier}/file",
-        json={"tags": tags},
+        json={"tags": tags, **_identity(options)},
     )
     return response["ok"]
 
@@ -831,17 +837,16 @@ def list_dmail_attachments(identifier, options=None):
     return response["attachments"]
 
 
-def add_dmail_attachment(identifier, name, data):
+def add_dmail_attachment(identifier, name, data, options=None):
     if isinstance(data, (bytes, bytearray)):
         raw = data
     else:
         with open(data, "rb") as f:
             raw = f.read()
 
-    safe_name = str(name).replace("\\", "\\\\").replace('"', '\\"')
     headers = {
         "Content-Type": "application/octet-stream",
-        "X-Options": f'{{"name":"{safe_name}"}}',
+        "X-Options": json.dumps({"name": str(name), **_identity(options)}, separators=(",", ":")),
     }
 
     response = proxy_request(
@@ -897,8 +902,8 @@ def update_notice(identifier, message):
     return response["ok"]
 
 
-def refresh_notices():
-    response = proxy_request("POST", f"{_keymaster_api}/notices/refresh")
+def refresh_notices(options=None):
+    response = proxy_request("POST", f"{_keymaster_api}/notices/refresh", json=_identity(options))
     return response["ok"]
 
 

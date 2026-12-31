@@ -201,9 +201,12 @@ describe('inbound email attachments', () => {
         expect(response.status).toBe(200);
         expect(response.body).toEqual({ ok: true, action: 'delivered', dmailDid: 'did:cid:dmail' });
         expect(keymaster.createDmail.mock.calls[0][0]).toMatchObject({ to: ['did:cid:alice'], body: 'See attached.' });
-        expect(keymaster.addDmailAttachment).toHaveBeenCalledWith('did:cid:dmail', 'photo.png', png);
-        expect(keymaster.addDmailAttachment).toHaveBeenCalledWith('did:cid:dmail', 'notes.txt', Buffer.from('notes'));
+        expect(keymaster.addDmailAttachment).toHaveBeenCalledWith('did:cid:dmail', 'photo.png', png, { identity: 'name-service' });
+        expect(keymaster.addDmailAttachment).toHaveBeenCalledWith('did:cid:dmail', 'notes.txt', Buffer.from('notes'), { identity: 'name-service' });
         expect(calls).toEqual(['create', 'attach photo.png', 'attach notes.txt', 'send']);
+        expect(keymaster.createDmail.mock.calls[0][1]).toEqual({ registry: 'hyperswarm', controller: 'name-service' });
+        expect(keymaster.sendDmail).toHaveBeenCalledWith('did:cid:dmail', { identity: 'name-service' });
+        expect(keymaster.setCurrentId).not.toHaveBeenCalled();
     });
 
     it('adds attachments to a reply before it is sent', async () => {

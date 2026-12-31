@@ -49,9 +49,13 @@ def _install_fastapi_stubs() -> None:
             self.status_code = status_code
             self.detail = detail
 
+    class _QueryParams(dict):
+        def getlist(self, key):
+            return [self[key]] if key in self else []
+
     class Request:
         def __init__(self, query_params=None, headers=None, body: bytes = b""):
-            self.query_params = query_params or {}
+            self.query_params = _QueryParams(query_params or {})
             self.headers = headers or {}
             self._body = body
 
@@ -628,16 +632,16 @@ class StubService:
         self.calls.append(("create_notice", message, options))
         return "did:test:notice"
 
-    async def refresh_notices(self) -> bool:
-        self.calls.append(("refresh_notices",))
+    async def refresh_notices(self, options) -> bool:
+        self.calls.append(("refresh_notices", options))
         return True
 
     async def update_notice(self, identifier: str, message) -> bool:
         self.calls.append(("update_notice", identifier, message))
         return True
 
-    async def list_dmail(self):
-        self.calls.append(("list_dmail",))
+    async def list_dmail(self, options):
+        self.calls.append(("list_dmail", options))
         return {
             "did:test:dmail": {
                 "message": {
@@ -681,20 +685,20 @@ class StubService:
         self.calls.append(("remove_dmail", identifier))
         return True
 
-    async def send_dmail(self, identifier: str) -> str:
-        self.calls.append(("send_dmail", identifier))
+    async def send_dmail(self, identifier: str, options) -> str:
+        self.calls.append(("send_dmail", identifier, options))
         return "did:test:notice"
 
-    async def file_dmail(self, identifier: str, tags) -> bool:
-        self.calls.append(("file_dmail", identifier, tags))
+    async def file_dmail(self, identifier: str, tags, options) -> bool:
+        self.calls.append(("file_dmail", identifier, tags, options))
         return True
 
     async def list_dmail_attachments(self, identifier: str, options=None):
         self.calls.append(("list_dmail_attachments", identifier, options or {}))
         return {"doc.txt": {"bytes": 3, "type": "text/plain"}}
 
-    async def add_dmail_attachment(self, identifier: str, name: str, data: bytes) -> bool:
-        self.calls.append(("add_dmail_attachment", identifier, name, data))
+    async def add_dmail_attachment(self, identifier: str, name: str, data: bytes, options) -> bool:
+        self.calls.append(("add_dmail_attachment", identifier, name, data, options))
         return True
 
     async def remove_dmail_attachment(self, identifier: str, name: str) -> bool:
@@ -849,8 +853,8 @@ class StubService:
         self.calls.append(("accept_credential", did))
         return True
 
-    async def get_credential(self, identifier: str):
-        self.calls.append(("get_credential", identifier))
+    async def get_credential(self, identifier: str, options=None):
+        self.calls.append(("get_credential", identifier, *([options] if options is not None else [])))
         return {"issuer": "did:test:issuer", "credentialSubject": {"id": "did:test:alice"}}
 
     async def remove_credential(self, identifier: str) -> bool:
@@ -877,8 +881,8 @@ class StubService:
         self.calls.append(("send_credential", identifier, options))
         return "did:test:notice"
 
-    async def update_credential(self, identifier: str, credential) -> bool:
-        self.calls.append(("update_credential", identifier, credential))
+    async def update_credential(self, identifier: str, credential, options) -> bool:
+        self.calls.append(("update_credential", identifier, credential, options))
         return True
 
     async def revoke_credential(self, identifier: str) -> bool:
@@ -1359,7 +1363,7 @@ def test_credential_handlers(stub_service: StubService):
     bound = run(app_module.bind_credential({"subject": "did:test:alice", "options": {"schema": "did:test:schema"}}))
     held = run(app_module.list_credentials())
     accepted = run(app_module.accept_credential({"did": "did:test:credential"}))
-    got = run(app_module.get_credential("did:test:credential"))
+    got = run(app_module.get_credential("did:test:credential", app_module.Request(query_params={"identity": "Herald"})))
     removed = run(app_module.remove_credential("did:test:credential"))
     published = run(app_module.publish_credential("did:test:credential", {"options": {"reveal": True}}))
     unpublished = run(app_module.unpublish_credential("did:test:credential"))
@@ -1385,21 +1389,21 @@ def test_credential_handlers(stub_service: StubService):
         ("bind_credential", "did:test:alice", {"schema": "did:test:schema"}),
         ("list_credentials",),
         ("accept_credential", "did:test:credential"),
-        ("get_credential", "did:test:credential"),
+        ("get_credential", "did:test:credential", {"identity": "Herald"}),
         ("remove_credential", "did:test:credential"),
         ("publish_credential", "did:test:credential", {"reveal": True}),
         ("unpublish_credential", "did:test:credential"),
         ("list_issued",),
         ("issue_credential", {"issuer": "did:test:issuer"}, {}),
         ("send_credential", "did:test:credential", {}),
-        ("update_credential", "did:test:credential", {"issuer": "did:test:issuer", "credentialSubject": {"id": "did:test:alice"}}),
+        ("update_credential", "did:test:credential", {"issuer": "did:test:issuer", "credentialSubject": {"id": "did:test:alice"}}, {}),
         ("revoke_credential", "did:test:credential"),
     ]
 
 
 def test_notice_handlers(stub_service: StubService):
     created = run(app_module.create_notice({"message": {"to": ["did:test:alice"], "dids": ["did:test:credential"]}, "options": {"registry": "hyperswarm"}}))
-    refreshed = run(app_module.refresh_notices())
+    refreshed = run(app_module.refresh_notices({"identity": "Herald"}))
     updated = run(app_module.update_notice("did:test:notice", {"message": {"to": ["did:test:alice"], "dids": ["did:test:credential", "did:test:credential-2"]}}))
 
     assert created == {"did": "did:test:notice"}
@@ -1407,17 +1411,17 @@ def test_notice_handlers(stub_service: StubService):
     assert updated == {"ok": True}
     assert stub_service.calls == [
         ("create_notice", {"to": ["did:test:alice"], "dids": ["did:test:credential"]}, {"registry": "hyperswarm"}),
-        ("refresh_notices",),
+        ("refresh_notices", {"identity": "Herald"}),
         ("update_notice", "did:test:notice", {"to": ["did:test:alice"], "dids": ["did:test:credential", "did:test:credential-2"]}),
     ]
 
 
 def test_dmail_handlers(stub_service: StubService):
-    upload_request = app_module.Request(headers={"x-options": '{"name":"doc.txt"}'}, body=b"abc")
+    upload_request = app_module.Request(headers={"x-options": '{"name":"doc.txt","identity":"Herald"}'}, body=b"abc")
     version_request = app_module.Request(query_params={"confirm": "true"})
     attachment_request = app_module.Request(query_params={"confirm": "true"})
 
-    listed = run(app_module.list_dmail())
+    listed = run(app_module.list_dmail(app_module.Request()))
     created = run(
         app_module.create_dmail(
             {"message": {"to": ["did:test:alice"], "cc": ["did:test:bob"], "subject": "Test Dmail", "body": "Hello from dmail."}, "options": {"secretMembers": True}}
@@ -1427,7 +1431,7 @@ def test_dmail_handlers(stub_service: StubService):
     fetched = run(app_module.get_dmail("did:test:dmail", version_request))
     updated = run(app_module.update_dmail("did:test:dmail", {"message": {"to": ["did:test:alice"], "cc": [], "subject": "Updated", "body": "Updated body."}}))
     removed = run(app_module.remove_dmail("did:test:dmail"))
-    sent = run(app_module.send_dmail("did:test:dmail"))
+    sent = run(app_module.send_dmail("did:test:dmail", {"identity": "Herald"}))
     filed = run(app_module.file_dmail("did:test:dmail", {"tags": ["inbox", "unread"]}))
     attachments = run(app_module.list_dmail_attachments("did:test:dmail", attachment_request))
     uploaded = run(app_module.add_dmail_attachment("did:test:dmail", upload_request))
@@ -1455,16 +1459,16 @@ def test_dmail_handlers(stub_service: StubService):
     assert attachment.content == b"abc"
     assert attachment.media_type == "application/octet-stream"
     assert stub_service.calls == [
-        ("list_dmail",),
+        ("list_dmail", {}),
         ("create_dmail", {"to": ["did:test:alice"], "cc": ["did:test:bob"], "subject": "Test Dmail", "body": "Hello from dmail."}, {"secretMembers": True}),
         ("import_dmail", "did:test:dmail"),
         ("get_dmail_message", "did:test:dmail", {"confirm": "true"}),
         ("update_dmail", "did:test:dmail", {"to": ["did:test:alice"], "cc": [], "subject": "Updated", "body": "Updated body."}),
         ("remove_dmail", "did:test:dmail"),
-        ("send_dmail", "did:test:dmail"),
-        ("file_dmail", "did:test:dmail", ["inbox", "unread"]),
+        ("send_dmail", "did:test:dmail", {"identity": "Herald"}),
+        ("file_dmail", "did:test:dmail", ["inbox", "unread"], {}),
         ("list_dmail_attachments", "did:test:dmail", {"confirm": "true"}),
-        ("add_dmail_attachment", "did:test:dmail", "doc.txt", b"abc"),
+        ("add_dmail_attachment", "did:test:dmail", "doc.txt", b"abc", {"identity": "Herald"}),
         ("remove_dmail_attachment", "did:test:dmail", "doc.txt"),
         ("get_dmail_attachment", "did:test:dmail", "doc.txt"),
     ]

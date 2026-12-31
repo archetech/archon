@@ -284,6 +284,60 @@ def test_memeplex_routes_pass_what_they_are_sent_and_take_a_name_with_slashes(mo
         ]
 
 
+def test_credential_dmail_and_notice_routes_pass_the_identity_named(monkeypatch):
+    calls = []
+
+    def record(name, result):
+        async def call(*args):
+            calls.append((name, *args))
+            return result
+
+        monkeypatch.setattr(app_module.service, name, call)
+
+    record("get_credential", None)
+    record("update_credential", True)
+    record("list_dmail", {})
+    record("send_dmail", "did:cid:notice")
+    record("file_dmail", True)
+    record("add_dmail_attachment", True)
+    record("refresh_notices", True)
+    client = _cashu_client()
+    vc = {"credentialSubject": {"id": "did:cid:bob"}}
+
+    assert client.get("/api/v1/credentials/held/did:cid:vc", params={"identity": "Herald"}).status_code == 200
+    assert client.get("/api/v1/credentials/held/did:cid:vc").status_code == 200
+    assert client.get("/api/v1/credentials/held/did:cid:vc?identity=a&identity=b").status_code == 200
+    assert client.post("/api/v1/credentials/issued/did:cid:vc", json={"credential": vc, "identity": "Herald"}).status_code == 200
+    assert client.post("/api/v1/credentials/issued/did:cid:vc", json={"credential": vc}).status_code == 200
+    assert client.get("/api/v1/dmail", params={"identity": "Herald"}).status_code == 200
+    assert client.get("/api/v1/dmail").status_code == 200
+    assert client.post("/api/v1/dmail/did:cid:dmail/send", json={"identity": "Herald"}).status_code == 200
+    assert client.post("/api/v1/dmail/did:cid:dmail/send").status_code == 200
+    assert client.post("/api/v1/dmail/did:cid:dmail/file", json={"tags": ["inbox"], "identity": "Herald"}).status_code == 200
+    assert client.post(
+        "/api/v1/dmail/did:cid:dmail/attachments",
+        content=b"abc",
+        headers={"Content-Type": "application/octet-stream", "X-Options": '{"name":"a.txt","identity":"Herald"}'},
+    ).status_code == 200
+    assert client.post("/api/v1/notices/refresh", json={"identity": "Herald"}).status_code == 200
+    assert client.post("/api/v1/notices/refresh").status_code == 200
+    assert calls == [
+        ("get_credential", "did:cid:vc", {"identity": "Herald"}),
+        ("get_credential", "did:cid:vc", {}),
+        ("get_credential", "did:cid:vc", {"identity": ["a", "b"]}),
+        ("update_credential", "did:cid:vc", vc, {"identity": "Herald"}),
+        ("update_credential", "did:cid:vc", vc, {}),
+        ("list_dmail", {"identity": "Herald"}),
+        ("list_dmail", {}),
+        ("send_dmail", "did:cid:dmail", {"identity": "Herald"}),
+        ("send_dmail", "did:cid:dmail", {}),
+        ("file_dmail", "did:cid:dmail", ["inbox"], {"identity": "Herald"}),
+        ("add_dmail_attachment", "did:cid:dmail", "a.txt", b"abc", {"identity": "Herald"}),
+        ("refresh_notices", {"identity": "Herald"}),
+        ("refresh_notices", {}),
+    ]
+
+
 @pytest.mark.parametrize("error, status", [
     (MemeplexUnavailableError("this node runs no Memeplex indexer"), 503),
     (KeymasterError("Keymaster: the node's Memeplex indexer answered 429"), 400),
