@@ -5385,8 +5385,16 @@ export class Exchange {
         if (!pending) {
             return;
         }
-        const outcome = await this.payments.outcome(pending.reference);
+        // Taken off before anything is awaited, so two calls at once cannot
+        // both settle it; it goes back if the outcome is still not known.
         this.unsettled.delete(item);
+        let outcome;
+        try {
+            outcome = await this.payments.outcome(pending.reference);
+        } catch (error) {
+            this.unsettled.set(item, pending);
+            throw error;
+        }
         await this.paid(item, pending.listing, pending.buyer, outcome);
     }
 
