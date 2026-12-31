@@ -66,6 +66,18 @@ export async function startApi(keymaster: Keymaster, credentials?: Challenge['cr
             res.status(401).json({ error: 'not an answer to a challenge of this API' });
             return;
         }
+        // verifyResponse does not check a credential's dates or subject, so
+        // the API checks that each one presented is for the responder and in
+        // force now (chapter 5).
+        const now = new Date();
+        const presented = (verified.vps ?? []) as { validFrom?: string, validUntil?: string, credentialSubject?: { id?: string } }[];
+        const inForce = presented.every(vc => vc.credentialSubject?.id === verified.responder &&
+            (!vc.validFrom || new Date(vc.validFrom) <= now) &&
+            (!vc.validUntil || new Date(vc.validUntil) > now));
+        if (credentials && !inForce) {
+            res.status(401).json({ error: 'a credential presented is not for this identity or not in force' });
+            return;
+        }
         const token = randomBytes(32).toString('base64url');
         prune();
         sessions.set(token, { did: verified.responder, expires: Date.now() + LIFETIME });
