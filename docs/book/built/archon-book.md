@@ -24,7 +24,7 @@ This book walks a developer from an empty project to a working app on Archon. Ea
 
 ## Reading the examples
 
-An example is a TypeScript module whose default export is an async function. The function is given a Keymaster with a new, empty wallet, a way to make another one on the same node (a second user, or a second device), the node itself, and a `log` function; `examples/book.ts` describes them. A Python example is a script that reads its settings from the environment and prints what it shows. Under each example is the output it printed when the book was built, with DIDs, content identifiers, times and keys replaced by numbered placeholders such as `did:cid:…1`.
+An example is a TypeScript module whose default export is an async function. The function is given a Keymaster with a new, empty wallet, a way to make another one on the same node (a second user, or a second device), the node itself, and a `log` function; `examples/book.ts` describes them. A Python example is a script that prints what it shows. Most pass an async function to `run` from `examples/book.py`, which calls it with the same things in snake case, its Keymasters connected to the node at `ARCHON_GATEKEEPER_URL`; `02-setup/service.py` reads its settings itself. The Python examples run against the test stack. Under each example is the output it printed when the book was built, with DIDs, content identifiers, times and keys replaced by numbered placeholders such as `did:cid:…1`.
 
 To run the examples from a checkout of the repository, after `npm ci` and `npm run build`:
 
@@ -102,9 +102,9 @@ Every app also needs chapter 2, to connect to a node, and chapter 3, to create a
 
 **At the end of this chapter** you have a Keymaster connected to a node, with a wallet, and an identity in it: either a Keymaster library in your app's own process, or a Keymaster service that your app calls, from TypeScript or Python. You can also test an app against a node that runs in the test's own process.
 
-**It needs** chapter 1, and Node.js 22.13 or later, or Python for the Python examples. `library.ts` and `testing.ts` make their own node in the process; `service.ts` and `service.py` need a running node with a Keymaster service.
+**It needs** chapter 1, and Node.js 22.13 or later, or Python 3.12 or later for the Python examples. `library.ts` and `testing.ts` make their own node in the process; `library.py` needs a running node, and `service.ts` and `service.py` a running node with a Keymaster service.
 
-**Examples:** `library.ts` and `testing.ts`, run in-process, and `service.ts` and `service.py`, run against a node, all in `examples/02-setup/`.
+**Examples:** `library.ts` and `testing.ts`, run in-process, and `library.py`, `service.ts` and `service.py`, run against a node, all in `examples/02-setup/`.
 
 ## Which node
 
@@ -185,6 +185,81 @@ export default async function library({ gatekeeper, log }: Book) {
 ```
 
 *`02-setup/library.ts`*
+
+Output:
+
+```text
+Created did:cid:…1
+Identities: [
+  "Example app"
+]
+Current identity: Example app
+The recovery phrase has 12 words
+The file holds the phrase in clear: false
+After a restart: [
+  "Example app"
+]
+```
+
+The same in Python, with `archon-keymaster`. Its `Keymaster` takes the node's client (`GatekeeperClient(url)` from `keymaster.gatekeeper_client`), a wallet store (`JsonWalletStore` from `keymaster.wallet_store`, or a SQLite or Redis store), the passphrase and optionally `default_registry`. Its methods are the TypeScript library's, in snake case and awaited (`create_id`, `resolve_did`, `verify_response`), and their options and results are dictionaries with the same keys as in TypeScript. Chapters 3 to 7, 10 and 13 repeat their first example in Python, with the same output wherever the two ports report the same thing.
+
+```py
+# A Keymaster library in the app's own process, from Python, with its wallet in
+# a JSON file. The library is the archon-keymaster package (import keymaster).
+import os
+import tempfile
+from pathlib import Path
+
+from keymaster import Keymaster
+from keymaster.wallet_store import JsonWalletStore
+
+from book import Book, run
+
+
+async def library(book: Book) -> None:
+    log = book.log
+
+    # The passphrase encrypts the wallet. The app reads it from its
+    # configuration and never writes it into its code.
+    passphrase = os.environ.get("ARCHON_PASSPHRASE")
+    if not passphrase:
+        raise RuntimeError("ARCHON_PASSPHRASE is not set")
+    # The registry used when a call names none, hyperswarm unless set.
+    registry = os.environ.get("ARCHON_DEFAULT_REGISTRY", "hyperswarm")
+
+    with tempfile.TemporaryDirectory(prefix="app-") as folder:
+        def open_wallet() -> Keymaster:
+            return Keymaster(book.gatekeeper, JsonWalletStore("wallet.json", folder), passphrase, default_registry=registry)
+
+        keymaster = open_wallet()
+
+        # The first start creates a wallet with a new recovery phrase; every
+        # start after it loads the one in the file.
+        await keymaster.load_or_create_wallet()
+        did = await keymaster.create_id("Example app")
+        log("Created", did)
+        log("Identities:", await keymaster.list_ids())
+        log("Current identity:", await keymaster.get_current_id())
+
+        # The phrase is the key to every identity in the wallet. Show it to
+        # whoever owns the wallet, once; never log it.
+        phrase = await keymaster.decrypt_mnemonic()
+        log("The recovery phrase has", len(phrase.split(" ")), "words")
+
+        # The file holds the wallet encrypted with the passphrase.
+        stored = (Path(folder) / "wallet.json").read_text(encoding="utf-8")
+        log("The file holds the phrase in clear:", phrase in stored)
+
+        # The app restarts: a new Keymaster opens the same file.
+        restarted = open_wallet()
+        await restarted.load_or_create_wallet()
+        log("After a restart:", await restarted.list_ids())
+
+
+run(library)
+```
+
+*`02-setup/library.py`*
 
 Output:
 
@@ -461,7 +536,7 @@ A Keymaster service runs as either port, the TypeScript one or the Python one, a
 
 **It needs** a Keymaster with a wallet, connected to a node. Chapter 2 explains how to get one; the examples here are given one.
 
-**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts`, `nostr.ts` and `find-and-follow.ts`, all in `examples/03-identity/`.
+**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts`, `nostr.ts` and `find-and-follow.ts`, all in `examples/03-identity/`. `create-and-resolve.py` is `create-and-resolve.ts` in Python, run against a node.
 
 ## Creating an identity
 
@@ -563,6 +638,96 @@ Registration: {
   "version": 1,
   "type": "agent",
   "registry": "hyperswarm"
+}
+Version 1 confirmed: true
+Version 2 data: {
+  "name": "Alice",
+  "topics": [
+    "gardening"
+  ]
+}
+Version 1 data: {}
+At <time 1> the version was 1
+```
+
+In Python:
+
+```py
+from book import Book, run
+
+
+async def create_and_resolve(book: Book) -> None:
+    keymaster, log = book.keymaster, book.log
+
+    # Without a registry, the identity is created on the Keymaster's default
+    # registry, which this Keymaster was given as default_registry.
+    did = await keymaster.create_id("Alice")
+    log("Created", did)
+
+    doc = await keymaster.resolve_did(did)
+    log("Document:", doc["didDocument"])
+    log("Registration:", doc["didDocumentRegistration"])
+    metadata = doc["didDocumentMetadata"]
+    log("Version", metadata["versionSequence"], "confirmed:", metadata["confirmed"])
+
+    # Public data is stored on the DID itself. merge_data keeps what is
+    # already there and adds the members given.
+    await keymaster.merge_data(did, {"name": "Alice", "topics": ["gardening"]})
+
+    updated = await keymaster.resolve_did(did)
+    log("Version", updated["didDocumentMetadata"]["versionSequence"], "data:", updated["didDocumentData"])
+
+    # An earlier version is still there to read.
+    first = await keymaster.resolve_did(did, {"versionSequence": 1})
+    log("Version 1 data:", first["didDocumentData"])
+
+    # And so is the version that was current at a given time.
+    created = first["didDocumentMetadata"]["created"]
+    at_creation = await keymaster.resolve_did(did, {"versionTime": created})
+    log("At", created, "the version was", at_creation["didDocumentMetadata"]["versionSequence"])
+
+
+run(create_and_resolve)
+```
+
+*`03-identity/create-and-resolve.py`*
+
+Output:
+
+```text
+Created did:cid:…1
+Document: {
+  "@context": [
+    "https://www.w3.org/ns/did/v1"
+  ],
+  "id": "did:cid:…1",
+  "verificationMethod": [
+    {
+      "id": "#key-1",
+      "controller": "did:cid:…1",
+      "type": "EcdsaSecp256k1VerificationKey2019",
+      "publicKeyJwk": {
+        "kty": "EC",
+        "crv": "secp256k1",
+        "x": "<key 1>",
+        "y": "<key 2>"
+      }
+    }
+  ],
+  "authentication": [
+    "#key-1"
+  ],
+  "assertionMethod": [
+    "#key-1"
+  ],
+  "capabilityInvocation": [
+    "#key-1"
+  ]
+}
+Registration: {
+  "version": 1,
+  "type": "agent",
+  "registry": "local"
 }
 Version 1 confirmed: true
 Version 2 data: {
@@ -985,7 +1150,7 @@ Version 2 of did:cid:…1 : {
 
 **It needs** chapter 3, and a Keymaster with an identity of the app's own. The last example needs a node running Herald; the others are given a Keymaster.
 
-**Examples:** `challenge.ts` and `web-login.ts`, run in-process, and `herald-oidc.ts`, run against a node, all in `examples/04-sign-in/`.
+**Examples:** `challenge.ts` and `web-login.ts`, run in-process, and `herald-oidc.ts`, run against a node, all in `examples/04-sign-in/`. `challenge.py` is `challenge.ts` in Python, run against a node.
 
 ## Challenge and response
 
@@ -1039,6 +1204,67 @@ export default async function challenge({ keymaster, newKeymaster, log }: Book) 
 ```
 
 *`04-sign-in/challenge.ts`*
+
+Output:
+
+```text
+Challenge: did:cid:…1
+Challenge controlled by the app: true
+Response: did:cid:…2
+Answers the challenge: true
+Match: true
+Responder is Alice: true
+Bob answered the same challenge too: true
+```
+
+In Python:
+
+```py
+from book import Book, run
+
+
+async def challenge(book: Book) -> None:
+    keymaster, log = book.keymaster, book.log
+
+    # The app has an identity of its own, in its own wallet.
+    app = await keymaster.create_id("Example app")
+
+    # Alice's identity is in her wallet: a browser extension, a phone or a web
+    # wallet. The app never sees her keys.
+    alices_wallet = await book.new_keymaster()
+    alice = await alices_wallet.create_id("Alice")
+
+    # 1. The app creates a challenge. It expires after an hour unless
+    #    `validUntil` says otherwise.
+    challenge = await keymaster.create_challenge()
+    log("Challenge:", challenge)
+    controller = (await keymaster.resolve_did(challenge))["didDocument"]["controller"]
+    log("Challenge controlled by the app:", controller == app)
+
+    # 2. Alice's wallet answers it. The response is a DID too, encrypted to
+    #    the app, and created by Alice.
+    response = await alices_wallet.create_response(challenge)
+    log("Response:", response)
+
+    # 3. The app checks the answer.
+    verified = await keymaster.verify_response(response)
+    log("Answers the challenge:", verified["challenge"] == challenge)
+    log("Match:", verified["match"])
+    log("Responder is Alice:", verified.get("responder") == alice)
+
+    # Anyone can answer a challenge they have seen. What signs Alice in is
+    # her answer to the challenge this app gave to her browser, which the app
+    # checks itself: verify_response names the challenge, not who it was for.
+    bobs_wallet = await book.new_keymaster()
+    bob = await bobs_wallet.create_id("Bob")
+    bobs_answer = await keymaster.verify_response(await bobs_wallet.create_response(challenge))
+    log("Bob answered the same challenge too:", bobs_answer["match"] and bobs_answer.get("responder") == bob)
+
+
+run(challenge)
+```
+
+*`04-sign-in/challenge.py`*
 
 Output:
 
@@ -1408,7 +1634,7 @@ To sign the user in again, the app asks for a new answer to a new challenge. To 
 
 **It needs** chapters 3 and 4: a credential is presented by answering a challenge. The examples are given Keymasters on one node, one for each party.
 
-**Examples:** `issue-and-verify.ts`, `revoke.ts`, `past-time.ts` and `schema-versions.ts`, all run in-process, in `examples/05-credentials/`.
+**Examples:** `issue-and-verify.ts`, `revoke.ts`, `past-time.ts` and `schema-versions.ts`, all run in-process, in `examples/05-credentials/`. `issue-and-verify.py` is `issue-and-verify.ts` in Python, run against a node.
 
 ## Three parties
 
@@ -1503,6 +1729,104 @@ export default async function issueAndVerify({ keymaster, newKeymaster, log }: B
 ```
 
 *`05-credentials/issue-and-verify.ts`*
+
+Output:
+
+```text
+Schema did:cid:…1
+Issued did:cid:…2
+What the node stores: [
+  "encrypted"
+]
+Accepted: true
+Held: true
+Claims: {
+  "id": "did:cid:…3",
+  "membership": "gold"
+}
+Match: true responder is Alice: true
+Requested 1 fulfilled 1
+Presented by the issuer asked for: true membership: gold
+Bob matches: false fulfilled 0
+Listed on her DID: {
+  "id": "did:cid:…3"
+}
+```
+
+In Python:
+
+```py
+from book import Book, run
+
+
+# An issuer, a holder and a verifier, each with a wallet of their own.
+async def issue_and_verify(book: Book) -> None:
+    issuer, log = book.keymaster, book.log
+    club = await issuer.create_id("Garden Club")
+
+    alices_wallet = await book.new_keymaster()
+    alice = await alices_wallet.create_id("Alice")
+
+    verifiers_wallet = await book.new_keymaster()
+    await verifiers_wallet.create_id("Seed Library")
+
+    # The issuer publishes a schema: the kind of credential it issues.
+    schema = await issuer.create_schema({
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {"membership": {"type": "string"}},
+        "required": ["membership"],
+    })
+    log("Schema", schema)
+
+    # It binds a credential to Alice, with the claims it makes, and issues it.
+    bound = await issuer.bind_credential(alice, {"schema": schema, "claims": {"membership": "gold"}})
+    credential = await issuer.issue_credential(bound)
+    log("Issued", credential)
+
+    # The node holds the credential encrypted to Alice and the issuer.
+    stored = await issuer.resolve_did(credential)
+    log("What the node stores:", list(stored["didDocumentData"]))
+
+    # Alice's wallet accepts it, and it is among the credentials she holds.
+    log("Accepted:", await alices_wallet.accept_credential(credential))
+    log("Held:", credential in await alices_wallet.list_credentials())
+    vc = await alices_wallet.get_credential(credential)
+    log("Claims:", vc["credentialSubject"])
+
+    # The verifier asks for a credential of that schema from that issuer.
+    challenge = await verifiers_wallet.create_challenge({
+        "credentials": [{"schema": schema, "issuers": [club]}],
+    })
+
+    # Alice's wallet answers with the credential that meets the request.
+    response = await alices_wallet.create_response(challenge)
+
+    # The verifier checks the answer. Only a match counts.
+    verified = await verifiers_wallet.verify_response(response)
+    log("Match:", verified["match"], "responder is Alice:", verified.get("responder") == alice)
+    log("Requested", verified["requested"], "fulfilled", verified["fulfilled"])
+    if verified["match"]:
+        presented = verified["vps"][0]
+        log("Presented by the issuer asked for:", presented["issuer"] == club,
+            "membership:", presented["credentialSubject"]["membership"])
+
+    # A wallet without such a credential answers too, and does not match.
+    bobs_wallet = await book.new_keymaster()
+    await bobs_wallet.create_id("Bob")
+    bobs = await verifiers_wallet.verify_response(await bobs_wallet.create_response(challenge))
+    log("Bob matches:", bobs["match"], "fulfilled", bobs["fulfilled"])
+
+    # Alice can list the credential on her own DID. Without `reveal`, the
+    # claims are left out and only the subject is shown.
+    listed = await alices_wallet.publish_credential(credential)
+    log("Listed on her DID:", listed["credentialSubject"])
+
+
+run(issue_and_verify)
+```
+
+*`05-credentials/issue-and-verify.py`*
 
 Output:
 
@@ -1775,7 +2099,7 @@ A credential can also be sent as a DIDComm message: `sendCredentialDidComm(did, 
 
 **It needs** chapter 3. The examples are given Keymasters on one node, one for each party.
 
-**Examples:** `members-only.ts`, `poll.ts` and `file.ts`, all run in-process, in `examples/06-shared-data/`.
+**Examples:** `members-only.ts`, `poll.ts` and `file.ts`, all run in-process, in `examples/06-shared-data/`. `members-only.py` is `members-only.ts` in Python, run against a node.
 
 ## What is public
 
@@ -1892,6 +2216,111 @@ What the node stores: [
 ]
 Member keys: 2
 Alice reads after removal: refused (Keymaster: No access to vault)
+The vault has a new key: true
+Alice lists the version before her removal: [
+  "schedule.txt"
+]
+```
+
+In Python:
+
+```py
+import json
+
+from book import Book, run
+
+
+# A club keeps a list of its members in a group and shares a vault with them.
+async def members_only(book: Book) -> None:
+    club, log = book.keymaster, book.log
+    await club.create_id("Garden Club")
+
+    alices_wallet = await book.new_keymaster()
+    alice = await alices_wallet.create_id("Alice")
+    bobs_wallet = await book.new_keymaster()
+    bob = await bobs_wallet.create_id("Bob")
+
+    # A group is a public list of DIDs, which only its owner changes.
+    members = await club.create_group("Members")
+    await club.add_group_member(members, alice)
+    log("Alice is a member:", await club.test_group(members, alice))
+    log("Bob is a member:", await club.test_group(members, bob))
+    log("Anyone can read the group:", await bobs_wallet.get_group(members))
+
+    # A vault's members are identities, not groups, so the club adds each
+    # member of the group.
+    vault = await club.create_vault()
+    for member in (await club.get_group(members))["members"]:
+        await club.add_vault_member(vault, member)
+    await club.add_vault_item(vault, "schedule.txt", b"Seed swap on Saturday at ten.")
+
+    async def read(wallet) -> str:
+        try:
+            item = await wallet.get_vault_item(vault, "schedule.txt")
+            return item.decode() if item else "no such item"
+        except Exception as error:
+            return f"refused ({error})"
+
+    log("Alice reads:", await read(alices_wallet))
+    log("Bob reads:", await read(bobs_wallet))
+
+    # What the node holds is ciphertext, the vault's public key, a salt, and
+    # one encrypted copy of the vault's key for each member.
+    stored = (await club.resolve_did(vault))["didDocumentData"]["vault"]
+    log("What the node stores:", sorted(stored))
+    log("Member keys:", len(stored["keys"]))
+
+    # Removing Alice takes her copy of the key out of the current version;
+    # rotating gives the vault a new key, which only the club and the
+    # remaining members receive.
+    before = await club.resolve_did(vault)
+    await club.remove_group_member(members, alice)
+    await club.remove_vault_member(vault, alice)
+    await club.rotate_vault_key(vault)
+    await club.add_vault_item(vault, "minutes.txt", b"Next swap in March.")
+    log("Alice reads after removal:", await read(alices_wallet))
+
+    after = (await club.resolve_did(vault))["didDocumentData"]["vault"]
+    old_vault = before["didDocumentData"]["vault"]
+    log("The vault has a new key:", json.dumps(after["publicJwk"]) != json.dumps(old_vault["publicJwk"]))
+
+    # An earlier version still holds her copy of the old key, which opens
+    # what the vault held then and nothing added since.
+    version_sequence = int(before["didDocumentMetadata"]["versionSequence"])
+    items = await alices_wallet.list_vault_items(vault, {"versionSequence": version_sequence})
+    log("Alice lists the version before her removal:", list(items))
+
+
+run(members_only)
+```
+
+*`06-shared-data/members-only.py`*
+
+Output:
+
+```text
+Alice is a member: true
+Bob is a member: false
+Anyone can read the group: {
+  "name": "Members",
+  "members": [
+    "did:cid:…1"
+  ]
+}
+Alice reads: Seed swap on Saturday at ten.
+Bob reads: refused (No access to vault)
+What the node stores: [
+  "config",
+  "items",
+  "keys",
+  "members",
+  "publicJwk",
+  "salt",
+  "sha256",
+  "version"
+]
+Member keys: 2
+Alice reads after removal: refused (No access to vault)
 The vault has a new key: true
 Alice lists the version before her removal: [
   "schedule.txt"
@@ -2074,7 +2503,7 @@ Bob decrypts: The gate code is 4321.
 
 **It needs** chapters 3 and 6: a dmail is a vault. The DIDComm example needs a node that runs the DIDComm relay behind its Drawbridge.
 
-**Examples:** `dmail.ts`, run in-process, and `didcomm.ts`, run against a node, in `examples/07-messaging/`.
+**Examples:** `dmail.ts`, run in-process, and `didcomm.ts`, run against a node, in `examples/07-messaging/`. `dmail.py` is `dmail.ts` in Python, run against a node.
 
 ## Dmail
 
@@ -2193,6 +2622,108 @@ From Alice: true
 Bob reads: Seed swap - Are you bringing the tomato seeds on Saturday?
 Attachment: tomatoes, beans, kale
 Carol cannot read it: Keymaster: No access to vault
+Alice files the reply as: [
+  "inbox",
+  "unread"
+]
+It answers her message: true
+```
+
+In Python:
+
+```py
+from book import Book, run
+
+
+# Alice sends Bob a dmail, Bob finds it through his notices, reads it and
+# replies.
+async def dmail(book: Book) -> None:
+    alices_wallet, log = book.keymaster, book.log
+    alice = await alices_wallet.create_id("Alice")
+    bobs_wallet = await book.new_keymaster()
+    bob = await bobs_wallet.create_id("Bob")
+    carols_wallet = await book.new_keymaster()
+    await carols_wallet.create_id("Carol")
+
+    # A dmail is a vault whose members are its recipients. It starts as a
+    # draft in the sender's wallet.
+    message = await alices_wallet.create_dmail({
+        "to": [bob],
+        "subject": "Seed swap",
+        "body": "Are you bringing the tomato seeds on Saturday?",
+    })
+    await alices_wallet.add_dmail_attachment(message, "list.txt", b"tomatoes, beans, kale")
+    log("Alice files it as:", (await alices_wallet.list_dmail())[message]["tags"])
+
+    # Sending creates a notice: a public asset that names the recipients and
+    # the dmail, so their wallets can find it.
+    notice = await alices_wallet.send_dmail(message)
+    log("Alice files it as:", (await alices_wallet.list_dmail())[message]["tags"])
+    log("Anyone can read the notice:", await carols_wallet.resolve_asset(notice))
+
+    # Bob's wallet looks for notices addressed to him and files what they name.
+    await bobs_wallet.refresh_notices()
+    received = (await bobs_wallet.list_dmail())[message]
+    log("Bob files it as:", received["tags"])
+    log("From Alice:", received["sender"] == alice)
+    log("Bob reads:", received["message"]["subject"], "-", received["message"]["body"])
+    log("Attachment:", (await bobs_wallet.get_dmail_attachment(message, "list.txt")).decode())
+
+    # Only the sender and the recipients can read the message itself.
+    try:
+        await carols_wallet.get_dmail_message(message)
+        log("Carol reads it")
+    except Exception as error:
+        log("Carol cannot read it:", str(error))
+
+    # Bob marks it read and replies; the reply names the message it answers.
+    await bobs_wallet.file_dmail(message, ["inbox"])
+    reply = await bobs_wallet.create_dmail({
+        "to": [alice],
+        "subject": "Re: Seed swap",
+        "body": "Yes, two packets.",
+        "reference": message,
+    })
+    await bobs_wallet.send_dmail(reply)
+
+    await alices_wallet.refresh_notices()
+    answer = (await alices_wallet.list_dmail())[reply]
+    log("Alice files the reply as:", answer["tags"])
+    log("It answers her message:", answer["message"].get("reference") == message)
+
+
+run(dmail)
+```
+
+*`07-messaging/dmail.py`*
+
+Output:
+
+```text
+Alice files it as: [
+  "draft"
+]
+Alice files it as: [
+  "sent"
+]
+Anyone can read the notice: {
+  "notice": {
+    "to": [
+      "did:cid:…1"
+    ],
+    "dids": [
+      "did:cid:…2"
+    ]
+  }
+}
+Bob files it as: [
+  "inbox",
+  "unread"
+]
+From Alice: true
+Bob reads: Seed swap - Are you bringing the tomato seeds on Saturday?
+Attachment: tomatoes, beans, kale
+Carol cannot read it: No access to vault
 Alice files the reply as: [
   "inbox",
   "unread"
@@ -3186,7 +3717,7 @@ Memepool is a Memeplex client run as a service, with pages for reading and writi
 
 **It needs** chapters 3 and 5. The MCP example needs a node with Drawbridge; the agent's identity example is given a Keymaster.
 
-**Examples:** `agent-identity.ts`, run in-process, and `mcp.ts`, run against a node, in `examples/10-agents/`.
+**Examples:** `agent-identity.ts`, run in-process, and `mcp.ts`, run against a node, in `examples/10-agents/`. `agent-identity.py` is `agent-identity.ts` in Python, run against a node.
 
 ## An agent's own DID
 
@@ -3258,6 +3789,77 @@ export default async function agentIdentity({ keymaster, newKeymaster, log }: Bo
 ```
 
 *`10-agents/agent-identity.ts`*
+
+Output:
+
+```text
+Accepted: true
+Match: true responder is the agent: true
+Operated by: Example Labs issued by the operator: true
+After revoking, match: false
+```
+
+In Python:
+
+```py
+from book import Book, run
+
+
+# An organization runs an AI agent. The agent has an identity of its own, in
+# its own wallet, and a credential from the organization says who operates
+# it. A service asks the agent to prove that before it deals with it.
+async def agent_identity(book: Book) -> None:
+    operators_wallet, log = book.keymaster, book.log
+    operator = await operators_wallet.create_id("Example Labs")
+
+    # The agent's wallet is the one the agent uses, on the machine it runs on.
+    # It holds the agent's keys and no one else's.
+    agents_wallet = await book.new_keymaster()
+    agent = await agents_wallet.create_id("Research agent")
+
+    # The operator states, in a credential to the agent's DID, that it
+    # operates the agent and what for.
+    schema = await operators_wallet.create_schema({
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {"operatedBy": {"type": "string"}, "purpose": {"type": "string"}},
+        "required": ["operatedBy", "purpose"],
+    })
+    bound = await operators_wallet.bind_credential(agent, {
+        "schema": schema,
+        "claims": {"operatedBy": "Example Labs", "purpose": "Literature search"},
+    })
+    credential = await operators_wallet.issue_credential(bound)
+    log("Accepted:", await agents_wallet.accept_credential(credential))
+
+    # A service that wants to know who stands behind an agent asks for a
+    # credential of that schema from that operator.
+    services_wallet = await book.new_keymaster()
+    await services_wallet.create_id("Example service")
+    challenge = await services_wallet.create_challenge({
+        "credentials": [{"schema": schema, "issuers": [operator]}],
+    })
+
+    # The agent answers with its own key.
+    response = await agents_wallet.create_response(challenge)
+    verified = await services_wallet.verify_response(response)
+    log("Match:", verified["match"], "responder is the agent:", verified.get("responder") == agent)
+    if verified["match"]:
+        presented = verified["vps"][0]
+        log("Operated by:", presented["credentialSubject"]["operatedBy"],
+            "issued by the operator:", presented["issuer"] == operator)
+
+    # When the operator stops running the agent, it revokes the credential,
+    # and the agent can no longer prove it.
+    await operators_wallet.revoke_credential(credential)
+    after = await services_wallet.verify_response(await agents_wallet.create_response(challenge))
+    log("After revoking, match:", after["match"])
+
+
+run(agent_identity)
+```
+
+*`10-agents/agent-identity.py`*
 
 Output:
 
@@ -5785,7 +6387,7 @@ The example keeps the budget and the record in memory, so a restart forgets what
 
 **It needs** chapters 1 to 9. It collects what they say about security in one place and adds no new calls.
 
-**Examples:** `claims.ts`, run in-process, in `examples/13-security/`.
+**Examples:** `claims.ts`, run in-process, in `examples/13-security/`. `claims.py` is `claims.ts` in Python, run against a node.
 
 ## What anyone can do
 
@@ -5848,6 +6450,63 @@ export default async function claims({ keymaster, newKeymaster, log }: Book) {
 ```
 
 *`13-security/claims.ts`*
+
+Output:
+
+```text
+Name on the DID: Alice | DID is Alice: false
+Alice is in the group: true
+Response controlled by Alice: true
+Match: false | Responder: none
+```
+
+In Python:
+
+```py
+from book import Book, run
+
+
+# What anyone can write to a node, and what it does and does not prove.
+async def claims(book: Book) -> None:
+    keymaster, log = book.keymaster, book.log
+    await keymaster.create_id("Example app")
+
+    alices_wallet = await book.new_keymaster()
+    alice = await alices_wallet.create_id("Alice")
+
+    mallorys_wallet = await book.new_keymaster()
+    mallory = await mallorys_wallet.create_id("Mallory")
+
+    # Mallory writes Alice's name on her own DID. Anyone can write anything
+    # on a DID they control, so the name is Mallory's claim about herself.
+    await mallorys_wallet.merge_data(mallory, {"name": "Alice"})
+    data = (await keymaster.resolve_did(mallory))["didDocumentData"]
+    log("Name on the DID:", data.get("name"), "| DID is Alice:", mallory == alice)
+
+    # Mallory lists Alice in a group of hers. A group is its owner's list:
+    # Alice agreed to nothing.
+    group = await mallorys_wallet.create_group("Friends of Mallory")
+    await mallorys_wallet.add_group_member(group, alice)
+    log("Alice is in the group:", await keymaster.test_group(group, alice))
+
+    # Mallory answers the app's challenge and transfers her response to
+    # Alice, so that Alice now controls it.
+    challenge = await keymaster.create_challenge()
+    response = await mallorys_wallet.create_response(challenge)
+    await mallorys_wallet.transfer_asset(response, alice)
+    controller = (await keymaster.resolve_did(response))["didDocument"]["controller"]
+    log("Response controlled by Alice:", controller == alice)
+
+    # Controlling an asset says nothing about who made it. The response is no
+    # longer at its first version, so it has no responder and does not match.
+    verified = await keymaster.verify_response(response)
+    log("Match:", verified["match"], "| Responder:", verified.get("responder") or "none")
+
+
+run(claims)
+```
+
+*`13-security/claims.py`*
 
 Output:
 

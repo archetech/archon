@@ -4,9 +4,9 @@
 
 **At the end of this chapter** you have a Keymaster connected to a node, with a wallet, and an identity in it: either a Keymaster library in your app's own process, or a Keymaster service that your app calls, from TypeScript or Python. You can also test an app against a node that runs in the test's own process.
 
-**It needs** chapter 1, and Node.js 22.13 or later, or Python for the Python examples. `library.ts` and `testing.ts` make their own node in the process; `service.ts` and `service.py` need a running node with a Keymaster service.
+**It needs** chapter 1, and Node.js 22.13 or later, or Python 3.12 or later for the Python examples. `library.ts` and `testing.ts` make their own node in the process; `library.py` needs a running node, and `service.ts` and `service.py` a running node with a Keymaster service.
 
-**Examples:** `library.ts` and `testing.ts`, run in-process, and `service.ts` and `service.py`, run against a node, all in `examples/02-setup/`.
+**Examples:** `library.ts` and `testing.ts`, run in-process, and `library.py`, `service.ts` and `service.py`, run against a node, all in `examples/02-setup/`.
 
 ## Which node
 
@@ -87,6 +87,81 @@ export default async function library({ gatekeeper, log }: Book) {
 ```
 
 *`02-setup/library.ts`*
+
+Output:
+
+```text
+Created did:cid:…1
+Identities: [
+  "Example app"
+]
+Current identity: Example app
+The recovery phrase has 12 words
+The file holds the phrase in clear: false
+After a restart: [
+  "Example app"
+]
+```
+
+The same in Python, with `archon-keymaster`. Its `Keymaster` takes the node's client (`GatekeeperClient(url)` from `keymaster.gatekeeper_client`), a wallet store (`JsonWalletStore` from `keymaster.wallet_store`, or a SQLite or Redis store), the passphrase and optionally `default_registry`. Its methods are the TypeScript library's, in snake case and awaited (`create_id`, `resolve_did`, `verify_response`), and their options and results are dictionaries with the same keys as in TypeScript. Chapters 3 to 7, 10 and 13 repeat their first example in Python, with the same output wherever the two ports report the same thing.
+
+```py
+# A Keymaster library in the app's own process, from Python, with its wallet in
+# a JSON file. The library is the archon-keymaster package (import keymaster).
+import os
+import tempfile
+from pathlib import Path
+
+from keymaster import Keymaster
+from keymaster.wallet_store import JsonWalletStore
+
+from book import Book, run
+
+
+async def library(book: Book) -> None:
+    log = book.log
+
+    # The passphrase encrypts the wallet. The app reads it from its
+    # configuration and never writes it into its code.
+    passphrase = os.environ.get("ARCHON_PASSPHRASE")
+    if not passphrase:
+        raise RuntimeError("ARCHON_PASSPHRASE is not set")
+    # The registry used when a call names none, hyperswarm unless set.
+    registry = os.environ.get("ARCHON_DEFAULT_REGISTRY", "hyperswarm")
+
+    with tempfile.TemporaryDirectory(prefix="app-") as folder:
+        def open_wallet() -> Keymaster:
+            return Keymaster(book.gatekeeper, JsonWalletStore("wallet.json", folder), passphrase, default_registry=registry)
+
+        keymaster = open_wallet()
+
+        # The first start creates a wallet with a new recovery phrase; every
+        # start after it loads the one in the file.
+        await keymaster.load_or_create_wallet()
+        did = await keymaster.create_id("Example app")
+        log("Created", did)
+        log("Identities:", await keymaster.list_ids())
+        log("Current identity:", await keymaster.get_current_id())
+
+        # The phrase is the key to every identity in the wallet. Show it to
+        # whoever owns the wallet, once; never log it.
+        phrase = await keymaster.decrypt_mnemonic()
+        log("The recovery phrase has", len(phrase.split(" ")), "words")
+
+        # The file holds the wallet encrypted with the passphrase.
+        stored = (Path(folder) / "wallet.json").read_text(encoding="utf-8")
+        log("The file holds the phrase in clear:", phrase in stored)
+
+        # The app restarts: a new Keymaster opens the same file.
+        restarted = open_wallet()
+        await restarted.load_or_create_wallet()
+        log("After a restart:", await restarted.list_ids())
+
+
+run(library)
+```
+
+*`02-setup/library.py`*
 
 Output:
 

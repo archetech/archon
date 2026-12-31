@@ -1,0 +1,18 @@
+Schema did:cid:…1
+Issued did:cid:…2
+What the node stores: [
+  "encrypted"
+]
+Accepted: true
+Held: true
+Claims: {
+  "id": "did:cid:…3",
+  "membership": "gold"
+}
+Match: true responder is Alice: true
+Requested 1 fulfilled 1
+Presented by the issuer asked for: true membership: gold
+Bob matches: false fulfilled 0
+Listed on her DID: {
+  "id": "did:cid:…3"
+}

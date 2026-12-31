@@ -4,7 +4,7 @@
 
 **It needs** chapters 3 and 5. The MCP example needs a node with Drawbridge; the agent's identity example is given a Keymaster.
 
-**Examples:** `agent-identity.ts`, run in-process, and `mcp.ts`, run against a node, in `examples/10-agents/`.
+**Examples:** `agent-identity.ts`, run in-process, and `mcp.ts`, run against a node, in `examples/10-agents/`. `agent-identity.py` is `agent-identity.ts` in Python, run against a node.
 
 ## An agent's own DID
 
@@ -21,6 +21,10 @@ Where the agent acts for a user, the user gives it something it can show, signed
 A person or an organization that runs an agent says so in a credential to the agent's DID, as any issuer does. Anyone who needs to know asks the agent for it with a challenge, and the agent answers with its own key. When the operator stops running the agent, it revokes the credential.
 
 <!-- example: 10-agents/agent-identity.ts -->
+
+In Python:
+
+<!-- example: 10-agents/agent-identity.py -->
 
 An agent can also have a name, as a user does: an address `name@domain` from a node's Herald (chapter 4), which others look up to find its DID. A name is the domain's statement about the agent; the credential is the operator's.
 
