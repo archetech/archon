@@ -1983,6 +1983,11 @@ import type { Book } from '../book.js';
 // one pays for. A real app keeps these where they survive a restart.
 const pendingPayments = new Map<string, string>();
 
+// A payment is settled once it has succeeded or failed. The status is
+// optional in the answer, so a payment not yet paid that has not failed is
+// still pending.
+const pending = (status: { paid: boolean, status?: string }) => !status.paid && status.status !== 'failed';
+
 // Checks the payments that were still pending, and returns an Authorization
 // header for each that has succeeded since: with its macaroon, it is still a
 // credential for the request it paid for. Payments that failed are dropped.
@@ -1990,7 +1995,7 @@ export async function settledPayments(wallet: Book['keymaster']): Promise<string
     const settled: string[] = [];
     for (const [paymentHash, macaroon] of pendingPayments) {
         const status = await wallet.checkLightningPayment(paymentHash);
-        if (status.status === 'pending') {
+        if (pending(status)) {
             continue;
         }
         pendingPayments.delete(paymentHash);
@@ -2056,11 +2061,11 @@ export default async function l402({ keymaster, stack, log }: Book) {
         const { paymentHash } = await wallet.payLightningInvoice(challenge.invoice);
         pendingPayments.set(paymentHash, challenge.macaroon!);
         let status = await wallet.checkLightningPayment(paymentHash);
-        for (let check = 1; check < 30 && status.status === 'pending'; check++) {
+        for (let check = 1; check < 30 && pending(status); check++) {
             await new Promise(resolve => setTimeout(resolve, 2000));
             status = await wallet.checkLightningPayment(paymentHash);
         }
-        if (status.status === 'pending') {
+        if (pending(status)) {
             throw new Error('The payment is still pending; settledPayments checks it again later');
         }
         pendingPayments.delete(paymentHash);
