@@ -2,11 +2,11 @@
 
 *The examples in this book were checked against Archon 0.17.0.*
 
-**At the end of this chapter** you can issue a credential to a user, hold one in a wallet, ask a user to present credentials and check what they present, update and revoke a credential, and check a presentation as of a past time.
+**At the end of this chapter** you can issue a credential to a user, hold one in a wallet, ask a user to present credentials and check what they present, update and revoke a credential, check a presentation as of a past time, and change a kind of credential while credentials of the old kind are still held.
 
 **It needs** chapters 3 and 4: a credential is presented by answering a challenge. The examples are given Keymasters on one node, one for each party.
 
-**Examples:** `issue-and-verify.ts`, `revoke.ts` and `past-time.ts`, all run in-process, in `examples/05-credentials/`.
+**Examples:** `issue-and-verify.ts`, `revoke.ts`, `past-time.ts` and `schema-versions.ts`, all run in-process, in `examples/05-credentials/`.
 
 ## Three parties
 
@@ -267,6 +267,99 @@ Output:
 Verified when answered: true
 Verified now: false
 Verified as of <time 1> true
+```
+
+## Changing a kind of credential
+
+A credential names its schema by DID, in `credentialSchema.id`, and a request matches a credential by that DID alone. Keymaster never reads the schema again once it has bound a credential, and does not check claims against it (see Schemas above), so what an issuer does to a schema changes how verifiers can tell credentials apart, not whether old ones still verify.
+
+- **A compatible change**, such as a new optional field, can be made to the schema itself with `setSchema(did, schema)`. The schema keeps its DID, so every credential already issued still names it and still meets requests for it. New credentials bound to it get the new fields in their template. A verifier that reads the new field has to accept credentials without it.
+- **An incompatible change**, such as a renamed or removed field or a claim whose meaning changes, gets a new schema with a new DID. A verifier then asks for the kind it understands. A request names one schema, and `match` needs every request met, so a verifier that accepts either kind during a change creates a challenge for each, or reads `vps` itself instead of relying on `match`.
+- **Moving a credential to the new schema** is an update: the issuer reads it, sets the new `credentialSchema` and claims, and calls `updateCredential`. The credential keeps its DID, the holder's wallet reads the new content there, and presentations made before no longer verify. An issuer that has many holders can instead issue new credentials and revoke the old ones once holders have accepted them.
+
+The same holds for any JSON an app stores, in public data, assets or vault items: whatever reads it later may find versions written by an older app. Put a version number in each stored document, as Memeplex's feed and collection documents start with `"feed": 1` and `"collection": 1` (chapter 9), and have the reader handle every version it can still find, or rewrite old documents when it next writes them.
+
+```ts
+import type { Book } from '../book.js';
+
+// An issuer changes the kind of credential it issues: first by adding a field
+// to its schema, then by moving to a new schema.
+export default async function schemaVersions({ keymaster, newKeymaster, log }: Book) {
+    const issuer = keymaster;
+    const club = await issuer.createId('Garden Club');
+
+    const alicesWallet = await newKeymaster();
+    const alice = await alicesWallet.createId('Alice');
+
+    const verifiersWallet = await newKeymaster();
+    await verifiersWallet.createId('Seed Library');
+
+    const v1 = await issuer.createSchema({
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        type: 'object',
+        properties: { membership: { type: 'string' } },
+        required: ['membership'],
+    });
+    const credential = await issuer.issueCredential(
+        await issuer.bindCredential(alice, { schema: v1, claims: { membership: 'gold' } }));
+    await alicesWallet.acceptCredential(credential);
+
+    const asks = async (schema: string) => {
+        const challenge = await verifiersWallet.createChallenge({ credentials: [{ schema, issuers: [club] }] });
+        return (await verifiersWallet.verifyResponse(await alicesWallet.createResponse(challenge))).match;
+    };
+    log('Matches the first schema:', await asks(v1));
+
+    // A compatible change: the schema gains an optional field. The schema
+    // keeps its DID, so the credential still names it and still matches.
+    await issuer.setSchema(v1, {
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        type: 'object',
+        properties: { membership: { type: 'string' }, since: { type: 'string' } },
+        required: ['membership'],
+    });
+    log('After adding a field, still matches:', await asks(v1));
+    log('A new template has:', Object.keys(await issuer.createTemplate(v1)));
+
+    // An incompatible change gets a new schema DID, so a verifier can tell
+    // the two kinds apart.
+    const v2 = await issuer.createSchema({
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        type: 'object',
+        properties: { level: { type: 'integer' }, since: { type: 'string' } },
+        required: ['level'],
+    });
+
+    // The issuer moves Alice's credential to it: same DID, new schema and
+    // claims, signed again. Alice's wallet reads the new content there.
+    const vc = (await issuer.getCredential(credential))!;
+    vc.credentialSchema = { id: v2, type: 'JsonSchema' };
+    vc.credentialSubject = { id: alice, level: 3, since: '2026-01-01' };
+    await issuer.updateCredential(credential, vc);
+    log('Alice holds:', (await alicesWallet.getCredential(credential))!.credentialSubject);
+
+    log('Matches the first schema:', await asks(v1), 'the second:', await asks(v2));
+}
+```
+
+*`05-credentials/schema-versions.ts`*
+
+Output:
+
+```text
+Matches the first schema: true
+After adding a field, still matches: true
+A new template has: [
+  "membership",
+  "since",
+  "$schema"
+]
+Alice holds: {
+  "id": "did:cid:…1",
+  "level": 3,
+  "since": "2026-01-01"
+}
+Matches the first schema: false the second: true
 ```
 
 ## Over DIDComm

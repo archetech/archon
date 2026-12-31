@@ -19,6 +19,8 @@ A node's Drawbridge can offer Lightning wallets, kept by the node's Lightning se
 - `publishLightning()` registers the identity's invoice key with the node, with a proof signed by the DID's key, and adds a `Lightning` service to the DID document, `<public address>/invoice/<DID suffix>`, where anyone can ask for an invoice to pay the identity. `unpublishLightning()` takes both out.
 - `zapLightning(recipient, amount, memo)` pays a DID that has published a Lightning service, or a Lightning address (`name@domain`). The node fetches an invoice from the recipient's endpoint and pays it only if it is for exactly the zap's amount and has not expired, and, for a Lightning address, commits to the address's metadata as LUD-06 requires; otherwise the zap fails and nothing is paid.
 
+A name registered with Herald (chapter 4) is a Lightning address: Herald answers LUD-06 requests for `name@domain` with invoices from the Lightning service the name's DID publishes. It also takes Nostr zaps (NIP-57) to the name when the name's DID publishes a Nostr key (chapter 3), its Lightning wallet is on the node, and the node runs the Lightning mediator with an invoice key for Herald. Herald then asks the mediator for an invoice that commits to the sender's zap request, and once it is paid signs the zap receipt with a key of its own and sends it to the relays the request names. Herald keeps the zaps waiting for payment in memory only, so a zap paid after Herald restarts reaches the wallet but gets no receipt.
+
 <!-- example: 08-payments/lightning.ts -->
 
 ## L402

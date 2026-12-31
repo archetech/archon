@@ -1,10 +1,10 @@
 # 3. Identity
 
-**At the end of this chapter** you can create an identity, read it back at any version, give DIDs names in a wallet, publish data on an identity, back up a wallet and recover it from its recovery phrase, check that a wallet can still sign for an identity, and find DIDs by their public data and follow the changes to them on a node.
+**At the end of this chapter** you can create an identity, read it back at any version, give DIDs names in a wallet, publish data on an identity, back up a wallet and recover it from its recovery phrase, check that a wallet can still sign for an identity, use an identity on Nostr, and find DIDs by their public data and follow the changes to them on a node.
 
 **It needs** a Keymaster with a wallet, connected to a node. Chapter 2 explains how to get one; the examples here are given one.
 
-**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts` and `find-and-follow.ts`, all in `examples/03-identity/`.
+**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts`, `nostr.ts` and `find-and-follow.ts`, all in `examples/03-identity/`.
 
 ## Creating an identity
 
@@ -78,6 +78,21 @@ A backup reflects the wallet when it was made. Make a new one after creating an 
 A DID document can end up in a state where the wallet cannot sign for it, for example when a document edited by hand no longer lists its signing key under `capabilityInvocation`. `checkDID(did)` reports such problems as `issues`, says whether the wallet can fix them (`canRepair`) and, if it can, the change it would make (`changes`). `repairDID(did)` makes that change. A healthy identity has no issues. For the wallet as a whole, `checkWallet()` counts the DIDs it holds that no longer resolve or were deleted, and `fixWallet()` removes the deleted ones.
 
 <!-- example: 03-identity/repair.ts -->
+
+## Nostr
+
+An identity can have a Nostr key, so that the user is the same person on Nostr as on Archon. `addNostr()` derives one from the current identity's key, publishes the public half on the identity's DID as `didDocumentData.nostr` (`{ npub, pubkey }`) and keeps the private key in the wallet, so that a later `rotateKeys()` does not change it. `importNostr(nsec)` uses a key the user already has instead; that key is not derived from the recovery phrase, so only a wallet backup keeps it. `removeNostr()` takes the key off the DID and out of the wallet, and `exportNsec()` returns the private key for a Nostr client, which then holds it too. Each takes an identity's name; without one it acts on the current identity.
+
+With the key in place, the wallet signs and encrypts as a Nostr client would:
+
+- `signNostrEvent(event)` takes an event's `created_at`, `kind`, `tags` and `content` and returns it with the `id`, `pubkey` and `sig` that NIP-01 defines, signed as the current identity. Keymaster does not send the event anywhere; the app publishes it to the relays it chooses.
+- `nip44Encrypt(peer, plaintext)` and `nip44Decrypt(peer, ciphertext)` encrypt and decrypt with NIP-44 between the identity's key and another Nostr key, given as its 64-character hex `pubkey`. The peer's key can come from its DID's `didDocumentData.nostr`, so two Archon identities can exchange NIP-44 messages through Nostr relays without exchanging keys first.
+
+A name registered with Herald (chapter 4) also works as a Nostr address: Herald answers NIP-05 lookups (`/.well-known/nostr.json?name=<name>`) with the key the name's DID publishes, so a Nostr client that checks `name@domain` finds the user's key. Chapter 8 covers paying such a name, including Nostr zaps.
+
+The published key is a claim like any other public data (chapter 13): it says which Nostr key the identity uses, and an event signed by that key was signed by whoever holds it, which after `exportNsec` includes the Nostr client it was given to.
+
+<!-- example: 03-identity/nostr.ts -->
 
 ## Finding DIDs and following changes
 

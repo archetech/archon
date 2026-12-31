@@ -1,0 +1,13 @@
+Matches the first schema: true
+After adding a field, still matches: true
+A new template has: [
+  "membership",
+  "since",
+  "$schema"
+]
+Alice holds: {
+  "id": "did:cid:…1",
+  "level": 3,
+  "since": "2026-01-01"
+}
+Matches the first schema: false the second: true
