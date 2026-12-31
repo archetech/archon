@@ -3547,11 +3547,11 @@ The `@didcid/*` packages an app uses carry versions of their own, published with
 
 # 12. Worked examples
 
-**At the end of this chapter** you have six complete apps to start from: a community that admits members with a credential, an API that charges in ecash for each call, a site that publishes on Memeplex for its users, a notary that proves a document existed by a given time, a provenance record that passes from hand to hand with an item, and a folder of encrypted files shared with chosen identities.
+**At the end of this chapter** you have six complete apps to start from, and an existing app that signs its users in through Herald without code of its own: a community that admits members with a credential, an API that charges in ecash for each call, a site that publishes on Memeplex for its users, a notary that proves a document existed by a given time, a provenance record that passes from hand to hand with an item, a folder of encrypted files shared with chosen identities, and Grafana.
 
 **Needs:** chapters 4 to 9. The paid API needs a node with a Cashu mint, such as the test stack the book's examples run against (see [Reading the examples](README.md#reading-the-examples)).
 
-**Examples:** `community.ts` in `examples/12-community/`, `site.ts` in `examples/12-publishing/`, `notary.ts` in `examples/12-notary/`, `provenance.ts` in `examples/12-provenance/` and `file-sharing.ts` in `examples/12-file-sharing/`, run in-process; `paid-api.ts` in `examples/12-paid-api/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does.
+**Examples:** `community.ts` in `examples/12-community/`, `site.ts` in `examples/12-publishing/`, `notary.ts` in `examples/12-notary/`, `provenance.ts` in `examples/12-provenance/` and `file-sharing.ts` in `examples/12-file-sharing/`, run in-process; `paid-api.ts` in `examples/12-paid-api/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does. Grafana needs no file: it is configured with settings, which `tests/book/grafana.test.ts` checks against Herald and against the settings Grafana 10.4 has.
 
 Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates an asset (a challenge, a credential, a vault, a dmail) and `identity` or the identity's name when it acts on one (checking an answer, binding a credential, a vault's items, sending dmail, receiving ecash), so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11). Some calls still take no identity and act as the current one, such as `removeVaultMember` and `rotateVaultKey`, which the community uses to expel a member; an app that uses them on a shared service is exposed to another caller changing the current identity, which is why each app here has a wallet of its own.
 
@@ -4724,6 +4724,37 @@ Stopping sharing with someone takes two steps. `removeVaultMember` takes their c
 A file goes through the node's buffered routes, so its size is limited by the node: `ARCHON_GATEKEEPER_UPLOAD_LIMIT` and `ARCHON_GATEKEEPER_DOWNLOAD_LIMIT`, 10 MB by default, apply to the ciphertext, which is base64url text about a third larger than the file, so the largest file is about 7.5 MB. A vault item cannot be streamed or read by byte range: it is encrypted as one AES-GCM message, whose tag covers the whole of it, so a range of the ciphertext cannot be decrypted or checked on its own, and the Keymaster reads and decrypts the whole item. An app that needs larger files, or ranges, splits a file into parts and stores each as its own item, encrypted and checked separately. A file meant for anyone is better stored unencrypted with `createFile` or `createFileStream` (chapter 6), which the node streams with byte ranges.
 
 The node and anyone reading the vault's DID see what chapter 6 lists: the number of key copies, which is the number of members plus one, when each version was made, and the size of the vault's data, which grows with the small files kept in it. Members see each other, since the member list is encrypted to the vault's key; `createVault({ secretMembers: true })` hides it from them. A production folder keeps the DID of each folder's vault, the members it shares with, and whether a removal is unfinished, where it can find them after a restart; the example keeps that last one in memory, so a restart between a removal and its rotation would let it add files under the old key.
+
+## Signing in to an existing app through Herald
+
+An app that already supports OpenID Connect can sign its users in with their wallets with no change to its code: its operator registers it with Herald and configures it with Herald's addresses (chapter 4). Grafana is the example here, version 10.4, the version a node runs in its `observability` profile (chapter 11); any app with a generic OpenID Connect or OAuth 2 login is set up the same way.
+
+The node's operator registers the app once, with `POST /names/oauth/clients` on the node's public address, the header `X-Archon-Admin-Key` set to the node's admin key, and the body `{ "name": "Grafana", "redirect_uris": ["https://grafana.example/login/generic_oauth"] }`. Grafana's redirect address is the address its users open, followed by `/login/generic_oauth`, and Herald accepts a sign-in only for an address registered exactly as Grafana sends it. Herald answers with `client_id` and `client_secret`, which go to Grafana; the admin key does not. Herald keeps clients registered this way in memory, so after Herald restarts the operator registers the app again and gives Grafana the new client ID and secret.
+
+Grafana is then configured with these settings, here as the environment variables of its container; each is the setting of the same name in the `[auth.generic_oauth]` section of its configuration file (or `[server]` for the first):
+
+| Setting | Value |
+|---|---|
+| `GF_SERVER_ROOT_URL` | The address users open, `https://grafana.example`, from which Grafana builds its redirect address. |
+| `GF_AUTH_GENERIC_OAUTH_ENABLED` | `true` |
+| `GF_AUTH_GENERIC_OAUTH_NAME` | `Archon`, the name of the sign-in button Grafana shows. |
+| `GF_AUTH_GENERIC_OAUTH_CLIENT_ID` | The `client_id` Herald returned. |
+| `GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET` | The `client_secret` Herald returned. |
+| `GF_AUTH_GENERIC_OAUTH_SCOPES` | `openid profile email` |
+| `GF_AUTH_GENERIC_OAUTH_AUTH_URL` | `<node>/names/oauth/authorize` |
+| `GF_AUTH_GENERIC_OAUTH_TOKEN_URL` | `<node>/names/oauth/token` |
+| `GF_AUTH_GENERIC_OAUTH_API_URL` | `<node>/names/oauth/userinfo` |
+| `GF_AUTH_GENERIC_OAUTH_USE_PKCE` | `true` |
+| `GF_AUTH_GENERIC_OAUTH_LOGIN_ATTRIBUTE_PATH` | `sub`, so that a user's Grafana login is their DID. |
+| `GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH` | `` contains(`["did:cid:…", "did:cid:…"]`, sub) && 'Viewer' ``, listing the DIDs allowed in. |
+| `GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_STRICT` | `true` |
+
+`<node>` is the node's public address, `ARCHON_DRAWBRIDGE_PUBLIC_HOST`, which is also where Herald's discovery document (`/names/oauth/.well-known/openid-configuration`) says these endpoints are; Grafana 10.4's generic login does not read discovery, so they are given one by one. Grafana sends PKCE with `S256`, which is the only method Herald accepts, and Herald takes the client secret either in a header or in the body, so Grafana's `auth_style` needs no setting.
+
+A user who presses the button is sent to Herald's page, which shows a challenge as a QR code and a link to the wallet Herald is configured with (`ARCHON_HERALD_WALLET_URL`). Their wallet answers it, Herald's page sends the browser back to Grafana with a code, and Grafana exchanges the code for an ID token whose subject is the user's DID. Grafana takes the login from `sub`, as configured, and the display name from `name`, which is the user's Herald name, or their DID if they have none.
+
+Signing in proves which DID the user controls, not that they may use the app: without the last two settings, Grafana gives every DID that signs in its default role, so anyone with a wallet would be let in. The role expression gives `Viewer` to the DIDs listed and nothing to any other, and `ROLE_ATTRIBUTE_STRICT` refuses a sign-in that gets no role. A role can come from the expression too (`'Admin'` for some DIDs, `'Viewer'` for others), and to admit members of a group or holders of a credential instead of a fixed list, the app needs code of its own, as the community above has. The `email` in Herald's tokens is an address Herald makes up from the user's name or DID, not one the user gave, so do not configure Grafana to find users by email or send mail to it.
+
 
 
 # 13. Security
