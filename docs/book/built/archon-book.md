@@ -3063,7 +3063,7 @@ node-runner (`./setup-node`) is a web app for running the full stack: it edits `
 
 The Keymaster service has one wallet, which holds the node's identity (`ARCHON_NODE_ID`) among others, and that wallet has one current identity, which every caller of the service shares and any caller can change. A service that signs as an identity of its own, and an app that runs one, should not change the shared current identity, because another caller can change it back in between. Memepool keeps its key in a wallet of its own (`data/memepool/wallet.json`) for this reason.
 
-Herald uses the node's Keymaster service by default (`ARCHON_HERALD_KEYMASTER_URL`): its identity, `ARCHON_HERALD_NAME`, is one of the identities in the node's wallet, and Herald names it in every call it makes as that identity, for sign-in challenges, name credentials and the email bridge's dmail, and never changes the current identity. Herald can have a wallet of its own instead: set the URL empty and give it a passphrase, and it keeps its wallet in `data/herald/wallet.json`:
+Herald uses the node's Keymaster service by default (`ARCHON_HERALD_KEYMASTER_URL`): its identity, `ARCHON_HERALD_NAME`, is one of the identities in the node's wallet, and Herald names it in every call it makes as that identity, for sign-in challenges, name credentials and the email bridge's dmail, and does not change the current identity while it runs. At startup, if its identity does not exist yet, it creates it, which makes it current, and then puts back the identity that was current before. Herald can have a wallet of its own instead: set the URL empty and give it a passphrase, and it keeps its wallet in `data/herald/wallet.json`:
 
 ```env
 ARCHON_HERALD_KEYMASTER_URL=
@@ -3505,7 +3505,7 @@ export async function startApi(keymaster: Keymaster) {
     // and the caller's next request collects it without paying again.
     async function answerOrOwe(res: express.Response, answer: object, did: string) {
         try {
-            res.json({ answer: await keymaster.encryptJSON(answer, did) });
+            res.json({ answer: await keymaster.encryptJSON(answer, did, { controller: NAME }) });
         }
         catch {
             owe(did, 1);

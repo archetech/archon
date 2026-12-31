@@ -141,7 +141,7 @@ export async function startApi(keymaster: Keymaster) {
     // and the caller's next request collects it without paying again.
     async function answerOrOwe(res: express.Response, answer: object, did: string) {
         try {
-            res.json({ answer: await keymaster.encryptJSON(answer, did) });
+            res.json({ answer: await keymaster.encryptJSON(answer, did, { controller: NAME }) });
         }
         catch {
             owe(did, 1);
