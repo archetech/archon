@@ -849,13 +849,21 @@ The `./data/cln-mainnet/` directory contains your Lightning wallet, channels, an
 
 - Copy the database, `bitcoin/lightningd.sqlite3`, only while the node is stopped (`docker compose stop cln-mainnet-node`); a copy taken while lightningd writes can be corrupt. Check it with `echo 'PRAGMA integrity_check;' | sqlite3 <copy>`, which prints `ok`.
 - Keep `bitcoin/bitcoin/hsm_secret`, which holds the on-chain funds and does not change, and `bitcoin/bitcoin/emergency.recover`, the static channel backup, which changes whenever a channel is opened.
-- If the database is lost and only an older copy remains, do not start the node with that copy. Start it with `hsm_secret` and `emergency.recover` alone and ask each peer in that file to force-close its channel. The container refuses to start with an `hsm_secret` and no database, so that a missing database is never replaced by an empty one by accident (see Troubleshooting); for a recovery, create the empty database yourself:
+- If the database is lost and only an older copy remains, do not start the node with that copy. Start it with `hsm_secret` and `emergency.recover` alone and ask each peer in that file to force-close its channel. The container refuses to start with an `hsm_secret` and no database, so that a missing database is never replaced by an empty one by accident (see Troubleshooting); for a recovery, create the empty database yourself. If the disk was lost, put `hsm_secret` and the latest `emergency.recover` back in `data/cln-mainnet/bitcoin/bitcoin/` first.
 
   ```bash
   docker compose stop cln-mainnet-node
-  mv data/cln-mainnet/bitcoin/lightningd.sqlite3 data/cln-mainnet/bitcoin/lightningd.sqlite3.old 2>/dev/null
-  touch data/cln-mainnet/bitcoin/lightningd.sqlite3   # lightningd creates a new database in an empty file
-  docker compose up -d cln-mainnet-node
+  # The container writes data/cln-mainnet/ as its own user, hence sudo; each step
+  # stops the next if it fails, so the node never starts on the old database.
+  db=data/cln-mainnet/bitcoin/lightningd.sqlite3
+  if sudo test -e $db; then sudo mv $db $db.old; fi &&
+    sudo test ! -e $db && sudo touch $db &&
+    docker compose up -d cln-mainnet-node
+  ```
+
+  The container can wait several minutes for Tor before it starts lightningd, so wait until `docker compose exec cln-mainnet-node lightning-cli --lightning-dir=/data/lightning/bitcoin --network=bitcoin getinfo` answers, then run:
+
+  ```bash
   docker compose exec cln-mainnet-node lightning-cli --lightning-dir=/data/lightning/bitcoin --network=bitcoin emergencyrecover
   ```
 

@@ -28,7 +28,7 @@ An example is a TypeScript module whose default export is an async function. The
 To run the examples from a checkout of the repository, after `npm ci` and `npm run build`:
 
 - An example that runs in process, against an in-memory node: `NODE_OPTIONS=--experimental-vm-modules npx jest tests/book/examples.test.ts -t "03-identity/aliases.ts"`, naming the example's file under `examples/`. Without `-t` it runs them all.
-- An example listed in `tests/book/stack.json`, which needs running services: start the test stack with `(cd tests/cli-tests && ./generate_test_env.sh)`, `./start-node-ci cli typescript typescript` and `tests/book/start-stack.sh typescript typescript`, then run `npm run test:book-stack -- -t "08-payments/cashu.ts"`. The stack uses Docker and runs on this machine's ports, as CI runs it.
+- An example listed in `tests/book/stack.json`, which needs running services. **Do this in a separate clone, on a machine where no node is running:** `generate_test_env.sh` replaces `.env`, `start-node-ci` stops whatever Compose stack the checkout runs, and the test stack replaces the Keymaster service's wallet. Start the test stack with `(cd tests/cli-tests && ./generate_test_env.sh)`, `./start-node-ci cli typescript typescript` and `tests/book/start-stack.sh typescript typescript`, then run `npm run test:book-stack -- -t "08-payments/cashu.ts"`. The stack uses Docker and this machine's ports, as CI runs it.
 
 ## License
 
