@@ -4986,6 +4986,17 @@ export class Messenger {
         return new Messenger(keymaster, name, await keymaster.createId(name));
     }
 
+    // Changes to a chat take turns, and so does reading who is in it to send
+    // a message: each change reads the group and writes a new version of it,
+    // and one must not write over another's or send to a list that is being
+    // changed.
+    private turn: Promise<unknown> = Promise.resolve();
+    private inTurn<T>(work: () => Promise<T>): Promise<T> {
+        const next = this.turn.then(work);
+        this.turn = next.catch(() => undefined);
+        return next;
+    }
+
     // Saves a contact under a name in the wallet, from a DID or from an
     // address `name@domain`. An address belongs to a DID only when its domain
     // says so, which checkAddress asks over HTTPS (chapter 4).
@@ -5011,31 +5022,37 @@ export class Messenger {
 
     // Starts a group chat: a group of this identity's, whose members are the
     // chat's members, its owner included. Only the owner can change it.
-    async startChat(name: string, members: string[]): Promise<string> {
-        const chat = await this.keymaster.createGroup(name, { controller: this.name });
-        for (const member of [this.did, ...members]) {
-            await this.keymaster.addGroupMember(chat, member);
-        }
-        return chat;
+    startChat(name: string, members: string[]): Promise<string> {
+        return this.inTurn(async () => {
+            const chat = await this.keymaster.createGroup(name, { controller: this.name });
+            for (const member of [this.did, ...members]) {
+                await this.keymaster.addGroupMember(chat, member);
+            }
+            return chat;
+        });
     }
 
-    async removeFromChat(chat: string, member: string): Promise<void> {
-        await this.keymaster.removeGroupMember(chat, member);
+    removeFromChat(chat: string, member: string): Promise<void> {
+        return this.inTurn(async () => {
+            await this.keymaster.removeGroupMember(chat, member);
+        });
     }
 
     // Sends a message to a group chat: one dmail to everyone in the group
     // now, apart from the sender. A dmail cannot name a group, and naming the
     // members at the time of sending is what keeps someone removed from the
     // chat from receiving what is said after.
-    async say(chat: string, body: string): Promise<string> {
-        const group = await this.keymaster.getGroup(chat);
-        if (!group) {
-            throw new Error(`no chat ${chat}`);
-        }
-        if (!group.members.includes(this.did)) {
-            throw new Error('not in the chat');
-        }
-        return this.send(group.members.filter(member => member !== this.did), `chat ${chat}`, body);
+    say(chat: string, body: string): Promise<string> {
+        return this.inTurn(async () => {
+            const group = await this.keymaster.getGroup(chat);
+            if (!group) {
+                throw new Error(`no chat ${chat}`);
+            }
+            if (!group.members.includes(this.did)) {
+                throw new Error('not in the chat');
+            }
+            return this.send(group.members.filter(member => member !== this.did), `chat ${chat}`, body);
+        });
     }
 
     // Collects what arrived since the last check and returns every message
