@@ -1278,8 +1278,15 @@ export class ClubVote {
     // Records a ballot a member sent. updatePoll refuses a ballot from
     // anyone who is not a voter, and any ballot after the deadline. A second
     // ballot from the same voter replaces the first.
+    // updatePoll records a ballot in the poll the ballot names, so the vote
+    // first checks that it is this poll.
     record(ballot: string): Promise<boolean> {
-        return this.inTurn(() => this.keymaster.updatePoll(ballot, this.organiser));
+        return this.inTurn(async () => {
+            if ((await this.keymaster.viewBallot(ballot)).poll !== this.poll) {
+                throw new Error('the ballot is for another poll');
+            }
+            return this.keymaster.updatePoll(ballot, this.organiser);
+        });
     }
 
     // A member who leaves the club before the vote closes. removePollVoter
