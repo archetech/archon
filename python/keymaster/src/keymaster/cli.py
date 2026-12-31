@@ -1602,6 +1602,11 @@ async def cmd_remove_vault_member(km: Keymaster, args: argparse.Namespace) -> No
     _report_write(ok)
 
 
+async def cmd_rotate_vault_key(km: Keymaster, args: argparse.Namespace) -> None:
+    ok = await km.rotate_vault_key(args.id)
+    _report_write(ok)
+
+
 async def cmd_list_vault_members(km: Keymaster, args: argparse.Namespace) -> None:
     _print_json(await km.list_vault_members(args.id))
 
@@ -2256,9 +2261,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("add-vault-member", "Add a member to a vault", cmd_add_vault_member)
     sp.add_argument("id")
     sp.add_argument("member")
-    sp = add("remove-vault-member", "Remove a member from a vault", cmd_remove_vault_member)
+    sp = add("remove-vault-member", "Remove a member from a vault; they can still read items added later until rotate-vault-key", cmd_remove_vault_member)
     sp.add_argument("id")
     sp.add_argument("member")
+    sp = add("rotate-vault-key", "Give a vault a new key that removed members do not have", cmd_rotate_vault_key)
+    sp.add_argument("id")
     sp = add("list-vault-members", "List members of a vault", cmd_list_vault_members)
     sp.add_argument("id")
     sp = add("add-vault-item", "Add an item (file) to a vault", cmd_add_vault_item)

@@ -1359,7 +1359,7 @@ A vault has a key pair of its own. Its items are encrypted to the vault's public
 
 What the node, and anyone reading the vault's DID, can see: the vault's public key, a salt, the encrypted items, the number of key copies (one more than the number of members), a hash of the item list, and when each version was made. The copies are filed under a hash of the salt and the member's DID, and the salt is public, so anyone who guesses a DID can check whether it is a member. The list of members is encrypted to the vault's key, so every member can read it; `createVault({ secretMembers: true })` encrypts it to the owner alone.
 
-`removeVaultMember` takes the member's copy of the key out of the vault's current version. It does not change the vault's key, and earlier versions of the vault still hold the copy, so a former member who kept the key can still decrypt items added afterwards. To cut someone off from what comes next, make a new vault without them.
+`removeVaultMember` takes the member off the member list and takes their copy of the key out of the vault's current version. It does not change the vault's key, and earlier versions of the vault still hold the copy, so a former member who reads an earlier version can still decrypt items added afterwards. `rotateVaultKey(vault)` closes that: it gives the vault a new key pair, encrypts every item, the item list and the member list again to the new public key, stores each item's ciphertext again, and gives a copy of the new private key to the owner and each current member, all in one new version of the vault. A former member can then read what the vault held up to the rotation, and nothing added after it. A rotation stores every item again, so an app that removes several members at once rotates once, after the last removal. The wallets rotate after each Remove, and `removePollVoter` rotates the poll's key itself.
 
 ```ts
 import type { Book } from '../book.js';
@@ -1407,11 +1407,25 @@ export default async function membersOnly({ keymaster, newKeymaster, log }: Book
     log('What the node stores:', Object.keys(stored.vault).sort());
     log('Member keys:', Object.keys(stored.vault.keys as object).length);
 
-    // Removing Alice takes her copy of the key out of the vault's current
-    // version.
+    // Removing Alice takes her copy of the key out of the current version;
+    // rotating gives the vault a new key, which only the club and the
+    // remaining members receive.
+    const before = await club.resolveDID(vault);
     await club.removeGroupMember(members, alice);
     await club.removeVaultMember(vault, alice);
+    await club.rotateVaultKey(vault);
+    await club.addVaultItem(vault, 'minutes.txt', Buffer.from('Next swap in March.'));
     log('Alice reads after removal:', await read(alicesWallet));
+
+    const after = (await club.resolveDID(vault)).didDocumentData as { vault: Record<string, unknown> };
+    const oldVault = (before.didDocumentData as { vault: Record<string, unknown> }).vault;
+    log('The vault has a new key:', JSON.stringify(after.vault.publicJwk) !== JSON.stringify(oldVault.publicJwk));
+
+    // An earlier version still holds her copy of the old key, which opens
+    // what the vault held then and nothing added since.
+    const versionSequence = Number(before.didDocumentMetadata!.versionSequence);
+    const items = await alicesWallet.listVaultItems(vault, { versionSequence });
+    log('Alice lists the version before her removal:', Object.keys(items));
 }
 ```
 
@@ -1442,6 +1456,10 @@ What the node stores: [
 ]
 Member keys: 2
 Alice reads after removal: refused (Keymaster: No access to vault)
+The vault has a new key: true
+Alice lists the version before her removal: [
+  "schedule.txt"
+]
 ```
 
 ## Encrypting for one identity
@@ -3092,7 +3110,7 @@ The community issues each member a credential (chapter 5), keeps a public list o
 
 Two things keep a visitor out, and the app needs both. Signing in gives the user a session token, and the app finds out who a request is from by that token, never from a DID the request names. The app reads the vault only for a signed-in user who is on the list at the moment of the read, and the vault's encryption refuses anyone the community did not add, so a visitor who reads the vault from the node directly gets nothing either.
 
-Ending a membership revokes the credential, so it no longer matches at sign-in, and takes the member off the list, which ends the sessions they already had, since each read checks the list. `removeVaultMember` does not change the vault's key ([#2361](https://github.com/archetech/archon/issues/2361)), and a former member may have kept it, so the community moves to a new vault first: it adds the other members, copies the items shared so far, and shares everything after that there; only then does it take the member off the list and revoke the credential. Admitting, sharing and expelling take turns, so none of them works on a vault another is replacing.
+Ending a membership revokes the credential, so it no longer matches at sign-in, and takes the member off the list, which ends the sessions they already had, since each read checks the list. The community first removes the member from the vault and rotates the vault's key, so the member has no key to what is shared afterwards (chapter 6), and then takes them off the list and revokes the credential. Admitting, sharing and expelling take turns, because each reads the vault and writes a new version of it, and one must not write over another's.
 
 ```ts
 import { randomBytes } from 'node:crypto';
@@ -3114,7 +3132,7 @@ export class Community {
         readonly did: string,
         private readonly schema: string,
         private readonly members: string,
-        private vault: string,
+        readonly vaultDid: string,
     ) {}
 
     static async create(keymaster: Keymaster, name: string): Promise<Community> {
@@ -3143,8 +3161,8 @@ export class Community {
     // The credential issued to each member, which ending the membership revokes.
     private readonly credentials = new Map<string, string>();
 
-    // Admitting, sharing and expelling take turns, so none of them works on a
-    // vault that another is replacing.
+    // Admitting, sharing and expelling take turns: each reads the vault and
+    // writes a new version of it, and one must not write over another's.
     private turn: Promise<unknown> = Promise.resolve();
     private inTurn<T>(work: () => Promise<T>): Promise<T> {
         const next = this.turn.then(work);
@@ -3164,7 +3182,7 @@ export class Community {
                 await this.keymaster.bindCredential(user, { schema: this.schema, claims: { member: this.name } }),
             );
             await this.keymaster.addGroupMember(this.members, user);
-            await this.keymaster.addVaultMember(this.vault, user);
+            await this.keymaster.addVaultMember(this.vaultDid, user);
             this.credentials.set(user, credential);
             return credential;
         });
@@ -3204,7 +3222,7 @@ export class Community {
     }
 
     async share(name: string, text: string): Promise<void> {
-        await this.inTurn(() => this.keymaster.addVaultItem(this.vault, name, Buffer.from(text)));
+        await this.inTurn(() => this.keymaster.addVaultItem(this.vaultDid, name, Buffer.from(text)));
     }
 
     // What a signed-in user may read. The community checks the list at each
@@ -3215,7 +3233,7 @@ export class Community {
         if (!session || session.expires <= Date.now() || !await this.keymaster.testGroup(this.members, session.did)) {
             throw new Error('members only');
         }
-        const item = await this.keymaster.getVaultItem(this.vault, name);
+        const item = await this.keymaster.getVaultItem(this.vaultDid, name);
         return item ? item.toString() : 'no such item';
     }
 
@@ -3225,38 +3243,22 @@ export class Community {
         await this.keymaster.sendDmail(await this.keymaster.createDmail({ to: members, subject, body }));
     }
 
-    // Ends a membership. Removing a member from a vault keeps the vault's
-    // key (#2361), and a former member may have kept it, so the community
-    // first moves to a new vault with the other members and the items shared
-    // so far, and only then takes the member off the list and revokes their
-    // credential. If any step fails, the expulsion fails; until the move has
-    // finished, nothing is taken off the list, and the old vault stays the
-    // members' vault, with nothing shared there that the member could not
-    // already read.
+    // Ends a membership. The community removes the member from the vault and
+    // gives the vault a new key, which the member does not get, so they
+    // cannot read what is shared afterwards. Then it takes them off the list
+    // and revokes their credential.
     expel(user: string): Promise<void> {
         return this.inTurn(async () => {
             const credential = this.credentials.get(user);
             if (!credential) {
                 throw new Error('not a member');
             }
-            const vault = await this.keymaster.createVault();
-            for (const member of (await this.keymaster.getGroup(this.members))!.members) {
-                if (member !== user) {
-                    await this.keymaster.addVaultMember(vault, member);
-                }
-            }
-            for (const name of Object.keys(await this.keymaster.listVaultItems(this.vault))) {
-                await this.keymaster.addVaultItem(vault, name, (await this.keymaster.getVaultItem(this.vault, name))!);
-            }
-            this.vault = vault;
+            await this.keymaster.removeVaultMember(this.vaultDid, user);
+            await this.keymaster.rotateVaultKey(this.vaultDid);
             await this.keymaster.removeGroupMember(this.members, user);
             await this.keymaster.revokeCredential(credential);
             this.credentials.delete(user);
         });
-    }
-
-    get vaultDid(): string {
-        return this.vault;
     }
 }
 
@@ -3309,11 +3311,11 @@ export default async function community({ keymaster, newKeymaster, log }: Book) 
     log('Alice after leaving, member:', after.member);
     log('Alice reads in her old session:', await read(aliceIn));
 
-    // What the community shares now is in the new vault, which her wallet
-    // cannot open.
+    // What the community shares now is encrypted to the vault's new key,
+    // which her wallet does not have.
     await club.share('minutes.txt', 'Next swap in March.');
     const leaked = await alicesWallet.getVaultItem(club.vaultDid, 'minutes.txt').then(() => 'read it', (error: Error) => `refused (${error.message})`);
-    log('Alice reads the new vault directly:', leaked);
+    log('Alice reads the vault directly:', leaked);
 }
 ```
 
@@ -3335,7 +3337,7 @@ Alice received: [
 Bob received: []
 Alice after leaving, member: false
 Alice reads in her old session: refused (members only)
-Alice reads the new vault directly: refused (Keymaster: No access to vault)
+Alice reads the vault directly: refused (Keymaster: No access to vault)
 ```
 
 The example keeps its sessions, its pending challenges and the credential it issued to each member in memory, so a restart signs everyone out and leaves it unable to expel anyone, since it no longer knows which credential to revoke. A community that keeps running stores them, and the vault's DID, where they survive a restart. It also inherits chapter 4's limit on sign-in: a challenge relayed to a member can be answered by them for someone else.

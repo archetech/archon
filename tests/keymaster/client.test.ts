@@ -4400,6 +4400,37 @@ describe('removeVaultMember', () => {
     });
 });
 
+describe('rotateVaultKey', () => {
+    const mockVaultId = 'vault4';
+
+    it('should rotate vault key', async () => {
+        nock(KeymasterURL)
+            .post(`${Endpoints.vaults}/${mockVaultId}/key`)
+            .reply(200, { ok: true });
+
+        const keymaster = await KeymasterClient.create({ url: KeymasterURL });
+        const result = await keymaster.rotateVaultKey(mockVaultId);
+
+        expect(result).toBe(true);
+    });
+
+    it('should throw exception on rotateVaultKey server error', async () => {
+        nock(KeymasterURL)
+            .post(`${Endpoints.vaults}/${mockVaultId}/key`)
+            .reply(500, ServerError);
+
+        const keymaster = await KeymasterClient.create({ url: KeymasterURL });
+
+        try {
+            await keymaster.rotateVaultKey(mockVaultId);
+            throw new ExpectedExceptionError();
+        }
+        catch (error: any) {
+            expect(error.message).toBe(ServerError.message);
+        }
+    });
+});
+
 
 describe('listVaultMembers', () => {
     const mockVaultId = 'vault8';

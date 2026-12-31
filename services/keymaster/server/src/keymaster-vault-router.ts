@@ -226,7 +226,11 @@ export function createVaultRouter(options: CreateKeymasterRouterOptions): expres
      * /vaults/{id}/members/{member}:
      *   delete:
      *     summary: Remove a member from a vault.
-     *     description: Removes the specified member from the vault if the caller has permission.
+     *     description: >
+     *       Removes the specified member from the vault if the caller has permission. Earlier
+     *       versions of the vault still hold the member's copy of the vault key, so the member
+     *       can still read items added later until the owner rotates the key with
+     *       `POST /vaults/{id}/key`.
      *     parameters:
      *       - in: path
      *         name: id
@@ -267,6 +271,53 @@ export function createVaultRouter(options: CreateKeymasterRouterOptions): expres
             const vaultId = req.params.id;
             const memberId = req.params.member;
             const ok = await getKeymaster().removeVaultMember(vaultId, memberId);
+            res.json({ ok });
+        } catch (error: any) {
+            sendError(res, error);
+        }
+    });
+
+    /**
+     * @swagger
+     * /vaults/{id}/key:
+     *   post:
+     *     summary: Rotate a vault's key. (available only to vault owner)
+     *     description: >
+     *       Gives the vault a new key pair, encrypts every item, the item list and the member
+     *       list again, and gives a copy of the new key to the owner and each current member.
+     *       A member removed earlier cannot read items added after the rotation.
+     *     parameters:
+     *       - in: path
+     *         name: id
+     *         required: true
+     *         schema:
+     *           type: string
+     *         description: The DID of the vault.
+     *     responses:
+     *       200:
+     *         description: Indicates whether the vault was updated.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               properties:
+     *                 ok:
+     *                   type: boolean
+     *                   description: true if the vault was given a new key.
+     *       404:
+     *         description: Vault not found, or caller is not the vault owner.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               properties:
+     *                 error:
+     *                   type: string
+     *                   description: Error message indicating why the key could not be rotated.
+     */
+    router.post('/vaults/:id/key', async (req, res) => {
+        try {
+            const ok = await getKeymaster().rotateVaultKey(req.params.id);
             res.json({ ok });
         } catch (error: any) {
             sendError(res, error);

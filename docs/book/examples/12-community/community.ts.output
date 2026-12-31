@@ -11,4 +11,4 @@ Alice received: [
 Bob received: []
 Alice after leaving, member: false
 Alice reads in her old session: refused (members only)
-Alice reads the new vault directly: refused (Keymaster: No access to vault)
+Alice reads the vault directly: refused (Keymaster: No access to vault)

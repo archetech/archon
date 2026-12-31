@@ -2193,6 +2193,16 @@ export default class KeymasterClient implements KeymasterInterface {
         }
     }
 
+    async rotateVaultKey(vaultId: string): Promise<boolean> {
+        try {
+            const response = await this.axios.post(`${this.API}/vaults/${segment(vaultId)}/key`);
+            return response.data.ok;
+        }
+        catch (error) {
+            throwError(error);
+        }
+    }
+
     async listVaultMembers(vaultId: string): Promise<Record<string, any>> {
         try {
             const response = await this.axios.get(`${this.API}/vaults/${segment(vaultId)}/members`);

@@ -298,6 +298,32 @@ describe('removePollVoter', () => {
         expect(members[aliceDid]).toBeUndefined();
     });
 
+    it('should keep counting votes after a voter is removed', async () => {
+        await owner.createId('Bob');
+        const aliceDid = await voter.createId('Alice');
+        const carolDid = await outsider.createId('Carol');
+        const template = await owner.pollTemplate();
+        const pollDid = await owner.createPoll(template);
+
+        await owner.addPollVoter(pollDid, aliceDid);
+        await owner.addPollVoter(pollDid, carolDid);
+        await owner.updatePoll(await voter.votePoll(pollDid, 1));
+        await owner.updatePoll(await outsider.votePoll(pollDid, 2));
+
+        await owner.removePollVoter(pollDid, aliceDid);
+
+        const view = await outsider.viewPoll(pollDid);
+        expect(view.isEligible).toBe(true);
+        expect(view.hasVoted).toBe(true);
+
+        await owner.updatePoll(await outsider.votePoll(pollDid, 1));
+        await owner.updatePoll(await owner.votePoll(pollDid, 3));
+
+        const ownerView = await owner.viewPoll(pollDid);
+        expect(ownerView.ballots).toHaveLength(3);
+        await expect(voter.viewPoll(pollDid)).rejects.toThrow('Invalid parameter: pollId');
+    });
+
     it('should throw on invalid poll id', async () => {
         const bobDid = await owner.createId('Bob');
 

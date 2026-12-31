@@ -20,3 +20,7 @@ What the node stores: [
 ]
 Member keys: 2
 Alice reads after removal: refused (Keymaster: No access to vault)
+The vault has a new key: true
+Alice lists the version before her removal: [
+  "schedule.txt"
+]

@@ -206,6 +206,7 @@ Source of truth:
 - [x] `testVault`
 - [x] `addVaultMember`
 - [x] `removeVaultMember`
+- [x] `rotateVaultKey`
 - [x] `listVaultMembers`
 - [x] `addVaultItem`
 - [x] `removeVaultItem`

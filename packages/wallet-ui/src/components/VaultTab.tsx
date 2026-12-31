@@ -75,6 +75,8 @@ function VaultTab() {
                 }
                 try {
                     await keymaster.removeVaultMember(selectedVaultName, did);
+                    // A new key keeps the removed member from reading items added later.
+                    await keymaster.rotateVaultKey(selectedVaultName);
                     await refreshVault(selectedVaultName);
                 } catch (err: any) {
                     setError(err);
