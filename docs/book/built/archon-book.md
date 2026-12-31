@@ -2320,7 +2320,7 @@ An identity can receive through a mediator instead of its own node: it publishes
 
 **It needs** chapter 3, and chapter 7 for payments to a DID. Every example needs a node with Drawbridge: Lightning needs the node's Lightning service, and Cashu its mint, or another mint.
 
-**Examples:** `cashu.ts` and `cashu-to-did.ts`, run against a node, and `lightning.ts` and `l402.ts`, which the book's tests do not run, in `examples/08-payments/`.
+**Examples:** `cashu.ts` and `cashu-to-did.ts`, run against a node, and `lightning.ts` and `l402.ts`, which run against regtest Lightning in `tests/cashu-regtest` rather than in the book's tests, in `examples/08-payments/`.
 
 ## Lightning
 
@@ -2328,7 +2328,7 @@ A node's Drawbridge can offer Lightning wallets, kept by the node's Lightning se
 
 - `addLightning()` creates a wallet for the current identity on the node, and keeps its keys in the Archon wallet under the node's address: an admin key, which spends, and an invoice key, which creates invoices and checks them. The node holds the funds, so its operator can spend or lose them; keep in such a wallet only what you would leave with that operator.
 - `createLightningInvoice(amount, memo)` returns a BOLT11 invoice, `paymentRequest`, and its `paymentHash`.
-- `decodeLightningInvoice(invoice)` reads an invoice without paying it: its amount, description, network, creation and expiry times, and payment hash.
+- `decodeLightningInvoice(invoice)` reads an invoice without paying it: its amount, description, network, creation and expiry times, and payment hash. It gives `expiry` and `expires` only when the invoice states an expiry; one that does not expires an hour after it was created, as BOLT11 says.
 - `payLightningInvoice(invoice)` pays any invoice it is given, for whatever amount the invoice names. An app decodes it first and checks it.
 - `checkLightningPayment(paymentHash)` says whether a payment completed, with its preimage, which proves it.
 - `getLightningBalance()` and `getLightningPayments()` read the wallet. `removeLightning()` deletes an empty, unpublished wallet; with `force` it forgets every wallet the identity holds, whatever they hold.
@@ -2365,8 +2365,8 @@ export default async function lightning({ keymaster, newKeymaster, log }: Book) 
     if (decoded.amount !== '500 sats') {
         throw new Error(`Refusing the invoice: for ${decoded.amount}, not 500 sats`);
     }
-    if (!decoded.expires || Date.parse(decoded.expires) <= Date.now()) {
-        throw new Error('Refusing the invoice: expired, or no expiry');
+    if (expiresAt(decoded) <= Date.now()) {
+        throw new Error('Refusing the invoice: expired');
     }
     log('Pay', decoded.amount, 'for', decoded.description, '?');
     if (!await aliceAgrees(500)) {
@@ -2390,6 +2390,16 @@ export default async function lightning({ keymaster, newKeymaster, log }: Book) 
     log('Alice\'s balance:', (await alicesWallet.getLightningBalance()).balance);
 }
 
+// When an invoice expires, in milliseconds. An invoice that states no expiry
+// expires an hour after it was created (BOLT11), and `expires` is given only
+// when the invoice states one.
+function expiresAt(decoded: { created?: string, expires?: string }): number {
+    if (decoded.expires) {
+        return Date.parse(decoded.expires);
+    }
+    return decoded.created ? Date.parse(decoded.created) + 3600 * 1000 : 0;
+}
+
 // In an app, this is where the user confirms the payment.
 async function aliceAgrees(amount: number) {
     return amount <= 1000;
@@ -2398,7 +2408,7 @@ async function aliceAgrees(amount: number) {
 
 *`08-payments/lightning.ts`*
 
-This example is not run by the book's tests: the test stack runs no Lightning node, so it cannot create or pay an invoice.
+This example is not run by the book's tests: the test stack runs no Lightning node. `tests/cashu-regtest/run.sh`, which is not part of CI, runs it against regtest Lightning instead.
 
 ## L402
 
@@ -2422,6 +2432,16 @@ const pendingPayments = new Map<string, string>();
 // that proves it. The status is optional in the answer, so a payment without
 // a preimage that has not failed is still pending.
 const pending = (status: { preimage?: string, status?: string }) => !status.preimage && status.status !== 'failed';
+
+// When an invoice expires, in milliseconds. An invoice that states no expiry
+// expires an hour after it was created (BOLT11), and `expires` is given only
+// when the invoice states one.
+function expiresAt(decoded: { created?: string, expires?: string }): number {
+    if (decoded.expires) {
+        return Date.parse(decoded.expires);
+    }
+    return decoded.created ? Date.parse(decoded.created) + 3600 * 1000 : 0;
+}
 
 // Checks the payments that were still pending, and returns an Authorization
 // header for each that has succeeded since: with its macaroon, it is still a
@@ -2492,8 +2512,8 @@ export default async function l402({ keymaster, stack, log }: Book) {
         if (decoded.network !== 'bc' || decoded.amount !== `${challenge.amountSat} sats`) {
             throw new Error('The invoice does not match the price');
         }
-        if (!decoded.expires || Date.parse(decoded.expires) <= Date.now()) {
-            throw new Error('The invoice has expired or states no expiry');
+        if (expiresAt(decoded) <= Date.now()) {
+            throw new Error('The invoice has expired');
         }
         // A payment can stay pending while it finds a route, and a pending
         // payment can still succeed, so the app checks until it settles. It
@@ -2534,7 +2554,7 @@ export default async function l402({ keymaster, stack, log }: Book) {
 
 *`08-payments/l402.ts`*
 
-This example is not run by the book's tests: the test stack's Drawbridge does not charge for its API, and paying it needs Lightning or a funded mint on a node that does.
+This example is not run by the book's tests: the test stack's Drawbridge does not charge for its API. `tests/cashu-regtest/run.sh`, which is not part of CI, runs it against a regtest node whose Drawbridge does, paying once by Lightning and once with Cashu.
 
 An app charges for its own API the same way, with its own identity's wallet: for Lightning, it creates an invoice with `createLightningInvoice`, ties it to the request, and serves the request once `checkLightningPayment` says it was paid. For Cashu, it hands out a NUT-18 payment request for a mint it trusts (`PaymentRequest` from `@cashu/cashu-ts`), takes a token with the request, and redeems it with `receiveCashu` before serving it, comparing what `receiveCashu` reports received with the price. Chapter 12's paid API does this.
 

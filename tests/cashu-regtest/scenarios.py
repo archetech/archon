@@ -432,6 +432,49 @@ def pays_a_priced_call(payer_service, node_service):
     check(reclaimed["amount"] == PRICE - 1, "the agent reclaims the token the node refused")
 
 
+def book_example(*args, bank, timeout=300):
+    """Runs one of the book's Lightning examples in the cli container (book.mjs) and
+    returns what it printed and what it wrote to stderr."""
+    result = run(*COMPOSE, "exec", "-T", "-e", "ARCHON_KEYMASTER_URL=http://keymaster-ts:4226",
+                 "-e", f"BOOK_BANK={bank.name}", "cli", "node", "book.mjs", *args, timeout=timeout)
+    if result.returncode:
+        check(False, f"the example {args[0]} ran: {result.stderr[-1500:]}")
+        return None, result.stderr
+    return result.stdout, result.stderr
+
+
+def book_lightning():
+    """docs/book/examples/08-payments/lightning.ts: an invoice checked and paid, and a
+    zap to a published DID."""
+    section("the book's lightning.ts")
+    bank = lightning_wallet("keymaster-ts")
+    output, _ = book_example("lightning", bank=bank)
+    if output is None:
+        return
+    print(output, end="", flush=True)
+    check("Pay 500 sats for Seeds ?" in output, "Alice checks the invoice and agrees to pay it")
+    check("Bob was paid: true" in output, "Bob's invoice is paid")
+    # 2000 funded, less 500 for the invoice and 100 for the zap, both paid inside LNbits.
+    check("Alice's balance: 1400" in output, "Alice paid the invoice and the zap")
+
+
+def book_l402(method):
+    """docs/book/examples/08-payments/l402.ts: a request to the paywalled node, paid by
+    Lightning (the wallet has not the node's mint) or with Cashu."""
+    section(f"the book's l402.ts, paying by {method}")
+    bank = lightning_wallet("keymaster-ts")
+    output, errors = book_example("l402", PAYWALLS["keymaster-ts"], method, bank=bank)
+    if output is None:
+        return
+    print(output, end="", flush=True)
+    check(f"The node asks for {PRICE} sats by" in output, f"the node asks for {PRICE} sats")
+    check("Answer: 200" in output, "the paid request is answered")
+    # Before the example runs, book.mjs pays the mint from the Lightning wallet for
+    # Cashu, so only payCashuRequest tells the two apart.
+    by_cashu = "wallet 1: payCashuRequest" in errors
+    check(by_cashu == (method == "cashu"), f"the example paid by {method}")
+
+
 def main():
     stop_holding()
     forget_routes()
@@ -446,6 +489,9 @@ def main():
     locked_send_then_melt()
     pays_a_priced_call("keymaster-ts", "keymaster-py")
     pays_a_priced_call("keymaster-py", "keymaster-ts")
+    book_lightning()
+    book_l402("lightning")
+    book_l402("cashu")
     for service in FLAVORS:
         payee_offline(service)
 

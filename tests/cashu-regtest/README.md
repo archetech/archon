@@ -56,6 +56,30 @@ docker compose -p cashu-regtest -f tests/cashu-regtest/compose.yml exec \
     node agent.mjs http://drawbridge-paid-py:4222 <an identity with ecash>
 ```
 
+## The book's Lightning examples
+
+The book's test stack has no Lightning node and its Drawbridge does not charge, so two
+of chapter 8's examples run here instead: `docs/book/examples/08-payments/lightning.ts`
+and `l402.ts`. `book.mjs` runs one in the `cli` container, which mounts the examples,
+with the `Book` object the book's tests give an example: wallets in memory, connected
+to the open Drawbridge. A wallet on `keymaster-ts` with a funded Lightning wallet pays
+the examples' wallets what they start with.
+
+- `lightning.ts`: Alice's wallet is funded with 2,000 sats as soon as it has a Lightning
+  wallet. The scenario checks that Bob's invoice is paid and that Alice ends with 1,400
+  sats after the invoice and the zap.
+- `l402.ts`: run against `drawbridge-paid-ts`, once with a Lightning wallet only, so the
+  example pays the invoice, and once with the node's mint funded, so it pays with Cashu.
+  The scenario checks that the node asked for its price and answered the paid request.
+
+The examples refuse an invoice that is not for mainnet (`bc`), and every invoice here is
+for regtest (`bcrt`), so `book.mjs` reports a regtest invoice to them as `bc` and
+refuses any other network. LNbits creates every invoice with a CLN rune limited to 120
+uses a minute, which CLN enforces as half a second between uses, so `book.mjs` waits a
+second between the calls that create an invoice. It writes each Lightning and Cashu call
+an example makes to stderr, which names the step that failed and shows how `l402.ts`
+paid.
+
 `hold.sh` is a CLN plugin on the payee node that holds or fails incoming payments on
 demand, which is how a melt stays really `PENDING`. It records each payment it sees, so
 a scenario can wait for the payment to arrive before acting on it.

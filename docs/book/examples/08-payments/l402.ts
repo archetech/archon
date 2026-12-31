@@ -9,6 +9,16 @@ const pendingPayments = new Map<string, string>();
 // a preimage that has not failed is still pending.
 const pending = (status: { preimage?: string, status?: string }) => !status.preimage && status.status !== 'failed';
 
+// When an invoice expires, in milliseconds. An invoice that states no expiry
+// expires an hour after it was created (BOLT11), and `expires` is given only
+// when the invoice states one.
+function expiresAt(decoded: { created?: string, expires?: string }): number {
+    if (decoded.expires) {
+        return Date.parse(decoded.expires);
+    }
+    return decoded.created ? Date.parse(decoded.created) + 3600 * 1000 : 0;
+}
+
 // Checks the payments that were still pending, and returns an Authorization
 // header for each that has succeeded since: with its macaroon, it is still a
 // credential for the request it paid for. Payments that failed are dropped.
@@ -78,8 +88,8 @@ export default async function l402({ keymaster, stack, log }: Book) {
         if (decoded.network !== 'bc' || decoded.amount !== `${challenge.amountSat} sats`) {
             throw new Error('The invoice does not match the price');
         }
-        if (!decoded.expires || Date.parse(decoded.expires) <= Date.now()) {
-            throw new Error('The invoice has expired or states no expiry');
+        if (expiresAt(decoded) <= Date.now()) {
+            throw new Error('The invoice has expired');
         }
         // A payment can stay pending while it finds a route, and a pending
         // payment can still succeed, so the app checks until it settles. It
