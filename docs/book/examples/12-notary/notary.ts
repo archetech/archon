@@ -32,14 +32,17 @@ export interface Existed {
     after?: Block;
 }
 
-// Checks a document against a stamp, from the stamp's DID alone, on any node.
+// Checks a document against a stamp, from the stamp's DID alone, on the
+// checker's own node.
 // It reads the stamp's first version, the creation, so a later change to the
 // asset cannot change the time it reports.
 export async function check(gatekeeper: GatekeeperInterface, did: string, document: Buffer): Promise<Existed | null> {
-    const first = await gatekeeper.resolveDID(did, { versionSequence: 1 });
+    // `verify` checks the creation's signature again instead of relying on what
+    // the node stored.
+    const first = await gatekeeper.resolveDID(did, { versionSequence: 1, verify: true });
     const data = first.didDocumentData as { notarized?: { sha256?: unknown } } | undefined;
 
-    if (first.didDocumentRegistration?.registry !== REGISTRY || data?.notarized?.sha256 !== sha256(document)) {
+    if (first.didDocumentRegistration?.type !== 'asset' || first.didDocumentRegistration?.registry !== REGISTRY || data?.notarized?.sha256 !== sha256(document)) {
         return null;
     }
 
