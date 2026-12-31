@@ -1,1 +1,1 @@
-["02-setup/service.ts", "02-setup/service.py", "04-sign-in/herald-oidc.ts", "07-messaging/didcomm.ts", "08-payments/cashu.ts", "08-payments/cashu-to-did.ts", "10-agents/mcp.ts", "12-paid-api/paid-api.ts"]
+["02-setup/service.ts", "02-setup/service.py", "04-sign-in/herald-oidc.ts", "07-messaging/didcomm.ts", "08-payments/cashu.ts", "08-payments/cashu-to-did.ts", "10-agents/mcp.ts", "12-paid-api/paid-api.ts", "12-agent/agent.ts"]

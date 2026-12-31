@@ -1,0 +1,17 @@
+Funded: 12
+Forecast for Lisbon: 200
+Forecast for Porto: 200
+Forecast for Faro: not bought, over budget: spent 10 of 10
+The agent's record: [
+  {
+    "for": "forecast for Lisbon",
+    "amount": 5
+  },
+  {
+    "for": "forecast for Porto",
+    "amount": 5
+  }
+]
+Left in its wallet: 2
+Signing in after the revocation: 401
+Returned to the owner: 2

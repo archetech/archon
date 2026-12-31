@@ -2,11 +2,11 @@
 
 *The examples in this book were checked against Archon 0.17.0.*
 
-**At the end of this chapter** you have seven complete apps to start from, and an existing app that signs its users in through Herald without code of its own: a community that admits members with a credential, an API that charges in ecash for each call, a site that publishes on Memeplex for its users, a notary that proves a document existed by a given time, a provenance record that passes from hand to hand with an item, a folder of encrypted files shared with chosen identities, a vote that only a club's members can take part in, and Grafana.
+**At the end of this chapter** you have eight complete apps to start from, and an existing app that signs its users in through Herald without code of its own: a community that admits members with a credential, an API that charges in ecash for each call, a site that publishes on Memeplex for its users, a notary that proves a document existed by a given time, a provenance record that passes from hand to hand with an item, a folder of encrypted files shared with chosen identities, a vote that only a club's members can take part in, an AI agent that pays for an API within its owner's budget, and Grafana.
 
-**Needs:** chapters 4 to 9. The paid API needs a node with a Cashu mint, such as the test stack the book's examples run against (see [Reading the examples](README.md#reading-the-examples)).
+**Needs:** chapters 4 to 9. The paid API and the paying agent need a node with a Cashu mint, such as the test stack the book's examples run against (see [Reading the examples](README.md#reading-the-examples)).
 
-**Examples:** `community.ts` in `examples/12-community/`, `site.ts` in `examples/12-publishing/`, `notary.ts` in `examples/12-notary/`, `provenance.ts` in `examples/12-provenance/`, `file-sharing.ts` in `examples/12-file-sharing/` and `vote.ts` in `examples/12-vote/`, run in-process; `paid-api.ts` in `examples/12-paid-api/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does. Grafana needs no file: it is configured with settings, which `tests/book/grafana.test.ts` checks against Herald and against the settings Grafana 10.4 has.
+**Examples:** `community.ts` in `examples/12-community/`, `site.ts` in `examples/12-publishing/`, `notary.ts` in `examples/12-notary/`, `provenance.ts` in `examples/12-provenance/`, `file-sharing.ts` in `examples/12-file-sharing/` and `vote.ts` in `examples/12-vote/`, run in-process; `paid-api.ts` in `examples/12-paid-api/` and `agent.ts` in `examples/12-agent/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does. Grafana needs no file: it is configured with settings, which `tests/book/grafana.test.ts` checks against Herald and against the settings Grafana 10.4 has.
 
 Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates an asset (a challenge, a credential, a vault, a dmail) and `identity` or the identity's name when it acts on one (checking an answer, binding a credential, a vault's items, sending dmail, receiving ecash), so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11). Some calls still take no identity and act as the current one, such as `removeVaultMember` and `rotateVaultKey`, which the community uses to expel a member; an app that uses them on a shared service is exposed to another caller changing the current identity, which is why each app here has a wallet of its own.
 
@@ -261,6 +261,7 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { PaymentRequest, getTokenMetadata } from '@cashu/cashu-ts';
 import type Keymaster from '@didcid/keymaster';
+import type { Challenge } from '@didcid/clients/keymaster-types';
 import type { Book } from '../book.js';
 
 // An API that charges for each call in ecash from its node's mint:
@@ -276,7 +277,9 @@ import type { Book } from '../book.js';
 const NAME = 'Forecast API';
 const PRICE = 5;
 
-export async function startApi(keymaster: Keymaster) {
+// An API that serves only callers who hold certain credentials names them in
+// `credentials`, and its challenge asks for them.
+export async function startApi(keymaster: Keymaster, credentials?: Challenge['credentials']) {
     await keymaster.createId(NAME);
     const { url: mint } = await keymaster.addCashu(NAME);
 
@@ -301,7 +304,7 @@ export async function startApi(keymaster: Keymaster) {
 
     app.get('/challenge', async (_req, res) => {
         // A challenge is valid for an hour, as long as the API waits for it.
-        const challenge = await keymaster.createChallenge({}, { controller: NAME, validUntil: new Date(Date.now() + LIFETIME).toISOString() });
+        const challenge = await keymaster.createChallenge(credentials ? { credentials } : {}, { controller: NAME, validUntil: new Date(Date.now() + LIFETIME).toISOString() });
         prune();
         asked.set(challenge, Date.now() + LIFETIME);
         res.json({ challenge });
@@ -314,10 +317,23 @@ export async function startApi(keymaster: Keymaster) {
             return;
         }
         const verified = await keymaster.verifyResponse(response, { identity: NAME, retries: 10 });
-        // A challenge of this API, answered once.
+        // A challenge of this API, answered once, with the credentials it asks
+        // for, if any, valid and not revoked.
         const pending = asked.get(verified.challenge);
         if (!verified.match || !verified.responder || pending === undefined || pending <= Date.now() || !asked.delete(verified.challenge)) {
             res.status(401).json({ error: 'not an answer to a challenge of this API' });
+            return;
+        }
+        // verifyResponse does not check a credential's dates or subject, so
+        // the API checks that each one presented is for the responder and in
+        // force now (chapter 5).
+        const now = new Date();
+        const presented = (verified.vps ?? []) as { validFrom?: string, validUntil?: string, credentialSubject?: { id?: string } }[];
+        const inForce = presented.every(vc => vc.credentialSubject?.id === verified.responder &&
+            (!vc.validFrom || new Date(vc.validFrom) <= now) &&
+            (!vc.validUntil || new Date(vc.validUntil) > now));
+        if (credentials && !inForce) {
+            res.status(401).json({ error: 'a credential presented is not for this identity or not in force' });
             return;
         }
         const token = randomBytes(32).toString('base64url');
@@ -467,7 +483,7 @@ export default async function paidApi({ keymaster, newKeymaster, log }: Book) {
 
 // The stack's mint pays its own invoices; on a real node the user pays the
 // quote's invoice from a Lightning wallet.
-async function fund(wallet: Keymaster, amount: number) {
+export async function fund(wallet: Keymaster, amount: number) {
     const quote = await wallet.createCashuMintQuote(amount);
     for (let attempt = 1; ; attempt++) {
         try {
@@ -1397,3 +1413,163 @@ What the poll keeps private, and from whom, decides what kind of election it can
 So a poll suits a vote where the members trust the organiser with both their votes and the count, such as a club choosing a date or a chair. Where they do not, the organiser can publish with `{ reveal: true }`, so that each voter can check their own vote in the result, at the cost of every member seeing who voted how; an election that needs votes secret from everyone, and a count anyone can check, needs a protocol built for that, which polls are not.
 
 The example keeps the vote in memory. A production organiser stores the poll's DID, records ballots from its notices as they arrive, and publishes once the vote is final.
+
+## An agent that pays for an API
+
+An AI agent that buys what it needs pays from a wallet of its own, never from its owner's (chapter 10). Here the agent buys forecasts from the paid API above, which serves only agents whose operator it knows: it is started with the credentials it requires, so its challenge asks for a credential of the owner's schema issued by the owner, and `verifyResponse` matches only when the agent presents one that is valid and not revoked. The agent signs in by answering that challenge with its own key, as in chapter 10, and pays each call with `payCashuRequest`. Paying a node's own API by L402 works the same way, through chapter 8's `l402.ts`; the test stack's Drawbridge does not charge, so this example pays an app's API in ecash instead.
+
+The agent checks each payment against its budget before it pays, and counts the payment as spent before anything is awaited, so two payments made at once cannot both fit in what is left. A payment that fails stays counted, because the wallet can fail after setting the ecash aside, and that ecash is not spendable until it is reclaimed. It also refuses a request for more than it pays for one call, and gives `payCashuRequest` that amount as `max`.
+
+```ts
+import type Keymaster from '@didcid/keymaster';
+import type { Book } from '../book.js';
+import { fund, startApi } from '../12-paid-api/paid-api.js';
+
+// An AI agent that pays for an API in ecash from a wallet of its own, within
+// a budget its owner set. The owner states in a credential that it stands
+// behind the agent, and the API serves only agents that present one.
+export class PayingAgent {
+    private spent = 0;
+    // What the agent paid, as the agent records it.
+    readonly spends: { for: string, amount: number }[] = [];
+
+    constructor(
+        private readonly wallet: Keymaster,
+        private readonly budget: number,
+        private readonly perCall: number,
+    ) {}
+
+    // Pays a Cashu payment request if it fits the budget, and returns the
+    // token to hand to whoever asked.
+    async pay(request: string, purpose: string): Promise<string> {
+        const { amount } = await this.wallet.decodeCashuRequest(request);
+        if (amount > this.perCall) {
+            throw new Error(`asks for ${amount} sats, more than ${this.perCall} a call`);
+        }
+        if (this.spent + amount > this.budget) {
+            throw new Error(`over budget: spent ${this.spent} of ${this.budget}`);
+        }
+        // Claimed before anything is awaited, so two payments made at once
+        // cannot both fit in what is left of the budget.
+        // A payment that fails stays counted: the wallet can fail after it
+        // has set the ecash aside, and until it is reclaimed that ecash is
+        // not the agent's to spend.
+        this.spent += amount;
+        const paid = await this.wallet.payCashuRequest(request, { max: amount });
+        this.spends.push({ for: purpose, amount });
+        return paid.token;
+    }
+}
+
+export default async function payingAgent({ keymaster, newKeymaster, log }: Book) {
+    // The owner, a person or an organization with a wallet of its own.
+    const ownersWallet = keymaster;
+    const owner = await ownersWallet.createId('Example Labs');
+    await ownersWallet.addCashu();
+
+    // The agent's identity and ecash are in the agent's own wallet.
+    const agentsWallet = await newKeymaster();
+    const agent = await agentsWallet.createId('Shopping agent');
+    await agentsWallet.addCashu();
+
+    // The owner says, in a credential to the agent's DID, that it operates
+    // the agent.
+    const schema = await ownersWallet.createSchema({
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        type: 'object',
+        properties: { operatedBy: { type: 'string' } },
+        required: ['operatedBy'],
+    });
+    const credential = await ownersWallet.issueCredential(
+        await ownersWallet.bindCredential(agent, { schema, claims: { operatedBy: 'Example Labs' } }),
+    );
+    await agentsWallet.acceptCredential(credential);
+
+    // The paid API of this chapter, serving only agents whose operator is
+    // Example Labs.
+    const api = await startApi(await newKeymaster(), [{ schema, issuers: [owner] }]);
+    try {
+        const post = (path: string, body: object, headers: Record<string, string> = {}) => fetch(`${api.base}${path}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', ...headers },
+            body: JSON.stringify(body),
+        });
+        const signIn = async () => {
+            const { challenge } = await (await fetch(`${api.base}/challenge`)).json();
+            return post('/session', { response: await agentsWallet.createResponse(challenge) });
+        };
+
+        // The owner gives the agent 12 sats, the most it may lose to the agent,
+        // and sets a budget of 10 sats, at most 5 a call, in the agent's
+        // configuration.
+        await fund(ownersWallet, 12);
+        const funding = await ownersWallet.sendCashu(12);
+        log('Funded:', (await agentsWallet.receiveCashu(funding.token)).amount);
+        const shopper = new PayingAgent(agentsWallet, 10, 5);
+
+        // The agent signs in, presenting the owner's credential.
+        const { token } = await (await signIn()).json();
+        const auth = { authorization: `Bearer ${token}` };
+
+        // It buys forecasts until its budget stops it.
+        for (const place of ['Lisbon', 'Porto', 'Faro']) {
+            const asked = await post('/forecast', { place }, auth);
+            const { request } = await asked.json();
+            try {
+                const paid = await post('/forecast', { place }, { ...auth, 'x-cashu': await shopper.pay(request, `forecast for ${place}`) });
+                log(`Forecast for ${place}:`, paid.status);
+            }
+            catch (error) {
+                log(`Forecast for ${place}: not bought,`, (error as Error).message);
+            }
+        }
+
+        // What the owner can read afterwards: the agent's own record, and what
+        // is left in its wallet.
+        log('The agent\'s record:', shopper.spends);
+        log('Left in its wallet:', (await agentsWallet.getCashuBalance()).spendable);
+
+        // The owner stops the agent: it revokes the credential, so the API no
+        // longer signs the agent in, and the agent sends back what is left.
+        await ownersWallet.revokeCredential(credential);
+        log('Signing in after the revocation:', (await signIn()).status);
+        const left = await agentsWallet.sendCashu((await agentsWallet.getCashuBalance()).spendable);
+        log('Returned to the owner:', (await ownersWallet.receiveCashu(left.token)).amount);
+    }
+    finally {
+        api.close();
+    }
+}
+```
+
+*`12-agent/agent.ts`*
+
+Output:
+
+```text
+Funded: 12
+Forecast for Lisbon: 200
+Forecast for Porto: 200
+Forecast for Faro: not bought, over budget: spent 10 of 10
+The agent's record: [
+  {
+    "for": "forecast for Lisbon",
+    "amount": 5
+  },
+  {
+    "for": "forecast for Porto",
+    "amount": 5
+  }
+]
+Left in its wallet: 2
+Signing in after the revocation: 401
+Returned to the owner: 2
+```
+
+The budget is in the agent's configuration, and the agent enforces it, so it holds only as far as the agent's own software does what it should. The limit the owner can rely on is the amount it gives the agent: the agent cannot spend ecash it does not hold. So the owner funds the agent with no more than it is willing to lose, and tops it up as needed. A spending limit could also be a claim in the owner's credential, but that is still a statement that only the agent, or a service that chooses to read it, enforces.
+
+What the owner sees afterwards is the agent's word: its record of what it paid for, and what is left in its wallet. The two agree with what the owner gave it, but neither shows that the forecasts were bought; only the API's own records would, and this API keeps none.
+
+To stop the agent, the owner revokes the credential, and the API refuses to sign the agent in again. A session the agent started before the revocation lasts until it expires, an hour in this API, unless the API checks the credential again at each call. The owner cannot take ecash out of the agent's wallet, since it is the agent's; the agent sends back what is left when told to, and what the owner put at risk is only what it gave.
+
+The example keeps the budget and the record in memory, so a restart forgets what was spent. An agent that keeps running stores them, so that a restart does not give it its whole budget again.
