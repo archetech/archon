@@ -4,7 +4,7 @@
 
 **It needs** chapter 3. The examples are given Keymasters on one node, one for each party.
 
-**Examples:** `members-only.ts`, `poll.ts` and `file.ts`, all run in-process, in `examples/06-shared-data/`.
+**Examples:** `members-only.ts`, `poll.ts` and `file.ts`, all run in-process, in `examples/06-shared-data/`. `members-only.py` is `members-only.ts` in Python, run against a node.
 
 ## What is public
 
@@ -27,6 +27,10 @@ What the node, and anyone reading the vault's DID, can see: the vault's public k
 `removeVaultMember` takes the member off the member list and takes their copy of the key out of the vault's current version. It does not change the vault's key, and earlier versions of the vault still hold the copy, so a former member who reads an earlier version can still decrypt items added afterwards. `rotateVaultKey(vault)` closes that: it gives the vault a new key pair, encrypts every item, the item list and the member list again to the new public key, stores each item's ciphertext again, and gives a copy of the new private key to the owner and each current member, all in one new version of the vault. A former member can then read what the vault held up to the rotation, and nothing added after it. A rotation stores every item again, so an app that removes several members at once rotates once, after the last removal. The wallets rotate after each Remove, and `removePollVoter` rotates the poll's key itself.
 
 <!-- example: 06-shared-data/members-only.ts -->
+
+In Python:
+
+<!-- example: 06-shared-data/members-only.py -->
 
 ## Encrypting for one identity
 

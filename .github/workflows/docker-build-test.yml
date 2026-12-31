@@ -87,8 +87,8 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install the Python Keymaster client for the book's examples
-        run: python -m pip install ./python/keymaster_sdk
+      - name: Install the Python Keymaster library and client for the book's examples
+        run: python -m pip install ./python/keymaster ./python/keymaster_sdk
 
       # After the CLI tests, so that they run on the stack as start-node-ci
       # left it.

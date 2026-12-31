@@ -6,7 +6,7 @@
 
 **It needs** a Keymaster with a wallet, connected to a node. Chapter 2 explains how to get one; the examples here are given one.
 
-**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts`, `nostr.ts` and `find-and-follow.ts`, all in `examples/03-identity/`.
+**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts`, `nostr.ts` and `find-and-follow.ts`, all in `examples/03-identity/`. `create-and-resolve.py` is `create-and-resolve.ts` in Python, run against a node.
 
 ## Creating an identity
 
@@ -108,6 +108,96 @@ Registration: {
   "version": 1,
   "type": "agent",
   "registry": "hyperswarm"
+}
+Version 1 confirmed: true
+Version 2 data: {
+  "name": "Alice",
+  "topics": [
+    "gardening"
+  ]
+}
+Version 1 data: {}
+At <time 1> the version was 1
+```
+
+In Python:
+
+```py
+from book import Book, run
+
+
+async def create_and_resolve(book: Book) -> None:
+    keymaster, log = book.keymaster, book.log
+
+    # Without a registry, the identity is created on the Keymaster's default
+    # registry, which this Keymaster was given as default_registry.
+    did = await keymaster.create_id("Alice")
+    log("Created", did)
+
+    doc = await keymaster.resolve_did(did)
+    log("Document:", doc["didDocument"])
+    log("Registration:", doc["didDocumentRegistration"])
+    metadata = doc["didDocumentMetadata"]
+    log("Version", metadata["versionSequence"], "confirmed:", metadata["confirmed"])
+
+    # Public data is stored on the DID itself. merge_data keeps what is
+    # already there and adds the members given.
+    await keymaster.merge_data(did, {"name": "Alice", "topics": ["gardening"]})
+
+    updated = await keymaster.resolve_did(did)
+    log("Version", updated["didDocumentMetadata"]["versionSequence"], "data:", updated["didDocumentData"])
+
+    # An earlier version is still there to read.
+    first = await keymaster.resolve_did(did, {"versionSequence": 1})
+    log("Version 1 data:", first["didDocumentData"])
+
+    # And so is the version that was current at a given time.
+    created = first["didDocumentMetadata"]["created"]
+    at_creation = await keymaster.resolve_did(did, {"versionTime": created})
+    log("At", created, "the version was", at_creation["didDocumentMetadata"]["versionSequence"])
+
+
+run(create_and_resolve)
+```
+
+*`03-identity/create-and-resolve.py`*
+
+Output:
+
+```text
+Created did:cid:…1
+Document: {
+  "@context": [
+    "https://www.w3.org/ns/did/v1"
+  ],
+  "id": "did:cid:…1",
+  "verificationMethod": [
+    {
+      "id": "#key-1",
+      "controller": "did:cid:…1",
+      "type": "EcdsaSecp256k1VerificationKey2019",
+      "publicKeyJwk": {
+        "kty": "EC",
+        "crv": "secp256k1",
+        "x": "<key 1>",
+        "y": "<key 2>"
+      }
+    }
+  ],
+  "authentication": [
+    "#key-1"
+  ],
+  "assertionMethod": [
+    "#key-1"
+  ],
+  "capabilityInvocation": [
+    "#key-1"
+  ]
+}
+Registration: {
+  "version": 1,
+  "type": "agent",
+  "registry": "local"
 }
 Version 1 confirmed: true
 Version 2 data: {

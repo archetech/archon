@@ -19,7 +19,9 @@ import type { Stack } from '../../docs/book/examples/book.js';
 // Cashu mint, and create their identities on `local`, the stack's only
 // registry. A Python example is run
 // with BOOK_PYTHON (python3 by default), which must be able to import
-// keymaster_sdk, and what it prints is its output.
+// keymaster_sdk and keymaster (archon-keymaster), and what it prints is its
+// output. Its Keymasters reach the node through the same Drawbridge, from
+// examples/book.py, which it imports.
 
 const gatekeeperUrl = process.env.ARCHON_BOOK_GATEKEEPER_URL || 'http://localhost:4224';
 const drawbridge = process.env.ARCHON_BOOK_DRAWBRIDGE_URL || 'http://localhost:4222';
@@ -73,7 +75,14 @@ it('has stack examples to run', () => {
 });
 
 async function runPython(example: string): Promise<string> {
-    const { stdout } = await promisify(execFile)(process.env.BOOK_PYTHON || 'python3', [path.join(EXAMPLES, example)], { env: process.env });
+    const env = {
+        ...process.env,
+        ARCHON_GATEKEEPER_URL: drawbridge,
+        ARCHON_DEFAULT_REGISTRY: 'local',
+        ARCHON_PASSPHRASE: 'book example passphrase',
+        PYTHONPATH: EXAMPLES,
+    };
+    const { stdout } = await promisify(execFile)(process.env.BOOK_PYTHON || 'python3', [path.join(EXAMPLES, example)], { env });
     return placeholders(stdout);
 }
 

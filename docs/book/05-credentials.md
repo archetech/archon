@@ -4,7 +4,7 @@
 
 **It needs** chapters 3 and 4: a credential is presented by answering a challenge. The examples are given Keymasters on one node, one for each party.
 
-**Examples:** `issue-and-verify.ts`, `revoke.ts`, `past-time.ts` and `schema-versions.ts`, all run in-process, in `examples/05-credentials/`.
+**Examples:** `issue-and-verify.ts`, `revoke.ts`, `past-time.ts` and `schema-versions.ts`, all run in-process, in `examples/05-credentials/`. `issue-and-verify.py` is `issue-and-verify.ts` in Python, run against a node.
 
 ## Three parties
 
@@ -31,6 +31,10 @@ The holder's wallet takes the credential with `acceptCredential(did)`, which ref
 A holder can also list a credential on their own DID with `publishCredential(did)`, so that anyone resolving the DID sees it. Without `{ reveal: true }` the claims are left out, but the rest of the credential, including its issuer and schema, is public. That entry keeps the original proof, which was made over the claims, so it no longer verifies: it is a public listing of the subject, issuer and schema, not a credential anyone can check. A verifier who needs proof asks for the credential with a challenge. `unpublishCredential(did)` takes it off again.
 
 <!-- example: 05-credentials/issue-and-verify.ts -->
+
+In Python:
+
+<!-- example: 05-credentials/issue-and-verify.py -->
 
 ## Asking for credentials
 

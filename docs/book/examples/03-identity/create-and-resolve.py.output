@@ -1,0 +1,43 @@
+Created did:cid:…1
+Document: {
+  "@context": [
+    "https://www.w3.org/ns/did/v1"
+  ],
+  "id": "did:cid:…1",
+  "verificationMethod": [
+    {
+      "id": "#key-1",
+      "controller": "did:cid:…1",
+      "type": "EcdsaSecp256k1VerificationKey2019",
+      "publicKeyJwk": {
+        "kty": "EC",
+        "crv": "secp256k1",
+        "x": "<key 1>",
+        "y": "<key 2>"
+      }
+    }
+  ],
+  "authentication": [
+    "#key-1"
+  ],
+  "assertionMethod": [
+    "#key-1"
+  ],
+  "capabilityInvocation": [
+    "#key-1"
+  ]
+}
+Registration: {
+  "version": 1,
+  "type": "agent",
+  "registry": "local"
+}
+Version 1 confirmed: true
+Version 2 data: {
+  "name": "Alice",
+  "topics": [
+    "gardening"
+  ]
+}
+Version 1 data: {}
+At <time 1> the version was 1

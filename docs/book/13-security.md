@@ -4,7 +4,7 @@
 
 **It needs** chapters 1 to 9. It collects what they say about security in one place and adds no new calls.
 
-**Examples:** `claims.ts`, run in-process, in `examples/13-security/`.
+**Examples:** `claims.ts`, run in-process, in `examples/13-security/`. `claims.py` is `claims.ts` in Python, run against a node.
 
 ## What anyone can do
 
@@ -28,6 +28,10 @@ A DID's controller can still sign two competing updates. Nodes choose between th
 The example shows three of these. Mallory writes Alice's name on her own DID, lists Alice in a group of hers, and answers an app's challenge and transfers the response to Alice. None of it is Alice's doing, and none of it makes Alice the one who answered.
 
 <!-- example: 13-security/claims.ts -->
+
+In Python:
+
+<!-- example: 13-security/claims.py -->
 
 ## What an app must get right
 

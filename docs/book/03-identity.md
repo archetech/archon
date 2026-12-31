@@ -4,7 +4,7 @@
 
 **It needs** a Keymaster with a wallet, connected to a node. Chapter 2 explains how to get one; the examples here are given one.
 
-**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts`, `nostr.ts` and `find-and-follow.ts`, all in `examples/03-identity/`.
+**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts`, `nostr.ts` and `find-and-follow.ts`, all in `examples/03-identity/`. `create-and-resolve.py` is `create-and-resolve.ts` in Python, run against a node.
 
 ## Creating an identity
 
@@ -37,6 +37,10 @@ Every version of the history the node has accepted stays readable. A version tha
 - `confirm: true`: the latest confirmed version.
 
 <!-- example: 03-identity/create-and-resolve.ts -->
+
+In Python:
+
+<!-- example: 03-identity/create-and-resolve.py -->
 
 ## Public data
 

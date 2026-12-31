@@ -1,0 +1,29 @@
+Alice files it as: [
+  "draft"
+]
+Alice files it as: [
+  "sent"
+]
+Anyone can read the notice: {
+  "notice": {
+    "to": [
+      "did:cid:…1"
+    ],
+    "dids": [
+      "did:cid:…2"
+    ]
+  }
+}
+Bob files it as: [
+  "inbox",
+  "unread"
+]
+From Alice: true
+Bob reads: Seed swap - Are you bringing the tomato seeds on Saturday?
+Attachment: tomatoes, beans, kale
+Carol cannot read it: No access to vault
+Alice files the reply as: [
+  "inbox",
+  "unread"
+]
+It answers her message: true

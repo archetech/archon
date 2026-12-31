@@ -4,7 +4,7 @@
 
 **It needs** chapters 3 and 6: a dmail is a vault. The DIDComm example needs a node that runs the DIDComm relay behind its Drawbridge.
 
-**Examples:** `dmail.ts`, run in-process, and `didcomm.ts`, run against a node, in `examples/07-messaging/`.
+**Examples:** `dmail.ts`, run in-process, and `didcomm.ts`, run against a node, in `examples/07-messaging/`. `dmail.py` is `dmail.ts` in Python, run against a node.
 
 ## Dmail
 
@@ -31,6 +31,10 @@ A notice reaches the recipient only if the recipient's node has it. A notice on 
 - What is public: the dmail's DID and its controller, which is the sender; when each version was made; how many identities hold the key; the notice, which names the recipients and the dmail. So anyone who can read the node can see who wrote to whom, and when.
 
 <!-- example: 07-messaging/dmail.ts -->
+
+In Python:
+
+<!-- example: 07-messaging/dmail.py -->
 
 ## DIDComm
 
