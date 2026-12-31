@@ -1,0 +1,278 @@
+import type Keymaster from '@didcid/keymaster';
+import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
+import type { Book } from '../book.js';
+
+// How the exchange is paid. A real exchange takes ecash with receiveCashu or
+// a Lightning payment (chapter 8), as the paid API does; the example passes
+// in a ledger so that it runs without a mint.
+export interface Payments {
+    // Takes the amount from the buyer, or throws and takes nothing.
+    take(from: string, amount: number): Promise<void>;
+}
+
+export interface Listing {
+    item: string;
+    seller: string;
+    price: number;
+    adultsOnly: boolean;
+}
+
+const NAME = 'Exchange';
+const LIFETIME = 10 * 60 * 1000;
+const AGE_REFUSED = 'this item is for adults: show a credential that you are over 18';
+
+// An exchange that holds what it sells. A seller transfers an item, an asset,
+// to the exchange and then lists it; the exchange transfers it to whoever
+// buys it, or back to the seller who withdraws it. Only an asset's controller
+// can transfer it, so holding the items is what lets the exchange deliver one
+// once it has been paid, without waiting on the seller.
+export class Exchange {
+    private readonly listings = new Map<string, Listing>();
+    // Challenges this exchange gave out and has not seen answered, with
+    // whether each asks for an age credential.
+    private readonly asked = new Map<string, { expires: number, ofAge: boolean }>();
+    // Items paid for and not yet delivered, with their buyers.
+    readonly owed = new Map<string, string>();
+    // What the exchange owes each seller for what it sold.
+    readonly payouts = new Map<string, number>();
+
+    private constructor(
+        private readonly keymaster: Keymaster,
+        private readonly gatekeeper: GatekeeperInterface,
+        private readonly payments: Payments,
+        // The credential that proves a buyer's age: its schema, and the
+        // issuers whose word the exchange takes for it.
+        private readonly age: { schema: string, issuers: string[] },
+        readonly did: string,
+    ) {}
+
+    static async create(keymaster: Keymaster, gatekeeper: GatekeeperInterface, payments: Payments, age: { schema: string, issuers: string[] }): Promise<Exchange> {
+        return new Exchange(keymaster, gatekeeper, payments, age, await keymaster.createId(NAME));
+    }
+
+    list(): Listing[] {
+        return [...this.listings.values()];
+    }
+
+    // A challenge to answer before listing, withdrawing or buying. One for
+    // an item for adults asks for a credential of the age schema from an
+    // issuer the exchange trusts.
+    async challenge(ofAge = false): Promise<string> {
+        const expires = Date.now() + LIFETIME;
+        const challenge = await this.keymaster.createChallenge(
+            ofAge ? { credentials: [{ schema: this.age.schema, issuers: this.age.issuers }] } : {},
+            { controller: NAME, validUntil: new Date(expires).toISOString() });
+        this.asked.set(challenge, { expires, ofAge });
+        return challenge;
+    }
+
+    // Checks an answer to one of this exchange's challenges, once, and
+    // returns who answered and the credentials they presented.
+    private async answer(response: string): Promise<{ responder: string, ofAge: boolean, vps: unknown[] }> {
+        const verified = await this.keymaster.verifyResponse(response, { identity: NAME });
+        const asked = this.asked.get(verified.challenge);
+        if (!verified.responder || !asked || asked.expires <= Date.now() || !this.asked.delete(verified.challenge)) {
+            throw new Error('not an answer to a challenge of this exchange');
+        }
+        if (!verified.match) {
+            throw new Error(asked.ofAge ? AGE_REFUSED : 'the answer does not meet the challenge');
+        }
+        return { responder: verified.responder, ofAge: asked.ofAge, vps: verified.vps ?? [] };
+    }
+
+    // Who transferred an item to the exchange: the controller of the version
+    // before the item's latest, which signed the transfer. Null unless the
+    // exchange holds the item and received it in its latest version.
+    private async sellerOf(item: string): Promise<string | null> {
+        const [versions] = await this.gatekeeper.resolveVersions([item]);
+        const latest = versions.at(-1);
+        const before = versions.at(-2);
+        if (latest?.didDocumentRegistration?.type !== 'asset' || latest.didDocument?.controller !== this.did) {
+            return null;
+        }
+        return before?.didDocument?.controller ?? null;
+    }
+
+    // The seller has transferred the item to the exchange and lists it, with
+    // an answer that shows they are the one who transferred it.
+    async offer(item: string, price: number, adultsOnly: boolean, response: string): Promise<void> {
+        const { responder } = await this.answer(response);
+        const seller = await this.sellerOf(item);
+        if (!seller || seller !== responder) {
+            throw new Error('the exchange does not hold this item for you');
+        }
+        if (this.listings.has(item)) {
+            throw new Error('already listed');
+        }
+        this.listings.set(item, { item, seller, price, adultsOnly });
+    }
+
+    // The seller takes an item back before it is sold.
+    async withdraw(item: string, response: string): Promise<void> {
+        const { responder } = await this.answer(response);
+        const listing = this.listings.get(item);
+        if (!listing || listing.seller !== responder) {
+            throw new Error('not your listing');
+        }
+        this.listings.delete(item);
+        await this.keymaster.transferAsset(item, listing.seller);
+    }
+
+    // Sells an item to whoever answered the challenge. verifyResponse checks
+    // that a credential matches the schema and an issuer asked for and is not
+    // revoked, but not its dates or what it says, so the exchange checks
+    // those itself (chapter 5).
+    async buy(item: string, response: string): Promise<void> {
+        const { responder, ofAge, vps } = await this.answer(response);
+        const listing = this.listings.get(item);
+        if (!listing) {
+            throw new Error('not for sale');
+        }
+        if (listing.adultsOnly) {
+            const now = new Date();
+            const shown = vps as { validFrom?: string, validUntil?: string, credentialSubject?: { id?: string, over18?: unknown } }[];
+            const adult = ofAge && shown.some(vc => vc.credentialSubject?.id === responder &&
+                vc.credentialSubject.over18 === true &&
+                (!vc.validFrom || new Date(vc.validFrom) <= now) &&
+                (!vc.validUntil || new Date(vc.validUntil) > now));
+            if (!adult) {
+                throw new Error(AGE_REFUSED);
+            }
+        }
+
+        // The listing is taken off before anything is awaited, so two buyers
+        // at once cannot both pay for it. If payment fails, it goes back.
+        if (this.listings.get(item) !== listing) {
+            throw new Error('not for sale');
+        }
+        this.listings.delete(item);
+        try {
+            await this.payments.take(responder, listing.price);
+        } catch (error) {
+            this.listings.set(item, listing);
+            throw error;
+        }
+
+        // Paid: the item is owed to the buyer from now on, and the seller is
+        // owed the price.
+        this.owed.set(item, responder);
+        this.payouts.set(listing.seller, (this.payouts.get(listing.seller) ?? 0) + listing.price);
+        await this.deliver(item);
+    }
+
+    // Transfers an item that was paid for. Nobody else can move it while the
+    // exchange holds it, so a transfer that fails is tried again, and a
+    // second try after a transfer that did happen changes nothing:
+    // transferAsset returns true when the asset already has that controller.
+    async deliver(item: string): Promise<void> {
+        const buyer = this.owed.get(item);
+        if (buyer && await this.keymaster.transferAsset(item, buyer)) {
+            this.owed.delete(item);
+        }
+    }
+}
+
+export default async function exchange({ keymaster, newKeymaster, gatekeeper, log }: Book) {
+    // An issuer that checks people's age, for example from an identity
+    // document, and issues a credential saying only that they are over 18.
+    const issuersWallet = await newKeymaster();
+    const issuer = await issuersWallet.createId('Age Check');
+    const schema = await issuersWallet.createSchema({
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        type: 'object',
+        properties: { over18: { type: 'boolean' } },
+        required: ['over18'],
+    });
+
+    // The exchange is paid from a ledger in this run.
+    const balances = new Map<string, number>();
+    const payments: Payments = {
+        async take(from, amount) {
+            const balance = balances.get(from) ?? 0;
+            if (balance < amount) {
+                throw new Error('not enough funds');
+            }
+            balances.set(from, balance - amount);
+        },
+    };
+    const market = await Exchange.create(keymaster, gatekeeper, payments, { schema, issuers: [issuer] });
+
+    const carolsWallet = await newKeymaster();
+    const carol = await carolsWallet.createId('Carol');
+    const alicesWallet = await newKeymaster();
+    const alice = await alicesWallet.createId('Alice');
+    const bobsWallet = await newKeymaster();
+    const bob = await bobsWallet.createId('Bob');
+    balances.set(alice, 100);
+    balances.set(bob, 100);
+    const names = new Map([[carol, 'Carol'], [alice, 'Alice'], [bob, 'Bob'], [market.did, 'Exchange']]);
+
+    // Carol makes two items, transfers them to the exchange and lists them.
+    const print = await carolsWallet.createAsset({ item: 'Print of "Harbour at dawn", 1 of 10' }, { controller: 'Carol' });
+    const wine = await carolsWallet.createAsset({ item: 'Voucher for a case of wine' }, { controller: 'Carol' });
+    for (const [item, price, adultsOnly] of [[print, 40, false], [wine, 60, true]] as const) {
+        await carolsWallet.transferAsset(item, market.did);
+        await market.offer(item, price, adultsOnly, await carolsWallet.createResponse(await market.challenge()));
+    }
+    log('Listed:', market.list().map(({ price, adultsOnly }) => ({ price, adultsOnly })));
+
+    // Alice buys the print. It is hers now, and Carol is owed its price.
+    await market.buy(print, await alicesWallet.createResponse(await market.challenge()));
+    log('The print is held by:', names.get((await gatekeeper.resolveDID(print)).didDocument?.controller ?? ''));
+
+    // Its history shows each controller: Carol made it, the exchange held
+    // it, Alice holds it.
+    const [versions] = await gatekeeper.resolveVersions([print]);
+    log('Held by, version by version:', versions.map(version => names.get(version.didDocument?.controller ?? '')));
+
+    // Bob has no age credential, so he cannot buy the wine.
+    const buyWine = async (wallet: Keymaster) => {
+        try {
+            await market.buy(wine, await wallet.createResponse(await market.challenge(true)));
+            return 'bought';
+        } catch (error) {
+            return (error as Error).message;
+        }
+    };
+    log('Bob buys the wine:', await buyWine(bobsWallet));
+
+    // The issuer checked Bob's age, but his credential is valid only from
+    // next week. verifyResponse matches it; the exchange's own date check
+    // refuses it.
+    const nextWeek = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    await bobsWallet.acceptCredential(await issuersWallet.issueCredential(
+        await issuersWallet.bindCredential(bob, { schema, claims: { over18: true }, validFrom: nextWeek })));
+    log('Bob buys the wine with a credential not yet valid:', await buyWine(bobsWallet));
+
+    // Alice holds a credential in force and buys it. The exchange learns only
+    // what the credential says: that the issuer found her over 18.
+    await alicesWallet.acceptCredential(await issuersWallet.issueCredential(
+        await issuersWallet.bindCredential(alice, { schema, claims: { over18: true } })));
+    const [held] = await alicesWallet.listCredentials();
+    log('What her credential says:', (await alicesWallet.getCredential(held))?.credentialSubject);
+    log('Alice buys the wine:', await buyWine(alicesWallet));
+    log('The wine is held by:', names.get((await gatekeeper.resolveDID(wine)).didDocument?.controller ?? ''));
+
+    // Alice has spent her 100. A buyer who cannot pay gets nothing, and the
+    // item goes back on sale.
+    const vase = await carolsWallet.createAsset({ item: 'Glazed vase' }, { controller: 'Carol' });
+    await carolsWallet.transferAsset(vase, market.did);
+    // Someone who did not transfer an item cannot list it.
+    try {
+        await market.offer(vase, 1, false, await bobsWallet.createResponse(await market.challenge()));
+    } catch (error) {
+        log('Bob lists the vase:', (error as Error).message);
+    }
+    await market.offer(vase, 30, false, await carolsWallet.createResponse(await market.challenge()));
+    try {
+        await market.buy(vase, await alicesWallet.createResponse(await market.challenge()));
+    } catch (error) {
+        log('Alice buys the vase:', (error as Error).message, '- still listed:', market.list().some(listing => listing.item === vase));
+    }
+
+    // Carol withdraws the vase, and the exchange gives it back.
+    await market.withdraw(vase, await carolsWallet.createResponse(await market.challenge()));
+    log('The vase is held by:', names.get((await gatekeeper.resolveDID(vase)).didDocument?.controller ?? ''));
+
+    log('Owed to Carol:', market.payouts.get(carol), 'items owed to buyers:', market.owed.size);
+}
