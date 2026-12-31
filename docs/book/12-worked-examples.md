@@ -1,10 +1,10 @@
 # 12. Worked examples
 
-**At the end of this chapter** you have three complete apps to start from: a community that admits members with a credential, an API that charges in ecash for each call, and a site that publishes on Memeplex for its users.
+**At the end of this chapter** you have four complete apps to start from: a community that admits members with a credential, an API that charges in ecash for each call, a site that publishes on Memeplex for its users, and a notary that proves a document existed by a given time.
 
 **Needs:** chapters 4 to 9. The paid API needs a node with a Cashu mint, such as the test stack the book's examples run against (see [Reading the examples](README.md#reading-the-examples)).
 
-**Examples:** `community.ts` in `examples/12-community/` and `site.ts` in `examples/12-publishing/`, run in-process; `paid-api.ts` in `examples/12-paid-api/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does.
+**Examples:** `community.ts` in `examples/12-community/`, `site.ts` in `examples/12-publishing/` and `notary.ts` in `examples/12-notary/`, run in-process; `paid-api.ts` in `examples/12-paid-api/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does.
 
 Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates an asset (a challenge, a credential, a vault, a dmail) and `identity` or the identity's name when it acts on one (checking an answer, binding a credential, a vault's items, sending dmail, receiving ecash), so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11). Some calls still take no identity and act as the current one, such as `removeVaultMember` and `rotateVaultKey`, which the community uses to expel a member; an app that uses them on a shared service is exposed to another caller changing the current identity, which is why each app here has a wallet of its own.
 
@@ -39,3 +39,15 @@ A grant counts from when its creation is anchored, and a post is listed from whe
 <!-- example: 12-publishing/site.ts -->
 
 A site that keeps running needs what the example leaves out: a store for sessions and challenges, a per-user limit on how often it publishes, since each post is an operation anchored on a chain, and a way for users to see and move what it holds for them. Memepool (`services/memepool`) is such a site, built from these same parts.
+
+## A notary
+
+A DID anchored on a chain gives an app a time that nobody can move earlier, including whoever created the DID. A version's `didDocumentMetadata.timestamp.upperBound` is the block that anchored it (chapter 3), so whatever that version holds existed by that block. The notary uses this to prove that a document existed by a given time without anyone having to trust the notary: the user stamps the document by creating an asset that holds its SHA-256 hash on `BTC:mainnet`, and anyone with the document and the stamp's DID checks it on a node of their own. A node answers what its own stored history says, so a checker who asks someone else's node trusts that node; running one's own node removes that trust, since it reads the anchoring block from the chain.
+
+The check reads the stamp's first version, the creation, with `versionSequence: 1`. The asset's controller can change it later, but every version is kept, so a later change gets a later block and leaves the first version's time as it was. The check does not rely on `confirmed`, because a creation counts as confirmed from the start; a stamp that no block has anchored yet has no upper bound, and proves nothing about time until it has one. The example anchors the stamp itself with `anchor` from [`node.ts`](../book/examples/09-publishing/node.ts); on a node, the chain mediator anchors it in its next batch, which on Bitcoin takes as long as the node takes to fill and confirm a batch.
+
+<!-- example: 12-notary/notary.ts -->
+
+A stamp proves only that the hash existed by the block. It does not show who wrote the document, since anyone with a copy can stamp it, as Bob does in the example, and it does not show that the document did not exist earlier. A version may also have a `lowerBound`: Keymaster names the latest block it knows of when it creates the operation, and nobody can name a block before it exists, so the stamp was made after that block. The creator chooses which block to name, though, so the lower bound limits only how early the stamp could have been made, and says nothing about the document. Only the hash is public, so a document that must stay private stays with the user; a short or guessable document can be found from its hash, and the user adds a random value to such a document before stamping it.
+
+A production notary has no server at all: stamping and checking are a few lines in the user's own wallet or app. What it adds is waiting for the anchor, and keeping the DID with the document, since the stamp cannot be found from the document alone.
