@@ -2,11 +2,11 @@
 
 *The examples in this book were checked against Archon 0.17.0.*
 
-**At the end of this chapter** you can create an identity, read it back at any version, give DIDs names in a wallet, publish data on an identity, back up a wallet and recover it from its recovery phrase, check that a wallet can still sign for an identity, and find DIDs by their public data and follow the changes to them on a node.
+**At the end of this chapter** you can create an identity, read it back at any version, give DIDs names in a wallet, publish data on an identity, back up a wallet and recover it from its recovery phrase, check that a wallet can still sign for an identity, use an identity on Nostr, and find DIDs by their public data and follow the changes to them on a node.
 
 **It needs** a Keymaster with a wallet, connected to a node. Chapter 2 explains how to get one; the examples here are given one.
 
-**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts` and `find-and-follow.ts`, all in `examples/03-identity/`.
+**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts`, `nostr.ts` and `find-and-follow.ts`, all in `examples/03-identity/`.
 
 ## Creating an identity
 
@@ -296,6 +296,80 @@ Signing key: #key-2
   "changes": null,
   "canRepair": false
 }
+```
+
+## Nostr
+
+An identity can have a Nostr key, so that the user is the same person on Nostr as on Archon. `addNostr()` derives one from the current identity's key, publishes the public half on the identity's DID as `didDocumentData.nostr` (`{ npub, pubkey }`) and keeps the private key in the wallet, so that a later `rotateKeys()` does not change it. `importNostr(nsec)` uses a key the user already has instead; that key is not derived from the recovery phrase, so only a wallet backup keeps it. `removeNostr()` takes the key off the DID and out of the wallet, and `exportNsec()` returns the private key for a Nostr client, which then holds it too. Each takes an identity's name; without one it acts on the current identity.
+
+With the key in place, the wallet signs and encrypts as a Nostr client would:
+
+- `signNostrEvent(event)` takes an event's `created_at`, `kind`, `tags` and `content` and returns it with the `id`, `pubkey` and `sig` that NIP-01 defines, signed as the current identity. Keymaster does not send the event anywhere; the app publishes it to the relays it chooses.
+- `nip44Encrypt(peer, plaintext)` and `nip44Decrypt(peer, ciphertext)` encrypt and decrypt with NIP-44 between the identity's key and another Nostr key, given as its 64-character hex `pubkey`. The peer's key can come from its DID's `didDocumentData.nostr`, so two Archon identities can exchange NIP-44 messages through Nostr relays without exchanging keys first.
+
+A name registered with Herald (chapter 4) also works as a Nostr address: Herald answers NIP-05 lookups (`/.well-known/nostr.json?name=<name>`) with the key the name's DID publishes, so a Nostr client that checks `name@domain` finds the user's key. Chapter 8 covers paying such a name, including Nostr zaps.
+
+The published key is a claim like any other public data (chapter 13): it says which Nostr key the identity uses, and an event signed by that key was signed by whoever holds it, which after `exportNsec` includes the Nostr client it was given to.
+
+```ts
+import CipherNode from '@didcid/cipher/node';
+import type { Book } from '../book.js';
+
+// Two identities get Nostr keys, publish them on their DIDs, sign an event
+// and exchange a NIP-44 message.
+export default async function nostr({ keymaster, newKeymaster, log }: Book) {
+    const alice = await keymaster.createId('Alice');
+    const bobsWallet = await newKeymaster();
+    const bob = await bobsWallet.createId('Bob');
+
+    // Each derives a Nostr key from its identity's key and publishes the
+    // public half on its DID.
+    const alicesKeys = await keymaster.addNostr();
+    const bobsKeys = await bobsWallet.addNostr();
+    log('Alice on Nostr:', alicesKeys.npub);
+
+    // Anyone who resolves the DID reads the key there.
+    const published = (await bobsWallet.resolveDID(alice)).didDocumentData as { nostr?: unknown };
+    log('Published on her DID:', published.nostr);
+
+    // Alice signs a Nostr event (kind 1, a short note) as her current identity.
+    const event = await keymaster.signNostrEvent({
+        created_at: 1767225600,
+        kind: 1,
+        tags: [],
+        content: 'Hello from an Archon identity',
+    });
+    log('Signed by her key:', event.pubkey === alicesKeys.pubkey);
+
+    // Any Nostr client checks it the same way: the event's ID is the SHA-256
+    // of its serialized fields, signed with BIP-340 Schnorr.
+    const cipher = new CipherNode();
+    const id = cipher.hashMessage(JSON.stringify([0, event.pubkey, event.created_at, event.kind, event.tags, event.content]));
+    log('ID matches:', id === event.id, 'signature valid:', cipher.verifySchnorr(id, event.sig!, event.pubkey!));
+
+    // NIP-44 encrypts between two Nostr keys. Alice encrypts to the key Bob
+    // published, and Bob decrypts with hers.
+    const bobsKey = ((await keymaster.resolveDID(bob)).didDocumentData as { nostr: { pubkey: string } }).nostr.pubkey;
+    const ciphertext = await keymaster.nip44Encrypt(bobsKey, 'Meet at the seed library');
+    log('Bob reads:', await bobsWallet.nip44Decrypt(alicesKeys.pubkey, ciphertext));
+    log('Bob used the key he published:', bobsKey === bobsKeys.pubkey);
+}
+```
+
+*`03-identity/nostr.ts`*
+
+Output:
+
+```text
+Alice on Nostr: <key 1>
+Published on her DID: {
+  "npub": "<key 1>",
+  "pubkey": "<key 2>"
+}
+Signed by her key: true
+ID matches: true signature valid: true
+Bob reads: Meet at the seed library
+Bob used the key he published: true
 ```
 
 ## Finding DIDs and following changes

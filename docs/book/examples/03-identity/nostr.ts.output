@@ -1,0 +1,9 @@
+Alice on Nostr: <key 1>
+Published on her DID: {
+  "npub": "<key 1>",
+  "pubkey": "<key 2>"
+}
+Signed by her key: true
+ID matches: true signature valid: true
+Bob reads: Meet at the seed library
+Bob used the key he published: true

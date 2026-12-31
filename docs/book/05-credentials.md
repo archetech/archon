@@ -1,10 +1,10 @@
 # 5. Credentials
 
-**At the end of this chapter** you can issue a credential to a user, hold one in a wallet, ask a user to present credentials and check what they present, update and revoke a credential, and check a presentation as of a past time.
+**At the end of this chapter** you can issue a credential to a user, hold one in a wallet, ask a user to present credentials and check what they present, update and revoke a credential, check a presentation as of a past time, and change a kind of credential while credentials of the old kind are still held.
 
 **It needs** chapters 3 and 4: a credential is presented by answering a challenge. The examples are given Keymasters on one node, one for each party.
 
-**Examples:** `issue-and-verify.ts`, `revoke.ts` and `past-time.ts`, all run in-process, in `examples/05-credentials/`.
+**Examples:** `issue-and-verify.ts`, `revoke.ts`, `past-time.ts` and `schema-versions.ts`, all run in-process, in `examples/05-credentials/`.
 
 ## Three parties
 
@@ -62,6 +62,18 @@ The issuer changes a credential with `updateCredential(did, credential)`, which 
 `verifyResponse(response, { versionTime })` resolves the response, the challenge and each credential as they were at that time. An issuer's signature is checked, as always, against the key the issuer had when it signed. A verifier that recorded when it checked a presentation can check it again later and get the same answer, even if the credential has since been revoked. A credential that was valid then is reported as valid then; whether that is what the app wants to know is the app's decision.
 
 <!-- example: 05-credentials/past-time.ts -->
+
+## Changing a kind of credential
+
+A credential names its schema by DID, in `credentialSchema.id`, and a request matches a credential by that DID alone. Keymaster never reads the schema again once it has bound a credential, and does not check claims against it (see Schemas above), so what an issuer does to a schema changes how verifiers can tell credentials apart, not whether old ones still verify.
+
+- **A compatible change**, such as a new optional field, can be made to the schema itself with `setSchema(did, schema)`. The schema keeps its DID, so every credential already issued still names it and still meets requests for it. New credentials bound to it get the new fields in their template. A verifier that reads the new field has to accept credentials without it.
+- **An incompatible change**, such as a renamed or removed field or a claim whose meaning changes, gets a new schema with a new DID. A verifier then asks for the kind it understands. A request names one schema, and `match` needs every request met, so a verifier that accepts either kind during a change creates a challenge for each, or reads `vps` itself instead of relying on `match`.
+- **Moving a credential to the new schema** is an update: the issuer reads it, sets the new `credentialSchema` and claims, and calls `updateCredential`. The credential keeps its DID, the holder's wallet reads the new content there, and presentations made before no longer verify. An issuer that has many holders can instead issue new credentials and revoke the old ones once holders have accepted them.
+
+The same holds for any JSON an app stores, in public data, assets or vault items: whatever reads it later may find versions written by an older app. Put a version number in each stored document, as Memeplex's feed and collection documents start with `"feed": 1` and `"collection": 1` (chapter 9), and have the reader handle every version it can still find, or rewrite old documents when it next writes them.
+
+<!-- example: 05-credentials/schema-versions.ts -->
 
 ## Over DIDComm
 

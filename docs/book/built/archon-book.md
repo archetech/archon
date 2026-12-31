@@ -457,11 +457,11 @@ A Keymaster service runs as either port, the TypeScript one or the Python one, a
 
 # 3. Identity
 
-**At the end of this chapter** you can create an identity, read it back at any version, give DIDs names in a wallet, publish data on an identity, back up a wallet and recover it from its recovery phrase, check that a wallet can still sign for an identity, and find DIDs by their public data and follow the changes to them on a node.
+**At the end of this chapter** you can create an identity, read it back at any version, give DIDs names in a wallet, publish data on an identity, back up a wallet and recover it from its recovery phrase, check that a wallet can still sign for an identity, use an identity on Nostr, and find DIDs by their public data and follow the changes to them on a node.
 
 **It needs** a Keymaster with a wallet, connected to a node. Chapter 2 explains how to get one; the examples here are given one.
 
-**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts` and `find-and-follow.ts`, all in `examples/03-identity/`.
+**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts`, `nostr.ts` and `find-and-follow.ts`, all in `examples/03-identity/`.
 
 ## Creating an identity
 
@@ -751,6 +751,80 @@ Signing key: #key-2
   "changes": null,
   "canRepair": false
 }
+```
+
+## Nostr
+
+An identity can have a Nostr key, so that the user is the same person on Nostr as on Archon. `addNostr()` derives one from the current identity's key, publishes the public half on the identity's DID as `didDocumentData.nostr` (`{ npub, pubkey }`) and keeps the private key in the wallet, so that a later `rotateKeys()` does not change it. `importNostr(nsec)` uses a key the user already has instead; that key is not derived from the recovery phrase, so only a wallet backup keeps it. `removeNostr()` takes the key off the DID and out of the wallet, and `exportNsec()` returns the private key for a Nostr client, which then holds it too. Each takes an identity's name; without one it acts on the current identity.
+
+With the key in place, the wallet signs and encrypts as a Nostr client would:
+
+- `signNostrEvent(event)` takes an event's `created_at`, `kind`, `tags` and `content` and returns it with the `id`, `pubkey` and `sig` that NIP-01 defines, signed as the current identity. Keymaster does not send the event anywhere; the app publishes it to the relays it chooses.
+- `nip44Encrypt(peer, plaintext)` and `nip44Decrypt(peer, ciphertext)` encrypt and decrypt with NIP-44 between the identity's key and another Nostr key, given as its 64-character hex `pubkey`. The peer's key can come from its DID's `didDocumentData.nostr`, so two Archon identities can exchange NIP-44 messages through Nostr relays without exchanging keys first.
+
+A name registered with Herald (chapter 4) also works as a Nostr address: Herald answers NIP-05 lookups (`/.well-known/nostr.json?name=<name>`) with the key the name's DID publishes, so a Nostr client that checks `name@domain` finds the user's key. Chapter 8 covers paying such a name, including Nostr zaps.
+
+The published key is a claim like any other public data (chapter 13): it says which Nostr key the identity uses, and an event signed by that key was signed by whoever holds it, which after `exportNsec` includes the Nostr client it was given to.
+
+```ts
+import CipherNode from '@didcid/cipher/node';
+import type { Book } from '../book.js';
+
+// Two identities get Nostr keys, publish them on their DIDs, sign an event
+// and exchange a NIP-44 message.
+export default async function nostr({ keymaster, newKeymaster, log }: Book) {
+    const alice = await keymaster.createId('Alice');
+    const bobsWallet = await newKeymaster();
+    const bob = await bobsWallet.createId('Bob');
+
+    // Each derives a Nostr key from its identity's key and publishes the
+    // public half on its DID.
+    const alicesKeys = await keymaster.addNostr();
+    const bobsKeys = await bobsWallet.addNostr();
+    log('Alice on Nostr:', alicesKeys.npub);
+
+    // Anyone who resolves the DID reads the key there.
+    const published = (await bobsWallet.resolveDID(alice)).didDocumentData as { nostr?: unknown };
+    log('Published on her DID:', published.nostr);
+
+    // Alice signs a Nostr event (kind 1, a short note) as her current identity.
+    const event = await keymaster.signNostrEvent({
+        created_at: 1767225600,
+        kind: 1,
+        tags: [],
+        content: 'Hello from an Archon identity',
+    });
+    log('Signed by her key:', event.pubkey === alicesKeys.pubkey);
+
+    // Any Nostr client checks it the same way: the event's ID is the SHA-256
+    // of its serialized fields, signed with BIP-340 Schnorr.
+    const cipher = new CipherNode();
+    const id = cipher.hashMessage(JSON.stringify([0, event.pubkey, event.created_at, event.kind, event.tags, event.content]));
+    log('ID matches:', id === event.id, 'signature valid:', cipher.verifySchnorr(id, event.sig!, event.pubkey!));
+
+    // NIP-44 encrypts between two Nostr keys. Alice encrypts to the key Bob
+    // published, and Bob decrypts with hers.
+    const bobsKey = ((await keymaster.resolveDID(bob)).didDocumentData as { nostr: { pubkey: string } }).nostr.pubkey;
+    const ciphertext = await keymaster.nip44Encrypt(bobsKey, 'Meet at the seed library');
+    log('Bob reads:', await bobsWallet.nip44Decrypt(alicesKeys.pubkey, ciphertext));
+    log('Bob used the key he published:', bobsKey === bobsKeys.pubkey);
+}
+```
+
+*`03-identity/nostr.ts`*
+
+Output:
+
+```text
+Alice on Nostr: <key 1>
+Published on her DID: {
+  "npub": "<key 1>",
+  "pubkey": "<key 2>"
+}
+Signed by her key: true
+ID matches: true signature valid: true
+Bob reads: Meet at the seed library
+Bob used the key he published: true
 ```
 
 ## Finding DIDs and following changes
@@ -1330,11 +1404,11 @@ To sign the user in again, the app asks for a new answer to a new challenge. To 
 
 # 5. Credentials
 
-**At the end of this chapter** you can issue a credential to a user, hold one in a wallet, ask a user to present credentials and check what they present, update and revoke a credential, and check a presentation as of a past time.
+**At the end of this chapter** you can issue a credential to a user, hold one in a wallet, ask a user to present credentials and check what they present, update and revoke a credential, check a presentation as of a past time, and change a kind of credential while credentials of the old kind are still held.
 
 **It needs** chapters 3 and 4: a credential is presented by answering a challenge. The examples are given Keymasters on one node, one for each party.
 
-**Examples:** `issue-and-verify.ts`, `revoke.ts` and `past-time.ts`, all run in-process, in `examples/05-credentials/`.
+**Examples:** `issue-and-verify.ts`, `revoke.ts`, `past-time.ts` and `schema-versions.ts`, all run in-process, in `examples/05-credentials/`.
 
 ## Three parties
 
@@ -1595,6 +1669,99 @@ Output:
 Verified when answered: true
 Verified now: false
 Verified as of <time 1> true
+```
+
+## Changing a kind of credential
+
+A credential names its schema by DID, in `credentialSchema.id`, and a request matches a credential by that DID alone. Keymaster never reads the schema again once it has bound a credential, and does not check claims against it (see Schemas above), so what an issuer does to a schema changes how verifiers can tell credentials apart, not whether old ones still verify.
+
+- **A compatible change**, such as a new optional field, can be made to the schema itself with `setSchema(did, schema)`. The schema keeps its DID, so every credential already issued still names it and still meets requests for it. New credentials bound to it get the new fields in their template. A verifier that reads the new field has to accept credentials without it.
+- **An incompatible change**, such as a renamed or removed field or a claim whose meaning changes, gets a new schema with a new DID. A verifier then asks for the kind it understands. A request names one schema, and `match` needs every request met, so a verifier that accepts either kind during a change creates a challenge for each, or reads `vps` itself instead of relying on `match`.
+- **Moving a credential to the new schema** is an update: the issuer reads it, sets the new `credentialSchema` and claims, and calls `updateCredential`. The credential keeps its DID, the holder's wallet reads the new content there, and presentations made before no longer verify. An issuer that has many holders can instead issue new credentials and revoke the old ones once holders have accepted them.
+
+The same holds for any JSON an app stores, in public data, assets or vault items: whatever reads it later may find versions written by an older app. Put a version number in each stored document, as Memeplex's feed and collection documents start with `"feed": 1` and `"collection": 1` (chapter 9), and have the reader handle every version it can still find, or rewrite old documents when it next writes them.
+
+```ts
+import type { Book } from '../book.js';
+
+// An issuer changes the kind of credential it issues: first by adding a field
+// to its schema, then by moving to a new schema.
+export default async function schemaVersions({ keymaster, newKeymaster, log }: Book) {
+    const issuer = keymaster;
+    const club = await issuer.createId('Garden Club');
+
+    const alicesWallet = await newKeymaster();
+    const alice = await alicesWallet.createId('Alice');
+
+    const verifiersWallet = await newKeymaster();
+    await verifiersWallet.createId('Seed Library');
+
+    const v1 = await issuer.createSchema({
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        type: 'object',
+        properties: { membership: { type: 'string' } },
+        required: ['membership'],
+    });
+    const credential = await issuer.issueCredential(
+        await issuer.bindCredential(alice, { schema: v1, claims: { membership: 'gold' } }));
+    await alicesWallet.acceptCredential(credential);
+
+    const asks = async (schema: string) => {
+        const challenge = await verifiersWallet.createChallenge({ credentials: [{ schema, issuers: [club] }] });
+        return (await verifiersWallet.verifyResponse(await alicesWallet.createResponse(challenge))).match;
+    };
+    log('Matches the first schema:', await asks(v1));
+
+    // A compatible change: the schema gains an optional field. The schema
+    // keeps its DID, so the credential still names it and still matches.
+    await issuer.setSchema(v1, {
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        type: 'object',
+        properties: { membership: { type: 'string' }, since: { type: 'string' } },
+        required: ['membership'],
+    });
+    log('After adding a field, still matches:', await asks(v1));
+    log('A new template has:', Object.keys(await issuer.createTemplate(v1)));
+
+    // An incompatible change gets a new schema DID, so a verifier can tell
+    // the two kinds apart.
+    const v2 = await issuer.createSchema({
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        type: 'object',
+        properties: { level: { type: 'integer' }, since: { type: 'string' } },
+        required: ['level'],
+    });
+
+    // The issuer moves Alice's credential to it: same DID, new schema and
+    // claims, signed again. Alice's wallet reads the new content there.
+    const vc = (await issuer.getCredential(credential))!;
+    vc.credentialSchema = { id: v2, type: 'JsonSchema' };
+    vc.credentialSubject = { id: alice, level: 3, since: '2026-01-01' };
+    await issuer.updateCredential(credential, vc);
+    log('Alice holds:', (await alicesWallet.getCredential(credential))!.credentialSubject);
+
+    log('Matches the first schema:', await asks(v1), 'the second:', await asks(v2));
+}
+```
+
+*`05-credentials/schema-versions.ts`*
+
+Output:
+
+```text
+Matches the first schema: true
+After adding a field, still matches: true
+A new template has: [
+  "membership",
+  "since",
+  "$schema"
+]
+Alice holds: {
+  "id": "did:cid:…1",
+  "level": 3,
+  "since": "2026-01-01"
+}
+Matches the first schema: false the second: true
 ```
 
 ## Over DIDComm
@@ -2144,6 +2311,7 @@ An identity can receive through a mediator instead of its own node: it publishes
 
 - **Dmail** needs nothing but a node: the message is a vault on the node, and the notice tells the recipient's wallet where to look. It suits messages between Archon identities that may be read later and kept, with attachments. Who wrote to whom is public.
 - **DIDComm** needs a relay, and a recipient that has published an endpoint. It is a standard envelope, so it reaches DIDComm software outside Archon. The relay keeps the encrypted message in the recipient's mailbox on its node until the recipient acknowledges it (`ackDidComm`) or for seven days, while a dmail stays on the node as a vault for as long as it exists. Cashu payments to a DID travel this way (chapter 8).
+- **NIP-44 over Nostr** needs Nostr keys on both identities and relays the app chooses. Keymaster only encrypts and decrypts (chapter 3), and the app sends and receives the events itself. It suits an app whose users are on Nostr already.
 
 
 # 8. Payments: Lightning, L402 and Cashu
@@ -2166,6 +2334,8 @@ A node's Drawbridge can offer Lightning wallets, kept by the node's Lightning se
 - `getLightningBalance()` and `getLightningPayments()` read the wallet. `removeLightning()` deletes an empty, unpublished wallet; with `force` it forgets every wallet the identity holds, whatever they hold.
 - `publishLightning()` registers the identity's invoice key with the node, with a proof signed by the DID's key, and adds a `Lightning` service to the DID document, `<public address>/invoice/<DID suffix>`, where anyone can ask for an invoice to pay the identity. `unpublishLightning()` takes both out.
 - `zapLightning(recipient, amount, memo)` pays a DID that has published a Lightning service, or a Lightning address (`name@domain`). The node fetches an invoice from the recipient's endpoint and pays it only if it is for exactly the zap's amount and has not expired, and, for a Lightning address, commits to the address's metadata as LUD-06 requires; otherwise the zap fails and nothing is paid.
+
+A name registered with Herald (chapter 4) is a Lightning address: Herald answers LUD-06 requests for `name@domain` with invoices from the Lightning service the name's DID publishes. It also takes Nostr zaps (NIP-57) to the name when the name's DID publishes a Nostr key (chapter 3), its Lightning wallet is on the node, and the node runs the Lightning mediator with an invoice key for Herald. Herald then asks the mediator for an invoice that commits to the sender's zap request, and once it is paid signs the zap receipt with a key of its own and sends it to the relays the request names. Herald watches a zap for payment only until its invoice expires or for 10 minutes, whichever comes first, and keeps the zaps it watches in memory only. A zap paid after that, or after Herald restarts, reaches the wallet but gets no receipt.
 
 ```ts
 import type { Book } from '../book.js';
