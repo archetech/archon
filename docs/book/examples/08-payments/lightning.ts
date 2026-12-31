@@ -25,8 +25,8 @@ export default async function lightning({ keymaster, newKeymaster, log }: Book) 
     if (decoded.amount !== '500 sats') {
         throw new Error(`Refusing the invoice: for ${decoded.amount}, not 500 sats`);
     }
-    if (!decoded.expires || Date.parse(decoded.expires) <= Date.now()) {
-        throw new Error('Refusing the invoice: expired, or no expiry');
+    if (expiresAt(decoded) <= Date.now()) {
+        throw new Error('Refusing the invoice: expired');
     }
     log('Pay', decoded.amount, 'for', decoded.description, '?');
     if (!await aliceAgrees(500)) {
@@ -48,6 +48,16 @@ export default async function lightning({ keymaster, newKeymaster, log }: Book) 
         await alicesWallet.zapLightning(bob, 100, 'Thanks for the seeds');
     }
     log('Alice\'s balance:', (await alicesWallet.getLightningBalance()).balance);
+}
+
+// When an invoice expires, in milliseconds. An invoice that states no expiry
+// expires an hour after it was created (BOLT11), and `expires` is given only
+// when the invoice states one.
+function expiresAt(decoded: { created?: string, expires?: string }): number {
+    if (decoded.expires) {
+        return Date.parse(decoded.expires);
+    }
+    return decoded.created ? Date.parse(decoded.created) + 3600 * 1000 : 0;
 }
 
 // In an app, this is where the user confirms the payment.

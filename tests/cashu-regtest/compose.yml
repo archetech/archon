@@ -250,6 +250,8 @@ services:
     volumes:
       # Under /app, so it resolves the image's packages.
       - ./agent.mjs:/app/agent.mjs:ro
+      - ./book.mjs:/app/book.mjs:ro
+      - ../../docs/book/examples/08-payments:/app/book/08-payments:ro
 
 volumes:
   cln-user:
