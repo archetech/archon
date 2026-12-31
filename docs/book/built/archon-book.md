@@ -101,7 +101,7 @@ Every app also needs chapter 2, to connect to a node, and chapter 3, to create a
 
 **At the end of this chapter** you have a Keymaster connected to a node, with a wallet, and an identity in it: either a Keymaster library in your app's own process, or a Keymaster service that your app calls, from TypeScript or Python. You can also test an app against a node that runs in the test's own process.
 
-**It needs** chapter 1, and Node.js 22.13 or later, or Python for the Python examples. The first example is given a node; the others need a running node with a Keymaster service.
+**It needs** chapter 1, and Node.js 22.13 or later, or Python for the Python examples. `library.ts` and `testing.ts` make their own node in the process; `service.ts` and `service.py` need a running node with a Keymaster service.
 
 **Examples:** `library.ts` and `testing.ts`, run in-process, and `service.ts` and `service.py`, run against a node, all in `examples/02-setup/`.
 
@@ -433,7 +433,7 @@ Bob reads the name Alice set: Alice Liddell
 And her change to it: Alice
 ```
 
-The example checks its results with `node:assert`, so it runs as a plain script or inside any test runner.
+The example checks its results with `node:assert`, which throws on a failure, so the same checks work inside any test runner: call the function from a test, as the book's own tests call each example's default export.
 
 Anchoring is the other thing a test does itself. A test node has no chain mediator, so nothing on a chain registry is ever anchored unless the test anchors it, by adding a block and importing the operations waiting for the registry as that block's receipts. Memeplex needs this, because it attributes objects only on the mainnets it permits and a grant is valid only there: add `BTC:mainnet` to the node's `registries` and anchor what the test publishes. Chapter 9's examples do so with `anchor` in `examples/09-publishing/node.ts`. Do not add a test registry to make a grant valid elsewhere; the verifier would not accept it.
 
