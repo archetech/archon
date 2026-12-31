@@ -1636,7 +1636,7 @@ Only an asset's controller can transfer it: `transferAsset` writes a new version
 
 The age credential says only `over18: true`, and nothing else about its subject. A holder presents a credential whole, with every claim in it: Keymaster has no way to show some claims of a credential and hide the rest. So the issuer, which checks a birth date, puts only the answer in the credential, and the exchange learns that the issuer found the buyer over 18, never the date. The challenge for an item for adults asks for a credential of that schema from the issuers the exchange trusts, and `verifyResponse` matches only when the buyer presents one that is valid and not revoked. It does not check the credential's dates or what it says, so the exchange checks that the credential is about the buyer, says `over18: true`, and is in force now.
 
-The exchange takes the listing off before it awaits the payment, so two buyers at once cannot both pay for one item, and puts it back if the payment is refused. A payment whose outcome is not known, as after a timeout, keeps the item off sale, so that it cannot be sold twice, until `settle` asks the payment's outcome again by the reference the exchange gave it, and sells or relists the item. An item owed or unsettled cannot be listed again. Once paid, the item is owed to the buyer, and the exchange transfers it. Payment and transfer are not one step, and either can fail; the order makes the failure safe. A payment refused transfers nothing. A transfer that fails after the payment leaves the item with the exchange, where nobody else can move it, so the exchange tries again; trying again after a transfer that did happen changes nothing, because `transferAsset` returns true when the asset already has that controller. The example is paid from a ledger so that it runs without a mint; a real exchange takes ecash with `receiveCashu` or a Lightning payment (chapter 8), as the paid API above does. A seller who withdraws an item is owed it back in the same way, so a transfer back that fails is tried again too. A real exchange stores what is owed, what is unsettled and what each seller is paid, since a restart would otherwise lose them.
+The exchange takes the listing off before it awaits the payment, so two buyers at once cannot both pay for one item, and puts it back if the payment is refused. A payment whose outcome is not known, as after a timeout, keeps the item off sale, so that it cannot be sold twice, until `settle` asks the payment's outcome again by the reference the exchange gave it, and sells or relists the item. An item owed or unsettled cannot be listed again. Listing, withdrawing, buying, settling and delivering take turns, because each reads what the exchange holds and changes it across awaits. Once paid, the item is owed to the buyer, and the exchange transfers it. Payment and transfer are not one step, and either can fail; the order makes the failure safe. A payment refused transfers nothing. A transfer that fails after the payment leaves the item with the exchange, where nobody else can move it, so the exchange tries again; trying again after a transfer that did happen changes nothing, because `transferAsset` returns true when the asset already has that controller. The example is paid from a ledger so that it runs without a mint; a real exchange takes ecash with `receiveCashu` or a Lightning payment (chapter 8), as the paid API above does. A seller who withdraws an item is owed it back in the same way, so a transfer back that fails is tried again too. A real exchange stores what is owed, what is unsettled and what each seller is paid, since a restart would otherwise lose them.
 
 ```ts
 import { randomUUID } from 'node:crypto';
@@ -1684,9 +1684,6 @@ export class Exchange {
     // Items whose payment has an unknown outcome, kept off sale until it is
     // settled.
     private readonly unsettled = new Map<string, { listing: Listing, buyer: string, reference: string }>();
-    // Items whose payment is being taken or settled now. Nothing else is done
-    // with such an item until that finishes.
-    private readonly busy = new Set<string>();
     // What the exchange owes each seller for what it sold.
     private readonly payouts = new Map<string, number>();
 
@@ -1699,6 +1696,17 @@ export class Exchange {
         private readonly age: { schema: string, issuers: string[] },
         readonly did: string,
     ) {}
+
+    // Listing, withdrawing, buying, settling and delivering take turns: each
+    // reads what the exchange holds and changes it, across awaits, and one
+    // must not act on what another is changing. A busy exchange takes turns
+    // per item instead, so that a slow payment holds up only its own item.
+    private turn: Promise<unknown> = Promise.resolve();
+    private inTurn<T>(work: () => Promise<T>): Promise<T> {
+        const next = this.turn.then(work);
+        this.turn = next.catch(() => undefined);
+        return next;
+    }
 
     static async create(keymaster: Keymaster, gatekeeper: GatekeeperInterface, payments: Payments, age: { schema: string, issuers: string[] }): Promise<Exchange> {
         return new Exchange(keymaster, gatekeeper, payments, age, await keymaster.createId(NAME));
@@ -1771,28 +1779,32 @@ export class Exchange {
             throw new Error('a price is a whole number of sats above 0');
         }
         const { responder } = await this.answer(response);
-        const seller = await this.sellerOf(item);
-        if (!seller || seller !== responder) {
-            throw new Error('the exchange does not hold this item for you');
-        }
-        if (this.listings.has(item) || this.owed.has(item) || this.unsettled.has(item) || this.busy.has(item)) {
-            throw new Error('already listed or sold');
-        }
-        this.listings.set(item, { item, seller, price, adultsOnly });
+        await this.inTurn(async () => {
+            const seller = await this.sellerOf(item);
+            if (!seller || seller !== responder) {
+                throw new Error('the exchange does not hold this item for you');
+            }
+            if (this.listings.has(item) || this.owed.has(item) || this.unsettled.has(item)) {
+                throw new Error('already listed or sold');
+            }
+            this.listings.set(item, { item, seller, price, adultsOnly });
+        });
     }
 
     // The seller takes an item back before it is sold.
     async withdraw(item: string, response: string): Promise<void> {
         const { responder } = await this.answer(response);
-        const listing = this.listings.get(item);
-        if (!listing || listing.seller !== responder) {
-            throw new Error('not your listing');
-        }
-        // The item is owed back to the seller from now on, and transferred
-        // as a sold item is, so a transfer that fails is tried again.
-        this.listings.delete(item);
-        this.owed.set(item, listing.seller);
-        await this.deliver(item);
+        await this.inTurn(async () => {
+            const listing = this.listings.get(item);
+            if (!listing || listing.seller !== responder) {
+                throw new Error('not your listing');
+            }
+            // The item is owed back to the seller from now on, and transferred
+            // as a sold item is, so a transfer that fails is tried again.
+            this.listings.delete(item);
+            this.owed.set(item, listing.seller);
+            await this.transfer(item);
+        });
     }
 
     // Sells an item to whoever answered the challenge. verifyResponse checks
@@ -1801,32 +1813,18 @@ export class Exchange {
     // those itself (chapter 5).
     async buy(item: string, response: string): Promise<void> {
         const { responder, ofAge, vps } = await this.answer(response);
-        const listing = this.listings.get(item);
-        if (!listing) {
-            throw new Error('not for sale');
-        }
-        if (listing.adultsOnly) {
-            const now = new Date();
-            const shown = vps as { validFrom?: string, validUntil?: string, credentialSubject?: { id?: string, over18?: unknown } }[];
-            const adult = ofAge && shown.some(vc => vc.credentialSubject?.id === responder &&
-                vc.credentialSubject.over18 === true &&
-                (!vc.validFrom || new Date(vc.validFrom) <= now) &&
-                (!vc.validUntil || new Date(vc.validUntil) > now));
-            if (!adult) {
+        await this.inTurn(async () => {
+            const listing = this.listings.get(item);
+            if (!listing) {
+                throw new Error('not for sale');
+            }
+            if (listing.adultsOnly && !this.adult(responder, ofAge, vps)) {
                 throw new Error(AGE_REFUSED);
             }
-        }
-
-        // The listing is taken off before anything is awaited, so two buyers
-        // at once cannot both pay for it. If payment fails, it goes back.
-        if (this.listings.get(item) !== listing) {
-            throw new Error('not for sale');
-        }
-        // Only a payment refused puts it back: one whose outcome is not known
-        // keeps it off sale until it is settled, so that it is not sold twice.
-        this.listings.delete(item);
-        this.busy.add(item);
-        try {
+            // Only a payment refused puts the item back on sale: one whose
+            // outcome is not known keeps it off sale until it is settled, so
+            // that it is not sold twice.
+            this.listings.delete(item);
             const reference = randomUUID();
             let outcome;
             try {
@@ -1836,30 +1834,35 @@ export class Exchange {
                 throw error;
             }
             this.record(item, listing, responder, outcome);
-        } finally {
-            this.busy.delete(item);
-        }
-        await this.deliver(item);
+            await this.transfer(item);
+        });
+    }
+
+    // Whether the responder showed a credential of the age schema, from an
+    // issuer the exchange trusts, that names them, says they are over 18 and
+    // is in force now.
+    private adult(responder: string, ofAge: boolean, vps: unknown[]): boolean {
+        const now = new Date();
+        const shown = vps as { validFrom?: string, validUntil?: string, credentialSubject?: { id?: string, over18?: unknown } }[];
+        return ofAge && shown.some(vc => vc.credentialSubject?.id === responder &&
+            vc.credentialSubject.over18 === true &&
+            (!vc.validFrom || new Date(vc.validFrom) <= now) &&
+            (!vc.validUntil || new Date(vc.validUntil) > now));
     }
 
     // Asks again what became of a payment whose outcome was not known, by its
     // reference, and sells or relists the item accordingly.
     async settle(item: string): Promise<void> {
-        const pending = this.unsettled.get(item);
-        // Marked busy before anything is awaited, so two calls at once cannot
-        // both settle it, and the seller cannot list it meanwhile.
-        if (!pending || this.busy.has(item)) {
-            return;
-        }
-        this.busy.add(item);
-        try {
+        await this.inTurn(async () => {
+            const pending = this.unsettled.get(item);
+            if (!pending) {
+                return;
+            }
             const outcome = await this.payments.outcome(pending.reference);
             this.unsettled.delete(item);
             this.record(item, pending.listing, pending.buyer, outcome);
-        } finally {
-            this.busy.delete(item);
-        }
-        await this.deliver(item);
+            await this.transfer(item);
+        });
     }
 
     // Puts a refused item back on sale, or records a paid one as owed to its
@@ -1877,7 +1880,11 @@ export class Exchange {
     // exchange holds it, so a transfer that fails is tried again, and a
     // second try after a transfer that did happen changes nothing:
     // transferAsset returns true when the asset already has that controller.
-    async deliver(item: string): Promise<void> {
+    deliver(item: string): Promise<void> {
+        return this.inTurn(() => this.transfer(item));
+    }
+
+    private async transfer(item: string): Promise<void> {
         const buyer = this.owed.get(item);
         if (buyer && await this.keymaster.transferAsset(item, buyer)) {
             this.owed.delete(item);
