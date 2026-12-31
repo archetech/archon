@@ -59,7 +59,7 @@ docker compose -p cashu-regtest -f tests/cashu-regtest/compose.yml exec \
 ## The book's Lightning examples
 
 The book's test stack has no Lightning node and its Drawbridge does not charge, so two
-of chapter 8's examples run here instead: `docs/book/examples/08-payments/lightning.ts`
+of chapter 9's examples run here instead: `docs/book/examples/09-payments/lightning.ts`
 and `l402.ts`. `book.mjs` runs one in the `cli` container, which mounts the examples,
 with the `Book` object the book's tests give an example: wallets in memory, connected
 to the open Drawbridge. A wallet on `keymaster-ts` with a funded Lightning wallet pays

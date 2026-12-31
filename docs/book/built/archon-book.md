@@ -4,23 +4,23 @@
 
 > How to build decentralized apps on Archon: identities, sign-in, credentials, shared data, messaging, payments and publishing, for developers and for AI agents.
 
-This book walks a developer from an empty project to a working app on Archon. Each chapter covers one part of what an app needs, with examples that the book's tests run, so the code shown works with the version of Archon the book was built for. Chapter 10 is written for AI agents, and `llms.txt` lists every chapter for an agent that loads only what it needs.
+This book walks a developer from an empty project to a working app on Archon. Each chapter covers one part of what an app needs, with examples that the book's tests run, so the code shown works with the version of Archon the book was built for. Chapter 11 is written for AI agents, and `llms.txt` lists every chapter for an agent that loads only what it needs.
 
 ## Chapters
 
 - [1. What a decentralized app is on Archon](01-decentralized-apps.md): DIDs as accounts the user owns, nodes and registries, agents and assets, and what an app keeps.
 - [2. Setup](02-setup.md): choosing a node and a Keymaster, wallet storage and the packages.
 - [3. Identity](03-identity.md): creating and resolving identities, names in a wallet, public data, keys, backups and repair.
-- [4. Sign-in](04-sign-in.md): challenges and responses, getting a challenge to a wallet, Herald and sessions.
-- [5. Credentials](05-credentials.md): schemas, issuing, holding, asking for, revoking and verifying credentials.
-- [6. Shared data](06-shared-data.md): groups, vaults, encryption for one DID, polls, files and images.
-- [7. Messaging](07-messaging.md): dmail and DIDComm, and when to use each.
-- [8. Payments](08-payments.md): Lightning, L402 and Cashu.
-- [9. Publishing](09-publishing.md): Memeplex objects, grants, kinds and reading them back.
-- [10. Agents](10-agents.md): an AI agent's own identity, the MCP server and what an agent should not do.
-- [11. Running it in production](11-production.md): nodes, Drawbridge, Compose profiles, backups, monitoring and upgrades.
-- [12. Worked examples](12-worked-examples.md): a credential-gated community, a paid API and a publishing site.
-- [13. Security](13-security.md): what anyone can do on a node, and what an app must get right.
+- [5. Sign-in](05-sign-in.md): challenges and responses, getting a challenge to a wallet, Herald and sessions.
+- [6. Credentials](06-credentials.md): schemas, issuing, holding, asking for, revoking and verifying credentials.
+- [7. Shared data](07-shared-data.md): groups, vaults, encryption for one DID, polls, files and images.
+- [8. Messaging](08-messaging.md): dmail and DIDComm, and when to use each.
+- [9. Payments](09-payments.md): Lightning, L402 and Cashu.
+- [10. Publishing](10-publishing.md): Memeplex objects, grants, kinds and reading them back.
+- [11. Agents](11-agents.md): an AI agent's own identity, the MCP server and what an agent should not do.
+- [12. Running it in production](12-production.md): nodes, Drawbridge, Compose profiles, backups, monitoring and upgrades.
+- [13. Worked examples](13-worked-examples.md): a credential-gated community, a paid API and a publishing site.
+- [14. Security](14-security.md): what anyone can do on a node, and what an app must get right.
 
 ## Reading the examples
 
@@ -29,7 +29,7 @@ An example is a TypeScript module whose default export is an async function. The
 To run the examples from a checkout of the repository, after `npm ci` and `npm run build`:
 
 - An example that runs in process, against an in-memory node: `NODE_OPTIONS=--experimental-vm-modules npx jest tests/book/examples.test.ts -t "03-identity/aliases.ts"`, naming the example's file under `examples/`. Without `-t` it runs them all.
-- An example listed in `tests/book/stack.json`, which needs running services. **Do this in a separate clone, on a machine where no node is running:** `generate_test_env.sh` replaces `.env`, `start-node-ci` stops whatever Compose stack the checkout runs, and the test stack replaces the Keymaster service's wallet. Start the test stack with `(cd tests/cli-tests && ./generate_test_env.sh)`, `./start-node-ci cli typescript typescript` and `tests/book/start-stack.sh typescript typescript`, then run `npm run test:book-stack -- -t "08-payments/cashu.ts"`. The Python examples in that list need the two Python packages installed for the interpreter that runs them, `python3` or the one named in `BOOK_PYTHON`: `python3 -m pip install ./python/keymaster ./python/keymaster_sdk`, as CI does. The stack uses Docker and this machine's ports, as CI runs it.
+- An example listed in `tests/book/stack.json`, which needs running services. **Do this in a separate clone, on a machine where no node is running:** `generate_test_env.sh` replaces `.env`, `start-node-ci` stops whatever Compose stack the checkout runs, and the test stack replaces the Keymaster service's wallet. Start the test stack with `(cd tests/cli-tests && ./generate_test_env.sh)`, `./start-node-ci cli typescript typescript` and `tests/book/start-stack.sh typescript typescript`, then run `npm run test:book-stack -- -t "09-payments/cashu.ts"`. The Python examples in that list need the two Python packages installed for the interpreter that runs them, `python3` or the one named in `BOOK_PYTHON`: `python3 -m pip install ./python/keymaster ./python/keymaster_sdk`, as CI does. The stack uses Docker and this machine's ports, as CI runs it.
 
 ## License
 
@@ -48,7 +48,7 @@ On Archon, a user's account is a DID (decentralized identifier), such as `did:ci
 
 The DID's document is public. It holds the identity's public keys, and anyone who reads it can check a signature made with them. Only the holder of the private keys can change the document, and every change is an operation signed with those keys.
 
-So an app does not create accounts or store passwords. It proves who a user is by asking their wallet: the app creates a challenge, the wallet signs an answer with the user's keys, and the app checks it (chapter 4). The user can take the same DID to every other app, and no app can take it away from them.
+So an app does not create accounts or store passwords. It proves who a user is by asking their wallet: the app creates a challenge, the wallet signs an answer with the user's keys, and the app checks it (chapter 5). The user can take the same DID to every other app, and no app can take it away from them.
 
 ## Nodes and registries
 
@@ -73,27 +73,28 @@ An agent can transfer an asset to another agent, which then controls it.
 
 ## What an app keeps
 
-An app may have its own DID and its own wallet, for what it signs itself: issuing credentials (chapter 5), creating sign-in challenges (chapter 4), or publishing for users who granted it permission (chapter 9). That wallet's keys are the app's, and it keeps them as carefully as any secret.
+An app may have its own DID and its own wallet, for what it signs itself: issuing credentials (chapter 6), creating sign-in challenges (chapter 5), or publishing for users who granted it permission (chapter 10). That wallet's keys are the app's, and it keeps them as carefully as any secret.
 
 An app does not keep:
 
 - **Users' keys.** They stay in the users' wallets. Anything the app does as a user, it does by asking the user's wallet or under a grant the user made.
 - **Copies of what the node already does.** The node stores DIDs, resolves them, keeps their history and serves stored files. An app reads these from the node rather than keeping its own version, which would drift from it.
 
-What an app does keep is its own state: sessions, its users' settings, and whatever else is about the app rather than about the network. Data that users should control can go in a vault on the node, encrypted to the users who may read it (chapter 6).
+What an app does keep is its own state: sessions, its users' settings, and whatever else is about the app rather than about the network. Data that users should control can go in a vault on the node, encrypted to the users who may read it (chapter 7).
 
 ## Choosing the parts
 
 | An app that needs to | uses | chapter |
 | --- | --- | --- |
-| sign users in | challenges and responses, or Herald's OpenID Connect provider | 4 |
-| prove facts about a user, or let users prove them | credentials | 5 |
-| keep data that a group of users, or one user, may read | groups, vaults and encryption | 6 |
-| run a vote | polls | 6 |
-| send messages | dmail or DIDComm | 7 |
-| take or make payments | Lightning, L402 or Cashu | 8 |
-| publish, or publish for its users | Memeplex | 9 |
-| give an AI agent an identity, or let one use Archon | an agent's own DID and the MCP server | 10 |
+| keep data under one name that anyone can read, and update it | a DID as a pointer, and content stored by CID | 4 |
+| sign users in | challenges and responses, or Herald's OpenID Connect provider | 5 |
+| prove facts about a user, or let users prove them | credentials | 6 |
+| keep data that a group of users, or one user, may read | groups, vaults and encryption | 7 |
+| run a vote | polls | 7 |
+| send messages | dmail or DIDComm | 8 |
+| take or make payments | Lightning, L402 or Cashu | 9 |
+| publish, or publish for its users | Memeplex | 10 |
+| give an AI agent an identity, or let one use Archon | an agent's own DID and the MCP server | 11 |
 
 Every app also needs chapter 2, to connect to a node, and chapter 3, to create and read identities.
 
@@ -110,9 +111,9 @@ Every app also needs chapter 2, to connect to a node, and chapter 3, to create a
 
 An app needs a node to create and resolve DIDs. It can use a public node, such as `https://archon.technology`, or run its own.
 
-A public node is the quickest start, and it is enough for an app whose users bring their own wallets. Its operator decides its limits: how many requests it answers from one address, how large a file it stores, and whether it charges for its API with L402 (chapter 8).
+A public node is the quickest start, and it is enough for an app whose users bring their own wallets. Its operator decides its limits: how many requests it answers from one address, how large a file it stores, and whether it charges for its API with L402 (chapter 9).
 
-An app runs its own node when it needs what a public node does not give it: its own Keymaster service, Herald for names and OpenID Connect sign-in, a Cashu mint, a Memepool site, higher limits, or no dependence on another operator. To try one, the deployment guide's minimal stack (`docker/compose/minimal.yml`, [Trying It Out](../../deployment.md#trying-it-out-the-minimal-stack)) starts six services: IPFS, Redis, the Gatekeeper, a Keymaster service, the Hyperswarm mediator and a CLI container. Chapter 11 covers running a node for real.
+An app runs its own node when it needs what a public node does not give it: its own Keymaster service, Herald for names and OpenID Connect sign-in, a Cashu mint, a Memepool site, higher limits, or no dependence on another operator. To try one, the deployment guide's minimal stack (`docker/compose/minimal.yml`, [Trying It Out](../../deployment.md#trying-it-out-the-minimal-stack)) starts six services: IPFS, Redis, the Gatekeeper, a Keymaster service, the Hyperswarm mediator and a CLI container. Chapter 12 covers running a node for real.
 
 ## Which Keymaster
 
@@ -201,7 +202,7 @@ After a restart: [
 ]
 ```
 
-The same in Python, with `archon-keymaster`. Its `Keymaster` takes the node's client (`GatekeeperClient(url)` from `keymaster.gatekeeper_client`), a wallet store (`JsonWalletStore` from `keymaster.wallet_store`, or a SQLite or Redis store), the passphrase and optionally `default_registry`. Its methods are the TypeScript library's, in snake case and awaited (`create_id`, `resolve_did`, `verify_response`), and their options and results are dictionaries with the same keys as in TypeScript. Chapters 3 to 7, 10 and 13 repeat their first example in Python, with the same output wherever the two ports report the same thing.
+The same in Python, with `archon-keymaster`. Its `Keymaster` takes the node's client (`GatekeeperClient(url)` from `keymaster.gatekeeper_client`), a wallet store (`JsonWalletStore` from `keymaster.wallet_store`, or a SQLite or Redis store), the passphrase and optionally `default_registry`. Its methods are the TypeScript library's, in snake case and awaited (`create_id`, `resolve_did`, `verify_response`), and their options and results are dictionaries with the same keys as in TypeScript. Chapters 3 to 8, 11 and 14 repeat their first example in Python, with the same output wherever the two ports report the same thing.
 
 ```py
 # A Keymaster library in the app's own process, from Python, with its wallet in
@@ -511,7 +512,7 @@ And her change to it: Alice
 
 The example checks its results with `node:assert`, which throws on a failure, so the same checks work inside any test runner: call the function from a test, as the book's own tests call each example's default export.
 
-Anchoring is the other thing a test does itself. A test node has no chain mediator, so nothing on a chain registry is ever anchored unless the test anchors it, by adding a block and importing the operations waiting for the registry as that block's receipts. Memeplex needs this, because it attributes objects only on the mainnets it permits and a grant is valid only there: add `BTC:mainnet` to the node's `registries` and anchor what the test publishes. Chapter 9's examples do so with `anchor` in `examples/09-publishing/node.ts`. Do not add a test registry to make a grant valid elsewhere; the verifier would not accept it.
+Anchoring is the other thing a test does itself. A test node has no chain mediator, so nothing on a chain registry is ever anchored unless the test anchors it, by adding a block and importing the operations waiting for the registry as that block's receipts. Memeplex needs this, because it attributes objects only on the mainnets it permits and a grant is valid only there: add `BTC:mainnet` to the node's `registries` and anchor what the test publishes. Chapter 10's examples do so with `anchor` in `examples/10-publishing/node.ts`. Do not add a test registry to make a grant valid elsewhere; the verifier would not accept it.
 
 An app that talks to a Keymaster service or a Drawbridge over HTTP is tested against the test stack instead, as the book's stack examples are; the book's README says how to start it.
 
@@ -520,7 +521,7 @@ An app that talks to a Keymaster service or a Drawbridge over HTTP is tested aga
 - `@didcid/keymaster`: the Keymaster library and its wallet stores, and the `keymaster` command line tool.
 - `@didcid/clients`: HTTP clients for a node's Gatekeeper (`/gatekeeper`), Drawbridge (`/drawbridge`) and a Keymaster service (`/keymaster`), and the types they share. It does not depend on the other packages, so a browser app that only reads from a node needs only this one.
 - `@didcid/cipher`: the cryptography a Keymaster library uses, for Node.js (`/node`) and browsers (`/web`).
-- `@didcid/memeplex`: the Memeplex verifier and client (chapter 9), with no runtime dependencies.
+- `@didcid/memeplex`: the Memeplex verifier and client (chapter 10), with no runtime dependencies.
 
 For Python:
 
@@ -742,7 +743,7 @@ At <time 1> the version was 1
 
 ## Public data
 
-`mergeData(did, data)` stores public data on a DID: it adds the members of `data` to the DID's current `didDocumentData`, replaces members it names, and removes a member whose value is `null`. Anyone who resolves the DID can read it, so it suits a display name or a list of topics, never anything private (chapter 6 covers private data).
+`mergeData(did, data)` stores public data on a DID: it adds the members of `data` to the DID's current `didDocumentData`, replaces members it names, and removes a member whose value is `null`. Anyone who resolves the DID can read it, so it suits a display name or a list of topics, never anything private (chapter 7 covers private data).
 
 `updateDID(did, { didDocument, didDocumentData })` is the general form. Each part it is given replaces that part of the DID whole, so to change one field, resolve the DID first and pass the part back with the field changed. `mergeData` does this for the data.
 
@@ -927,9 +928,9 @@ With the key in place, the wallet signs and encrypts as a Nostr client would:
 - `signNostrEvent(event)` takes an event's `created_at`, `kind`, `tags` and `content` and returns it with the `id`, `pubkey` and `sig` that NIP-01 defines, signed as the current identity. Keymaster does not send the event anywhere; the app publishes it to the relays it chooses.
 - `nip44Encrypt(peer, plaintext)` and `nip44Decrypt(peer, ciphertext)` encrypt and decrypt with NIP-44 between the identity's key and another Nostr key, given as its 64-character hex `pubkey`. The peer's key can come from its DID's `didDocumentData.nostr`, so two Archon identities can exchange NIP-44 messages through Nostr relays without exchanging keys first.
 
-A name registered with Herald (chapter 4) also works as a Nostr address: Herald answers NIP-05 lookups (`/.well-known/nostr.json?name=<name>`) with the key the name's DID publishes, so a Nostr client that checks `name@domain` finds the user's key. Chapter 8 covers paying such a name, including Nostr zaps.
+A name registered with Herald (chapter 5) also works as a Nostr address: Herald answers NIP-05 lookups (`/.well-known/nostr.json?name=<name>`) with the key the name's DID publishes, so a Nostr client that checks `name@domain` finds the user's key. Chapter 9 covers paying such a name, including Nostr zaps.
 
-The published key is a claim like any other public data (chapter 13): it says which Nostr key the identity uses, and an event signed by that key was signed by whoever holds it, which after `exportNsec` includes the Nostr client it was given to.
+The published key is a claim like any other public data (chapter 14): it says which Nostr key the identity uses, and an event signed by that key was signed by whoever holds it, which after `exportNsec` includes the Nostr client it was given to.
 
 ```ts
 import CipherNode from '@didcid/cipher/node';
@@ -1144,19 +1145,19 @@ Version 2 of did:cid:…1 : {
 ```
 
 
-# 4. Sign-in
+# 5. Sign-in
 
 **At the end of this chapter** you can sign users in to an app with their wallets: create a challenge, hand it to a wallet, check the answer, and keep a session. You can also sign users in through Herald, the node's OpenID Connect provider, from an app that already speaks OpenID Connect.
 
 **It needs** chapter 3, and a Keymaster with an identity of the app's own. The last example needs a node running Herald; the others are given a Keymaster.
 
-**Examples:** `challenge.ts` and `web-login.ts`, run in-process, and `herald-oidc.ts`, run against a node, all in `examples/04-sign-in/`. `challenge.py` is `challenge.ts` in Python, run against a node.
+**Examples:** `challenge.ts` and `web-login.ts`, run in-process, and `herald-oidc.ts`, run against a node, all in `examples/05-sign-in/`. `challenge.py` is `challenge.ts` in Python, run against a node.
 
 ## Challenge and response
 
 An app proves who a user is by asking their wallet. It never stores a password, and it never holds the user's keys.
 
-1. The app creates a challenge with `createChallenge(challenge, options)`. A challenge is an asset DID controlled by the app's identity. Its contents can name a `callback`, the address where a wallet sends its answer, and the `credentials` the app asks for (chapter 5). It expires after an hour unless `validUntil` says otherwise, and it is created on `hyperswarm`, or on `local` when the app's identity is on `local`.
+1. The app creates a challenge with `createChallenge(challenge, options)`. A challenge is an asset DID controlled by the app's identity. Its contents can name a `callback`, the address where a wallet sends its answer, and the `credentials` the app asks for (chapter 6). It expires after an hour unless `validUntil` says otherwise, and it is created on `hyperswarm`, or on `local` when the app's identity is on `local`.
 2. The user's wallet answers with `createResponse(challenge)`. The response is another asset DID, created by the user's identity and encrypted to the app's, so only the app can read it.
 3. The app checks the answer with `verifyResponse(response)`. It returns the `challenge` the response answers, `match`, and the `responder`, the user's DID.
 
@@ -1203,7 +1204,7 @@ export default async function challenge({ keymaster, newKeymaster, log }: Book) 
 }
 ```
 
-*`04-sign-in/challenge.ts`*
+*`05-sign-in/challenge.ts`*
 
 Output:
 
@@ -1264,7 +1265,7 @@ async def challenge(book: Book) -> None:
 run(challenge)
 ```
 
-*`04-sign-in/challenge.py`*
+*`05-sign-in/challenge.py`*
 
 Output:
 
@@ -1452,7 +1453,7 @@ export default async function webLogin({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`04-sign-in/web-login.ts`*
+*`05-sign-in/web-login.ts`*
 
 Output:
 
@@ -1599,7 +1600,7 @@ export default async function heraldOidc({ keymaster, log, stack }: Book) {
 }
 ```
 
-*`04-sign-in/herald-oidc.ts`*
+*`05-sign-in/herald-oidc.ts`*
 
 Output:
 
@@ -1625,16 +1626,16 @@ What it does not keep:
 - the user's keys, which never leave the wallet;
 - the response DID as a credential: it proves one sign-in and anyone can read its DID on the node.
 
-To sign the user in again, the app asks for a new answer to a new challenge. To check something about the user beyond who they are, such as a membership, the app asks for a credential in the challenge (chapter 5).
+To sign the user in again, the app asks for a new answer to a new challenge. To check something about the user beyond who they are, such as a membership, the app asks for a credential in the challenge (chapter 6).
 
 
-# 5. Credentials
+# 6. Credentials
 
 **At the end of this chapter** you can issue a credential to a user, hold one in a wallet, ask a user to present credentials and check what they present, update and revoke a credential, check a presentation as of a past time, and change a kind of credential while credentials of the old kind are still held.
 
-**It needs** chapters 3 and 4: a credential is presented by answering a challenge. The examples are given Keymasters on one node, one for each party.
+**It needs** chapters 3 and 5: a credential is presented by answering a challenge. The examples are given Keymasters on one node, one for each party.
 
-**Examples:** `issue-and-verify.ts`, `revoke.ts`, `past-time.ts` and `schema-versions.ts`, all run in-process, in `examples/05-credentials/`. `issue-and-verify.py` is `issue-and-verify.ts` in Python, run against a node.
+**Examples:** `issue-and-verify.ts`, `revoke.ts`, `past-time.ts` and `schema-versions.ts`, all run in-process, in `examples/06-credentials/`. `issue-and-verify.py` is `issue-and-verify.ts` in Python, run against a node.
 
 ## Three parties
 
@@ -1650,9 +1651,9 @@ Keymaster checks only that a schema has `$schema` and `properties`. It does not 
 
 ## Issuing
 
-The issuer builds the credential with `bindCredential(subject, { schema, claims, validFrom, validUntil })`, which fills in the issuer (the current identity), the subject and the schema, and signs and stores it with `issueCredential(credential)`. The credential is an asset of the issuer's, and the node holds only ciphertext. When the subject is a `did:cid` DID, it is encrypted to the subject and the issuer. When the subject is a DID of another method, it is encrypted to the issuer alone, so the subject cannot read the asset, and the credential reaches them as a signed DIDComm attachment instead (chapter 7). Its DID is written into the credential as its `id` before the issuer signs it, so a copy of the credential under another DID does not verify.
+The issuer builds the credential with `bindCredential(subject, { schema, claims, validFrom, validUntil })`, which fills in the issuer (the current identity), the subject and the schema, and signs and stores it with `issueCredential(credential)`. The credential is an asset of the issuer's, and the node holds only ciphertext. When the subject is a `did:cid` DID, it is encrypted to the subject and the issuer. When the subject is a DID of another method, it is encrypted to the issuer alone, so the subject cannot read the asset, and the credential reaches them as a signed DIDComm attachment instead (chapter 8). Its DID is written into the credential as its `id` before the issuer signs it, so a copy of the credential under another DID does not verify.
 
-`issueCredential` returns the credential's DID. The issuer gives it to the holder: `sendCredential(did)` creates a notice to the subject naming it, which the holder's wallet finds when it checks its notices (chapter 7), or the app can hand the DID over itself. `listIssued()` lists what the current identity has issued.
+`issueCredential` returns the credential's DID. The issuer gives it to the holder: `sendCredential(did)` creates a notice to the subject naming it, which the holder's wallet finds when it checks its notices (chapter 8), or the app can hand the DID over itself. `listIssued()` lists what the current identity has issued.
 
 ## Holding
 
@@ -1728,7 +1729,7 @@ export default async function issueAndVerify({ keymaster, newKeymaster, log }: B
 }
 ```
 
-*`05-credentials/issue-and-verify.ts`*
+*`06-credentials/issue-and-verify.ts`*
 
 Output:
 
@@ -1826,7 +1827,7 @@ async def issue_and_verify(book: Book) -> None:
 run(issue_and_verify)
 ```
 
-*`05-credentials/issue-and-verify.py`*
+*`06-credentials/issue-and-verify.py`*
 
 Output:
 
@@ -1866,7 +1867,7 @@ It then assigns the kept credentials to the requests, one each, by schema and is
 
 What it does not check: a credential's `validFrom` and `validUntil`, and the claims themselves. A verifier that cares reads them from `vps`.
 
-Two things follow. The challenge is created by an identity of the verifier's and the response is encrypted to it, so `verifyResponse` has to decrypt it as that same identity. By default both calls act as the current identity; on a shared Keymaster service, whose current identity every caller shares (chapter 2), a verifier names its identity instead, as `controller` in `createChallenge`'s options and `identity` in `verifyResponse`'s, so that another caller changing the current identity in between does not break the check. Chapter 12's apps do this. And a challenge and a response are created to expire an hour later, after which a node may remove them, so a verifier keeps the result of a check, not the response's DID.
+Two things follow. The challenge is created by an identity of the verifier's and the response is encrypted to it, so `verifyResponse` has to decrypt it as that same identity. By default both calls act as the current identity; on a shared Keymaster service, whose current identity every caller shares (chapter 2), a verifier names its identity instead, as `controller` in `createChallenge`'s options and `identity` in `verifyResponse`'s, so that another caller changing the current identity in between does not break the check. Chapter 13's apps do this. And a challenge and a response are created to expire an hour later, after which a node may remove them, so a verifier keeps the result of a check, not the response's DID.
 
 ## Updating and revoking
 
@@ -1925,7 +1926,7 @@ export default async function revoke({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`05-credentials/revoke.ts`*
+*`06-credentials/revoke.ts`*
 
 Output:
 
@@ -1985,7 +1986,7 @@ export default async function pastTime({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`05-credentials/past-time.ts`*
+*`06-credentials/past-time.ts`*
 
 Output:
 
@@ -2003,7 +2004,7 @@ A credential names its schema by DID, in `credentialSchema.id`, and a request ma
 - **An incompatible change**, such as a renamed or removed field or a claim whose meaning changes, gets a new schema with a new DID. A verifier then asks for the kind it understands. A request names one schema, and `match` needs every request met, so a verifier that accepts either kind during a change creates a challenge for each, or reads `vps` itself instead of relying on `match`.
 - **Moving a credential to the new schema** is an update: the issuer reads it, sets the new `credentialSchema` and claims, and calls `updateCredential`. The credential keeps its DID, the holder's wallet reads the new content there, and presentations made before no longer verify. An issuer that has many holders can instead issue new credentials and revoke the old ones once holders have accepted them.
 
-The same holds for any JSON an app stores, in public data, assets or vault items: whatever reads it later may find versions written by an older app. Put a version number in each stored document, as Memeplex's feed and collection documents start with `"feed": 1` and `"collection": 1` (chapter 9), and have the reader handle every version it can still find, or rewrite old documents when it next writes them.
+The same holds for any JSON an app stores, in public data, assets or vault items: whatever reads it later may find versions written by an older app. Put a version number in each stored document, as Memeplex's feed and collection documents start with `"feed": 1` and `"collection": 1` (chapter 10), and have the reader handle every version it can still find, or rewrite old documents when it next writes them.
 
 ```ts
 import type { Book } from '../book.js';
@@ -2068,7 +2069,7 @@ export default async function schemaVersions({ keymaster, newKeymaster, log }: B
 }
 ```
 
-*`05-credentials/schema-versions.ts`*
+*`06-credentials/schema-versions.ts`*
 
 Output:
 
@@ -2090,16 +2091,16 @@ Matches the first schema: false the second: true
 
 ## Over DIDComm
 
-A credential can also be sent as a DIDComm message: `sendCredentialDidComm(did, to)` sends the signed credential itself, which also reaches a holder whose DID is not a `did:cid`. An Archon holder's wallet accepts it with `acceptCredentialDidComm(message)`, which checks that the attached credential is the one its DID holds. Chapter 7 covers DIDComm.
+A credential can also be sent as a DIDComm message: `sendCredentialDidComm(did, to)` sends the signed credential itself, which also reaches a holder whose DID is not a `did:cid`. An Archon holder's wallet accepts it with `acceptCredentialDidComm(message)`, which checks that the attached credential is the one its DID holds. Chapter 8 covers DIDComm.
 
 
-# 6. Shared data: groups, vaults and polls
+# 7. Shared data: groups, vaults and polls
 
 **At the end of this chapter** you can keep a list of members, share private data with some identities and not others, encrypt data for one identity, run a poll, and store files.
 
 **It needs** chapter 3. The examples are given Keymasters on one node, one for each party.
 
-**Examples:** `members-only.ts`, `poll.ts` and `file.ts`, all run in-process, in `examples/06-shared-data/`. `members-only.py` is `members-only.ts` in Python, run against a node.
+**Examples:** `members-only.ts`, `poll.ts` and `file.ts`, all run in-process, in `examples/07-shared-data/`. `members-only.py` is `members-only.ts` in Python, run against a node.
 
 ## What is public
 
@@ -2189,7 +2190,7 @@ export default async function membersOnly({ keymaster, newKeymaster, log }: Book
 }
 ```
 
-*`06-shared-data/members-only.ts`*
+*`07-shared-data/members-only.ts`*
 
 Output:
 
@@ -2294,7 +2295,7 @@ async def members_only(book: Book) -> None:
 run(members_only)
 ```
 
-*`06-shared-data/members-only.py`*
+*`07-shared-data/members-only.py`*
 
 Output:
 
@@ -2335,7 +2336,7 @@ For data meant for one identity, a vault is more than needed. `encryptMessage(te
 
 A poll is a vault whose members are its voters. `createPoll(config)` creates one from `{ version: 2, name, description, options, deadline }`, with two to ten options and a deadline in the future; `pollTemplate()` returns a config to start from. `addPollVoter(poll, voter)` and `removePollVoter(poll, voter)` change the voters, and `sendPoll(poll)` sends each voter a notice naming the poll.
 
-A voter votes with `votePoll(poll, vote)`, where `vote` is the option's number counting from 1, or 0 to spoil the ballot. The ballot is an asset of the voter's, encrypted to the poll's owner and the voter, and `sendBallot(ballot, poll)` sends the owner a notice naming it. The owner's wallet records a ballot in the poll with `updatePoll(ballot)`, which checks that the voter may vote and the deadline has not passed; a wallet that checks its notices does this for every ballot it finds (chapter 7).
+A voter votes with `votePoll(poll, vote)`, where `vote` is the option's number counting from 1, or 0 to spoil the ballot. The ballot is an asset of the voter's, encrypted to the poll's owner and the voter, and `sendBallot(ballot, poll)` sends the owner a notice naming it. The owner's wallet records a ballot in the poll with `updatePoll(ballot)`, which checks that the voter may vote and the deadline has not passed; a wallet that checks its notices does this for every ballot it finds (chapter 8).
 
 `viewPoll(poll)` shows the poll to its owner and its voters, the only identities that can decrypt it; anyone else, and any other node, sees only the encrypted record. The owner sees the count, how many have voted, and every ballot with its voter. A poll is final when its deadline has passed or everyone eligible has voted, and the owner is eligible too. Once it is final, `publishPoll(poll)` writes the results into the poll for the voters to read, without who voted how unless `{ reveal: true }` is given; `unpublishPoll(poll)` takes them out.
 
@@ -2406,7 +2407,7 @@ export default async function poll({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`06-shared-data/poll.ts`*
+*`07-shared-data/poll.ts`*
 
 Output:
 
@@ -2479,7 +2480,7 @@ export default async function file({ keymaster, log }: Book) {
 }
 ```
 
-*`06-shared-data/file.ts`*
+*`07-shared-data/file.ts`*
 
 Output:
 
@@ -2497,17 +2498,17 @@ Bob decrypts: The gate code is 4321.
 ```
 
 
-# 7. Messaging: dmail and DIDComm
+# 8. Messaging: dmail and DIDComm
 
 **At the end of this chapter** you can send private messages between identities: dmail, which is stored on the node, and DIDComm, which is delivered through a relay and reaches software outside Archon. You will know what each keeps private and what it leaves public.
 
-**It needs** chapters 3 and 6: a dmail is a vault. The DIDComm example needs a node that runs the DIDComm relay behind its Drawbridge.
+**It needs** chapters 3 and 7: a dmail is a vault. The DIDComm example needs a node that runs the DIDComm relay behind its Drawbridge.
 
-**Examples:** `dmail.ts`, run in-process, and `didcomm.ts`, run against a node, in `examples/07-messaging/`. `dmail.py` is `dmail.ts` in Python, run against a node.
+**Examples:** `dmail.ts`, run in-process, and `didcomm.ts`, run against a node, in `examples/08-messaging/`. `dmail.py` is `dmail.ts` in Python, run against a node.
 
 ## Dmail
 
-A dmail is a vault (chapter 6) whose members are its recipients and which holds the message as the item `dmail`, `{ to, cc, subject, body, reference }`, and any attachments as further items. Recipients are identities, named by DID or by a name in the sender's wallet; a group cannot be one. `reference` is optional and names the dmail that a reply answers.
+A dmail is a vault (chapter 7) whose members are its recipients and which holds the message as the item `dmail`, `{ to, cc, subject, body, reference }`, and any attachments as further items. Recipients are identities, named by DID or by a name in the sender's wallet; a group cannot be one. `reference` is optional and names the dmail that a reply answers.
 
 - `createDmail(message)` creates the vault, adds each recipient in `to` and `cc` as a member, stores the message, and files it in the sender's wallet as `draft`. It returns the dmail's DID.
 - `addDmailAttachment(did, name, bytes)`, `removeDmailAttachment(did, name)`, `listDmailAttachments(did)` and `getDmailAttachment(did, name)` manage attachments. The name `dmail` is reserved for the message.
@@ -2518,7 +2519,7 @@ A dmail is a vault (chapter 6) whose members are its recipients and which holds 
 
 ### Notices
 
-A notice is a public asset `{ notice: { to, dids } }` that tells identities to look at some DIDs. `sendDmail` creates one on `hyperswarm` naming the recipients and the dmail, valid for seven days. Polls, ballots and credentials are sent with notices too (chapters 5 and 6).
+A notice is a public asset `{ notice: { to, dids } }` that tells identities to look at some DIDs. `sendDmail` creates one on `hyperswarm` naming the recipients and the dmail, valid for seven days. Polls, ballots and credentials are sent with notices too (chapters 6 and 7).
 
 A recipient's wallet finds notices with `refreshNotices()`, which searches its node for notices that name the current identity, imports what each names, and drops notices that have expired or been removed. A dmail is filed in the recipient's wallet as `inbox` and `unread`. The wallet does nothing until the app calls `refreshNotices()`, so an app calls it when it starts and from time to time.
 
@@ -2593,7 +2594,7 @@ export default async function dmail({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`07-messaging/dmail.ts`*
+*`08-messaging/dmail.ts`*
 
 Output:
 
@@ -2695,7 +2696,7 @@ async def dmail(book: Book) -> None:
 run(dmail)
 ```
 
-*`07-messaging/dmail.py`*
+*`08-messaging/dmail.py`*
 
 Output:
 
@@ -2810,7 +2811,7 @@ export default async function didcomm({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`07-messaging/didcomm.ts`*
+*`08-messaging/didcomm.ts`*
 
 Output:
 
@@ -2841,17 +2842,17 @@ An identity can receive through a mediator instead of its own node: it publishes
 ## Which one to use
 
 - **Dmail** needs nothing but a node: the message is a vault on the node, and the notice tells the recipient's wallet where to look. It suits messages between Archon identities that may be read later and kept, with attachments. Who wrote to whom is public.
-- **DIDComm** needs a relay, and a recipient that has published an endpoint. It is a standard envelope, so it reaches DIDComm software outside Archon. The relay keeps the encrypted message in the recipient's mailbox on its node until the recipient acknowledges it (`ackDidComm`) or for seven days, while a dmail stays on the node as a vault for as long as it exists. Cashu payments to a DID travel this way (chapter 8).
+- **DIDComm** needs a relay, and a recipient that has published an endpoint. It is a standard envelope, so it reaches DIDComm software outside Archon. The relay keeps the encrypted message in the recipient's mailbox on its node until the recipient acknowledges it (`ackDidComm`) or for seven days, while a dmail stays on the node as a vault for as long as it exists. Cashu payments to a DID travel this way (chapter 9).
 - **NIP-44 over Nostr** needs Nostr keys on both identities and relays the app chooses. Keymaster only encrypts and decrypts (chapter 3), and the app sends and receives the events itself. It suits an app whose users are on Nostr already.
 
 
-# 8. Payments: Lightning, L402 and Cashu
+# 9. Payments: Lightning, L402 and Cashu
 
 **At the end of this chapter** you can receive and make Lightning payments from an identity, pay a node that charges for its API, charge for your own, and hold, send and receive ecash with Cashu, including to a DID.
 
-**It needs** chapter 3, and chapter 7 for payments to a DID. Every example needs a node with Drawbridge: Lightning needs the node's Lightning service, and Cashu its mint, or another mint.
+**It needs** chapter 3, and chapter 8 for payments to a DID. Every example needs a node with Drawbridge: Lightning needs the node's Lightning service, and Cashu its mint, or another mint.
 
-**Examples:** `cashu.ts` and `cashu-to-did.ts`, run against a node, and `lightning.ts` and `l402.ts`, which run against regtest Lightning in `tests/cashu-regtest` rather than in the book's tests, in `examples/08-payments/`. `cashu.py` is `cashu.ts` in Python, run against a node.
+**Examples:** `cashu.ts` and `cashu-to-did.ts`, run against a node, and `lightning.ts` and `l402.ts`, which run against regtest Lightning in `tests/cashu-regtest` rather than in the book's tests, in `examples/09-payments/`. `cashu.py` is `cashu.ts` in Python, run against a node.
 
 ## Lightning
 
@@ -2866,7 +2867,7 @@ A node's Drawbridge can offer Lightning wallets, kept by the node's Lightning se
 - `publishLightning()` registers the identity's invoice key with the node, with a proof signed by the DID's key, and adds a `Lightning` service to the DID document, `<public address>/invoice/<DID suffix>`, where anyone can ask for an invoice to pay the identity. `unpublishLightning()` takes both out.
 - `zapLightning(recipient, amount, memo)` pays a DID that has published a Lightning service, or a Lightning address (`name@domain`). The node fetches an invoice from the recipient's endpoint and pays it only if it is for exactly the zap's amount and has not expired, and, for a Lightning address, commits to the address's metadata as LUD-06 requires; otherwise the zap fails and nothing is paid.
 
-A name registered with Herald (chapter 4) is a Lightning address: Herald answers LUD-06 requests for `name@domain` with invoices from the Lightning service the name's DID publishes. It also takes Nostr zaps (NIP-57) to the name when the name's DID publishes a Nostr key (chapter 3), its Lightning wallet is on the node, and the node runs the Lightning mediator with an invoice key for Herald. Herald then asks the mediator for an invoice that commits to the sender's zap request, and once it is paid signs the zap receipt with a key of its own and sends it to the relays the request names. Herald watches a zap for payment only until its invoice expires or for 10 minutes, whichever comes first, and keeps the zaps it watches in memory only. A zap paid after that, or after Herald restarts, reaches the wallet but gets no receipt.
+A name registered with Herald (chapter 5) is a Lightning address: Herald answers LUD-06 requests for `name@domain` with invoices from the Lightning service the name's DID publishes. It also takes Nostr zaps (NIP-57) to the name when the name's DID publishes a Nostr key (chapter 3), its Lightning wallet is on the node, and the node runs the Lightning mediator with an invoice key for Herald. Herald then asks the mediator for an invoice that commits to the sender's zap request, and once it is paid signs the zap receipt with a key of its own and sends it to the relays the request names. Herald watches a zap for payment only until its invoice expires or for 10 minutes, whichever comes first, and keeps the zaps it watches in memory only. A zap paid after that, or after Herald restarts, reaches the wallet but gets no receipt.
 
 ```ts
 import type { Book } from '../book.js';
@@ -2937,7 +2938,7 @@ async function aliceAgrees(amount: number) {
 }
 ```
 
-*`08-payments/lightning.ts`*
+*`09-payments/lightning.ts`*
 
 This example is not run by the book's tests: the test stack runs no Lightning node. `tests/cashu-regtest/run.sh`, which is not part of CI, runs it against regtest Lightning instead.
 
@@ -3083,11 +3084,11 @@ export default async function l402({ keymaster, stack, log }: Book) {
 }
 ```
 
-*`08-payments/l402.ts`*
+*`09-payments/l402.ts`*
 
 This example is not run by the book's tests: the test stack's Drawbridge does not charge for its API. `tests/cashu-regtest/run.sh`, which is not part of CI, runs it against a regtest node whose Drawbridge does, paying once by Lightning and once with Cashu.
 
-An app charges for its own API the same way, with its own identity's wallet: for Lightning, it creates an invoice with `createLightningInvoice`, ties it to the request, and serves the request once `checkLightningPayment` says it was paid. For Cashu, it hands out a NUT-18 payment request for a mint it trusts (`PaymentRequest` from `@cashu/cashu-ts`), takes a token with the request, and redeems it with `receiveCashu` before serving it, comparing what `receiveCashu` reports received with the price. Chapter 12's paid API does this.
+An app charges for its own API the same way, with its own identity's wallet: for Lightning, it creates an invoice with `createLightningInvoice`, ties it to the request, and serves the request once `checkLightningPayment` says it was paid. For Cashu, it hands out a NUT-18 payment request for a mint it trusts (`PaymentRequest` from `@cashu/cashu-ts`), takes a token with the request, and redeems it with `receiveCashu` before serving it, comparing what `receiveCashu` reports received with the price. Chapter 13's paid API does this.
 
 ## Cashu
 
@@ -3206,7 +3207,7 @@ async function aliceAgrees(amount: number) {
 }
 ```
 
-*`08-payments/cashu.ts`*
+*`09-payments/cashu.ts`*
 
 Output:
 
@@ -3345,7 +3346,7 @@ async def alice_agrees(amount: int) -> bool:
 run(cashu)
 ```
 
-*`08-payments/cashu.py`*
+*`09-payments/cashu.py`*
 
 Output:
 
@@ -3385,7 +3386,7 @@ Alice: {
 
 ### Paying a DID
 
-`sendCashuTo(recipient, amount, { memo, locktime })` sends ecash that only the recipient can redeem. The token is locked (NUT-11) to the key in the recipient's confirmed DID document, and the sender can take it back with `reclaimCashu` once the locktime has passed: three days unless given, at most seven, which is how long a relay keeps a message. The token goes to the recipient's DIDComm mailbox in a message, so the recipient must have published a DIDComm endpoint (chapter 7), and the mint must support NUT-11. If the message cannot be delivered, the result says so in `delivered` and `error`, and `checkCashu()` sends it again.
+`sendCashuTo(recipient, amount, { memo, locktime })` sends ecash that only the recipient can redeem. The token is locked (NUT-11) to the key in the recipient's confirmed DID document, and the sender can take it back with `reclaimCashu` once the locktime has passed: three days unless given, at most seven, which is how long a relay keeps a message. The token goes to the recipient's DIDComm mailbox in a message, so the recipient must have published a DIDComm endpoint (chapter 8), and the mint must support NUT-11. If the message cannot be delivered, the result says so in `delivered` and `error`, and `checkCashu()` sends it again.
 
 The recipient's `listCashuMessages()` lists the payments in the mailbox, with the sender when the message is authenticated, and whether this identity can redeem each; `receiveCashuMessages()` redeems them. A token message stays in the mailbox until it is redeemed, so `receiveDidComm` leaves it there for these.
 
@@ -3455,7 +3456,7 @@ async function fund(wallet: Keymaster, amount: number) {
 }
 ```
 
-*`08-payments/cashu-to-did.ts`*
+*`09-payments/cashu-to-did.ts`*
 
 Output:
 
@@ -3481,13 +3482,13 @@ Alice: {
 - Expect payments to fail and to take time: an invoice can expire, a mint can be unreachable, and a message can wait in a mailbox. `checkCashu()` settles what was left open.
 
 
-# 9. Publishing: Memeplex
+# 10. Publishing: Memeplex
 
 **At the end of this chapter** you can publish on Memeplex, Archon's publishing protocol: as yourself, under your own key, and as a client that publishes for its users under grants they give it. You will know when a publication counts, and how to read what counts back from an indexer.
 
-**It needs** chapter 3, and chapter 6 for content stored on the node. Publishing for real needs a node that anchors on one of the chains Memeplex permits, and reading needs a node that runs the Memeplex indexer behind its Drawbridge.
+**It needs** chapter 3, and chapter 7 for content stored on the node. Publishing for real needs a node that anchors on one of the chains Memeplex permits, and reading needs a node that runs the Memeplex indexer behind its Drawbridge.
 
-**Examples:** `own-post.ts`, `client-grant.ts` and `status.ts`, all run in-process, in `examples/09-publishing/`. `own-post.py` is `own-post.ts` in Python, run against a node.
+**Examples:** `own-post.ts`, `client-grant.ts` and `status.ts`, all run in-process, in `examples/10-publishing/`. `own-post.py` is `own-post.ts` in Python, run against a node.
 
 ## The model
 
@@ -3511,7 +3512,7 @@ An object counts only once a block on its registry anchors it, and only on these
 
 Anything published on another registry, a testnet, `local`, `hyperswarm` or `pin`, is never attributed. The reason is that attribution compares positions on one chain: an object under a grant counts only where its block comes after the grant's creation and before the grant ended, and a publisher can backdate the time it signs but cannot put an operation in an earlier block. Until its block is found, an object is pending: the node shares it at once, but a reader that follows the rules does not show it as the author's. Do not take `didDocumentMetadata.confirmed` as a sign that an object counts: it is `true` for every creation from the start, anchored or not.
 
-The examples run on a node in their own process, which has no chain. Each one anchors what it publishes itself with `anchor` from [`node.ts`](../../book/examples/09-publishing/node.ts), which puts the operations waiting for `BTC:mainnet` in a new block, as the node's chain mediator does when it finds its batch. On a real node, the mediator does this, and an operation waits for the next batch that the mediator anchors.
+The examples run on a node in their own process, which has no chain. Each one anchors what it publishes itself with `anchor` from [`node.ts`](../../book/examples/10-publishing/node.ts), which puts the operations waiting for `BTC:mainnet` in a new block, as the node's chain mediator does when it finds its batch. On a real node, the mediator does this, and an operation waits for the next batch that the mediator anchors.
 
 ## Publishing as yourself
 
@@ -3582,7 +3583,7 @@ export default async function ownPost({ keymaster, gatekeeper, log }: Book) {
 }
 ```
 
-*`09-publishing/own-post.ts`*
+*`10-publishing/own-post.ts`*
 
 Output:
 
@@ -3677,7 +3678,7 @@ async def own_post(book: Book) -> None:
 run(own_post)
 ```
 
-*`09-publishing/own-post.py`*
+*`10-publishing/own-post.py`*
 
 Output:
 
@@ -3791,7 +3792,7 @@ export default async function clientGrant({ keymaster, newKeymaster, gatekeeper,
 }
 ```
 
-*`09-publishing/client-grant.ts`*
+*`10-publishing/client-grant.ts`*
 
 Output:
 
@@ -3915,7 +3916,7 @@ export default async function status({ gatekeeper, log }: Book) {
 }
 ```
 
-*`09-publishing/status.ts`*
+*`10-publishing/status.ts`*
 
 Output:
 
@@ -3940,16 +3941,16 @@ Alice's timeline: [
 
 ## Running a site
 
-Memepool is a Memeplex client run as a service, with pages for reading and writing (the `memepool` Compose profile). Users sign in with their wallets and grant it the right to publish for them; it publishes under those grants with its own key, kept in a wallet of its own. A Memepool site can run on a node, or on a host of its own with only the Memepool service and an indexer, using a remote node's Drawbridge: `docker/memepool-host` does that, and the remote Drawbridge must not charge for its API (chapter 8). Chapter 12 builds a smaller publishing site from this chapter's code.
+Memepool is a Memeplex client run as a service, with pages for reading and writing (the `memepool` Compose profile). Users sign in with their wallets and grant it the right to publish for them; it publishes under those grants with its own key, kept in a wallet of its own. A Memepool site can run on a node, or on a host of its own with only the Memepool service and an indexer, using a remote node's Drawbridge: `docker/memepool-host` does that, and the remote Drawbridge must not charge for its API (chapter 9). Chapter 13 builds a smaller publishing site from this chapter's code.
 
 
-# 10. Agents
+# 11. Agents
 
 **At the end of this chapter** you can give an AI agent an identity of its own, show who stands behind it, and connect it to Archon through the MCP server, with the limits that keep it from doing what its user did not ask for.
 
-**It needs** chapters 3 and 5. The MCP example needs a node with Drawbridge; the agent's identity example is given a Keymaster.
+**It needs** chapters 3 and 6. The MCP example needs a node with Drawbridge; the agent's identity example is given a Keymaster.
 
-**Examples:** `agent-identity.ts`, run in-process, and `mcp.ts`, run against a node, in `examples/10-agents/`. `agent-identity.py` is `agent-identity.ts` in Python, run against a node.
+**Examples:** `agent-identity.ts`, run in-process, and `mcp.ts`, run against a node, in `examples/11-agents/`. `agent-identity.py` is `agent-identity.ts` in Python, run against a node.
 
 ## An agent's own DID
 
@@ -3959,7 +3960,7 @@ An agent is given an identity of its own, created in a wallet that the agent use
 - **What the agent does is the agent's.** Everything the agent signs is signed by its DID, so a reader can tell the agent's work from the user's, and the user's identity carries no history the user did not make.
 - **The agent can be stopped.** Its user or operator revokes what was given to it, a credential or a grant, and the agent's own DID can be revoked, without changing the user's identity.
 
-Where the agent acts for a user, the user gives it something it can show, signed by the user's own wallet: a credential to the agent's DID (chapter 5), or a Memeplex grant to publish in the user's name (chapter 9). A wallet can hold several identities; Keymaster's Memeplex commands take an `identity` option to act as one of them without changing the wallet's current identity.
+Where the agent acts for a user, the user gives it something it can show, signed by the user's own wallet: a credential to the agent's DID (chapter 6), or a Memeplex grant to publish in the user's name (chapter 10). A wallet can hold several identities; Keymaster's Memeplex commands take an `identity` option to act as one of them without changing the wallet's current identity.
 
 ## Who stands behind it
 
@@ -4020,7 +4021,7 @@ export default async function agentIdentity({ keymaster, newKeymaster, log }: Bo
 }
 ```
 
-*`10-agents/agent-identity.ts`*
+*`11-agents/agent-identity.ts`*
 
 Output:
 
@@ -4091,7 +4092,7 @@ async def agent_identity(book: Book) -> None:
 run(agent_identity)
 ```
 
-*`10-agents/agent-identity.py`*
+*`11-agents/agent-identity.py`*
 
 Output:
 
@@ -4102,7 +4103,7 @@ Operated by: Example Labs issued by the operator: true
 After revoking, match: false
 ```
 
-An agent can also have a name, as a user does: an address `name@domain` from a node's Herald (chapter 4), which others look up to find its DID. A name is the domain's statement about the agent; the credential is the operator's.
+An agent can also have a name, as a user does: an address `name@domain` from a node's Herald (chapter 5), which others look up to find its DID. A name is the domain's statement about the agent; the credential is the operator's.
 
 ## The MCP server
 
@@ -4220,7 +4221,7 @@ export default async function mcp({ stack, log }: Book) {
 }
 ```
 
-*`10-agents/mcp.ts`*
+*`11-agents/mcp.ts`*
 
 Output:
 
@@ -4248,7 +4249,7 @@ The example starts the server with `npx --no`, which runs the copy installed wit
 ## What an agent should not do
 
 - **Hold a user's keys.** Not the user's wallet file, passphrase or recovery phrase, and not a copy of the wallet in the agent's context. The user grants what the agent needs instead.
-- **Pay without a limit the user set.** The MCP server sets no budget: only `archon_cashu_pay_request` takes a `max`, and a zap pays whatever invoice the recipient's endpoint returns (chapter 8). Keep in the agent's Lightning and Cashu wallets only what the user is willing to let it spend, and have the host ask before each payment.
+- **Pay without a limit the user set.** The MCP server sets no budget: only `archon_cashu_pay_request` takes a `max`, and a zap pays whatever invoice the recipient's endpoint returns (chapter 9). Keep in the agent's Lightning and Cashu wallets only what the user is willing to let it spend, and have the host ask before each payment.
 - **Share a Keymaster service's current identity.** A Keymaster service has one current identity for everyone who uses it, and changing it and putting it back is not one step. An agent uses a wallet of its own, as the MCP server does, or names its identity in each call where the command takes one.
 
 ## Loading this book
@@ -4256,7 +4257,7 @@ The example starts the server with `npx --no`, which runs the copy installed wit
 The book is built for agents too. `docs/book/built/llms.txt` lists each chapter with one line on what it covers and its address, following the llms.txt convention, so an agent can load only the chapter it needs. `docs/book/built/archon-book.md` is the whole book in one file. Both are on the docs site, and both state the version of Archon the examples were checked against.
 
 
-# 11. Running it in production
+# 12. Running it in production
 
 **At the end of this chapter** you can decide between a public node and your own, put a node's Drawbridge in front of the internet with the right limits, choose the services a node runs, and keep it backed up, watched and up to date.
 
@@ -4268,7 +4269,7 @@ The [deployment guide](../../deployment.md) is the full reference for running a 
 
 ## A public node or your own
 
-A public node, such as `https://archon.technology`, costs an app nothing to run. Its operator decides what it costs to use: how many requests it answers from one address, how large a file it stores (`ARCHON_GATEKEEPER_UPLOAD_LIMIT` and `ARCHON_GATEKEEPER_DOWNLOAD_LIMIT`, 10 MB in `sample.env`), and whether it charges for its API with L402 (chapter 8). It runs the services its operator chose, and an app can ask which ones at `/api/v1/capabilities`.
+A public node, such as `https://archon.technology`, costs an app nothing to run. Its operator decides what it costs to use: how many requests it answers from one address, how large a file it stores (`ARCHON_GATEKEEPER_UPLOAD_LIMIT` and `ARCHON_GATEKEEPER_DOWNLOAD_LIMIT`, 10 MB in `sample.env`), and whether it charges for its API with L402 (chapter 9). It runs the services its operator chose, and an app can ask which ones at `/api/v1/capabilities`.
 
 Your own node gives an app the services and limits it chooses, a Keymaster service of its own, and no dependence on another operator. In return it needs upkeep:
 
@@ -4316,7 +4317,7 @@ It takes addresses and subnets only. A value such as `true`, which would let any
 
 ### L402
 
-`ARCHON_DRAWBRIDGE_L402_ENABLED=true` makes the node charge for its API (chapter 8 shows a client paying). It needs the `lightning` profile for invoices, and `ARCHON_DRAWBRIDGE_MACAROON_SECRET`, at least 32 characters, to sign the macaroons it issues. Under the bundled Compose, each charged request costs `ARCHON_DRAWBRIDGE_DEFAULT_PRICE_SATS` (10), and a macaroon is good for `ARCHON_DRAWBRIDGE_INVOICE_EXPIRY` seconds (3600).
+`ARCHON_DRAWBRIDGE_L402_ENABLED=true` makes the node charge for its API (chapter 9 shows a client paying). It needs the `lightning` profile for invoices, and `ARCHON_DRAWBRIDGE_MACAROON_SECRET`, at least 32 characters, to sign the macaroons it issues. Under the bundled Compose, each charged request costs `ARCHON_DRAWBRIDGE_DEFAULT_PRICE_SATS` (10), and a macaroon is good for `ARCHON_DRAWBRIDGE_INVOICE_EXPIRY` seconds (3600).
 
 `ARCHON_DRAWBRIDGE_SUBSCRIPTIONS_ENABLED` is a development stub: it lets any request with an `X-Subscription-DID` header through without paying, and must stay off on a public node.
 
@@ -4329,12 +4330,12 @@ The repository's `docker-compose.yml` starts the core services (IPFS, Redis, the
 | `hyperswarm` | the Hyperswarm mediator | sharing DIDs on `hyperswarm` with other nodes |
 | `drawbridge` | Drawbridge | any public access |
 | `tor` | a Tor hidden service for Drawbridge | an onion address |
-| `herald` | Herald | names and OpenID Connect sign-in (chapter 4) |
-| `didcomm` | the DIDComm relay | DIDComm messages (chapter 7) |
-| `lightning` | CLN, LNbits and the Lightning mediator | Lightning wallets, zaps and L402 (chapter 8) |
-| `cashu` | a Cashu mint | Cashu (chapter 8) |
-| `btc-mainnet`, `zcash-mainnet`, `eth-mainnet`, `sol-mainnet` | a chain's mediator and wallet | anchoring on that chain; Memeplex grants and objects are valid only on these mainnets (chapter 9) |
-| `memeplex` | the Memeplex indexer | reading publications back (chapter 9) |
+| `herald` | Herald | names and OpenID Connect sign-in (chapter 5) |
+| `didcomm` | the DIDComm relay | DIDComm messages (chapter 8) |
+| `lightning` | CLN, LNbits and the Lightning mediator | Lightning wallets, zaps and L402 (chapter 9) |
+| `cashu` | a Cashu mint | Cashu (chapter 9) |
+| `btc-mainnet`, `zcash-mainnet`, `eth-mainnet`, `sol-mainnet` | a chain's mediator and wallet | anchoring on that chain; Memeplex grants and objects are valid only on these mainnets (chapter 10) |
+| `memeplex` | the Memeplex indexer | reading publications back (chapter 10) |
 | `memepool` | Memepool | a Memepool site |
 | `explorer` | the explorer | a public view of the node's DIDs and events |
 | `observability` | Prometheus and Grafana | monitoring |
@@ -4399,23 +4400,23 @@ The node's services share one version, which `GET /api/v1/version` on Drawbridge
 The `@didcid/*` packages an app uses carry versions of their own, published with each release. Build an app with the packages of the release its node runs, and read the release notes before upgrading either: a node that an app does not run, such as a public node, upgrades when its operator decides.
 
 
-# 12. Worked examples
+# 13. Worked examples
 
 **At the end of this chapter** you have ten complete apps to start from, and an existing app that signs its users in through Herald without code of its own: a community that admits members with a credential, an API that charges in ecash for each call, a site that publishes on Memeplex for its users, a notary that proves a document existed by a given time, a provenance record that passes from hand to hand with an item, a folder of encrypted files shared with chosen identities, a vote that only a club's members can take part in, a messenger with one-to-one and group chats, an exchange that sells some items only to buyers who prove they are adults, an AI agent that pays for an API within its owner's budget, and Grafana.
 
-**Needs:** chapters 4 to 9. The paid API and the paying agent need a node with a Cashu mint, such as the test stack the book's examples run against (see [Reading the examples](README.md#reading-the-examples)).
+**Needs:** chapters 5 to 10. The paid API and the paying agent need a node with a Cashu mint, such as the test stack the book's examples run against (see [Reading the examples](README.md#reading-the-examples)).
 
-**Examples:** `community.ts` in `examples/12-community/`, `site.ts` in `examples/12-publishing/`, `notary.ts` in `examples/12-notary/`, `provenance.ts` in `examples/12-provenance/`, `file-sharing.ts` in `examples/12-file-sharing/`, `vote.ts` in `examples/12-vote/`, `messaging.ts` in `examples/12-messaging/` and `exchange.ts` in `examples/12-exchange/`, run in-process; `paid-api.ts` in `examples/12-paid-api/` and `agent.ts` in `examples/12-agent/`, run against the test stack. `community.py`, `notary.py` and `vote.py` are the community, the notary and the vote in Python, run against a node; the other apps use the same calls under their Python names, which the earlier chapters' Python examples show, except the paid API and the agent, whose server is an Express app, and the publishing site, which uses the TypeScript Memeplex client library. Each file holds the app and, as its default export, a run of it that checks what it does. Grafana needs no file: it is configured with settings, which `tests/book/grafana.test.ts` checks against Herald and against the settings Grafana 10.4 has.
+**Examples:** `community.ts` in `examples/13-community/`, `site.ts` in `examples/13-publishing/`, `notary.ts` in `examples/13-notary/`, `provenance.ts` in `examples/13-provenance/`, `file-sharing.ts` in `examples/13-file-sharing/`, `vote.ts` in `examples/13-vote/`, `messaging.ts` in `examples/13-messaging/` and `exchange.ts` in `examples/13-exchange/`, run in-process; `paid-api.ts` in `examples/13-paid-api/` and `agent.ts` in `examples/13-agent/`, run against the test stack. `community.py`, `notary.py` and `vote.py` are the community, the notary and the vote in Python, run against a node; the other apps use the same calls under their Python names, which the earlier chapters' Python examples show, except the paid API and the agent, whose server is an Express app, and the publishing site, which uses the TypeScript Memeplex client library. Each file holds the app and, as its default export, a run of it that checks what it does. Grafana needs no file: it is configured with settings, which `tests/book/grafana.test.ts` checks against Herald and against the settings Grafana 10.4 has.
 
-Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates an asset (a challenge, a credential, a vault, a dmail) and `identity` or the identity's name when it acts on one (checking an answer, binding a credential, a vault's items, sending dmail, receiving ecash), so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11). Some calls still take no identity and act as the current one, such as `removeVaultMember` and `rotateVaultKey`, which the community uses to expel a member; an app that uses them on a shared service is exposed to another caller changing the current identity, which is why each app here has a wallet of its own.
+Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates an asset (a challenge, a credential, a vault, a dmail) and `identity` or the identity's name when it acts on one (checking an answer, binding a credential, a vault's items, sending dmail, receiving ecash), so that nothing changes if the app later shares a Keymaster service with other callers (chapter 12). Some calls still take no identity and act as the current one, such as `removeVaultMember` and `rotateVaultKey`, which the community uses to expel a member; an app that uses them on a shared service is exposed to another caller changing the current identity, which is why each app here has a wallet of its own.
 
 ## A credential-gated community
 
-The community issues each member a credential (chapter 5), keeps a public list of members in a group and shares a vault with them (chapter 6), and sends them announcements by dmail (chapter 7). Members sign in by answering a challenge that asks for the credential (chapter 4). Anyone can answer it; only a member's answer matches, so a visitor signs in and reads nothing.
+The community issues each member a credential (chapter 6), keeps a public list of members in a group and shares a vault with them (chapter 7), and sends them announcements by dmail (chapter 8). Members sign in by answering a challenge that asks for the credential (chapter 5). Anyone can answer it; only a member's answer matches, so a visitor signs in and reads nothing.
 
 Two things keep a visitor out, and the app needs both. Signing in gives the user a session token, and the app finds out who a request is from by that token, never from a DID the request names. The app reads the vault only for a signed-in user who is on the list at the moment of the read, and the vault's encryption refuses anyone the community did not add, so a visitor who reads the vault from the node directly gets nothing either.
 
-Ending a membership revokes the credential, so it no longer matches at sign-in, and takes the member off the list, which ends the sessions they already had, since each read checks the list. The community first removes the member from the vault and rotates the vault's key, so the member has no key to what is shared afterwards (chapter 6), and then takes them off the list and revokes the credential. Admitting, sharing and expelling take turns, because each reads the vault and writes a new version of it, and one must not write over another's.
+Ending a membership revokes the credential, so it no longer matches at sign-in, and takes the member off the list, which ends the sessions they already had, since each read checks the list. The community first removes the member from the vault and rotates the vault's key, so the member has no key to what is shared afterwards (chapter 7), and then takes them off the list and revokes the credential. Admitting, sharing and expelling take turns, because each reads the vault and writes a new version of it, and one must not write over another's.
 
 ```ts
 import { randomBytes } from 'node:crypto';
@@ -4625,7 +4626,7 @@ export default async function community({ keymaster, newKeymaster, log }: Book) 
 }
 ```
 
-*`12-community/community.ts`*
+*`13-community/community.ts`*
 
 Output:
 
@@ -4872,7 +4873,7 @@ async def community(book: Book) -> None:
 run(community)
 ```
 
-*`12-community/community.py`*
+*`13-community/community.py`*
 
 Output:
 
@@ -4893,13 +4894,13 @@ Alice reads in her old session: refused (members only)
 Alice reads the vault directly: refused (No access to vault)
 ```
 
-The example keeps its sessions, its pending challenges and the credential it issued to each member in memory, so a restart signs everyone out and leaves it unable to expel anyone, since it no longer knows which credential to revoke. A community that keeps running stores them, and the vault's DID, where they survive a restart. It also inherits chapter 4's limit on sign-in: a challenge relayed to a member can be answered by them for someone else.
+The example keeps its sessions, its pending challenges and the credential it issued to each member in memory, so a restart signs everyone out and leaves it unable to expel anyone, since it no longer knows which credential to revoke. A community that keeps running stores them, and the vault's DID, where they survive a restart. It also inherits chapter 5's limit on sign-in: a challenge relayed to a member can be answered by them for someone else.
 
 ## A paid API
 
-The API signs its caller in once, with a challenge (chapter 4), and gives it a bearer token. Each call without payment is answered `402` with a Cashu payment request (chapter 8) for the price, single use and from the API's mint only. The caller reads the request, pays at most what it agreed to with `payCashuRequest`, and calls again with the token in a header.
+The API signs its caller in once, with a challenge (chapter 5), and gives it a bearer token. Each call without payment is answered `402` with a Cashu payment request (chapter 9) for the price, single use and from the API's mint only. The caller reads the request, pays at most what it agreed to with `payCashuRequest`, and calls again with the token in a header.
 
-The API redeems the token with `receiveCashu` before it answers. Redeeming is the check: the mint refuses a token already spent, and Keymaster refuses one from a mint the API's wallet has not added. What reached the balance must cover the price, after any fee the mint takes for redeeming; ecash redeemed for a call that is then refused stays with the API. The answer goes back as an asset encrypted to the caller (chapter 6), so only the caller and the API can read it. Encrypting creates an asset on the node, which can fail after the token is redeemed, so when that fails the API records that it owes the caller a forecast, and the caller's next request collects it without paying again. The example keeps that record in memory, so a restart forgets it; an API that keeps running stores it. It does not encrypt before redeeming, because then every refused token would leave an asset on the node.
+The API redeems the token with `receiveCashu` before it answers. Redeeming is the check: the mint refuses a token already spent, and Keymaster refuses one from a mint the API's wallet has not added. What reached the balance must cover the price, after any fee the mint takes for redeeming; ecash redeemed for a call that is then refused stays with the API. The answer goes back as an asset encrypted to the caller (chapter 7), so only the caller and the API can read it. Encrypting creates an asset on the node, which can fail after the token is redeemed, so when that fails the API records that it owes the caller a forecast, and the caller's next request collects it without paying again. The example keeps that record in memory, so a restart forgets it; an API that keeps running stores it. It does not encrypt before redeeming, because then every refused token would leave an asset on the node.
 
 ```ts
 import { randomBytes } from 'node:crypto';
@@ -4972,7 +4973,7 @@ export async function startApi(keymaster: Keymaster, credentials?: Challenge['cr
         }
         // verifyResponse does not check a credential's dates or subject, so
         // the API checks that each one presented is for the responder and in
-        // force now (chapter 5).
+        // force now (chapter 6).
         const now = new Date();
         const presented = (verified.vps ?? []) as { validFrom?: string, validUntil?: string, credentialSubject?: { id?: string } }[];
         const inForce = presented.every(vc => vc.credentialSubject?.id === verified.responder &&
@@ -5145,7 +5146,7 @@ export async function fund(wallet: Keymaster, amount: number) {
 }
 ```
 
-*`12-paid-api/paid-api.ts`*
+*`13-paid-api/paid-api.ts`*
 
 Output:
 
@@ -5162,13 +5163,13 @@ A stranger reads it: no
 The caller's balance: 15
 ```
 
-A token is a bearer instrument, so it travels only over HTTPS and is never logged. A caller that wants to pay by Lightning instead uses L402 (chapter 8), which Drawbridge applies to the node's own API; this API takes ecash because the app, not the node, sets its price.
+A token is a bearer instrument, so it travels only over HTTPS and is never logged. A caller that wants to pay by Lightning instead uses L402 (chapter 9), which Drawbridge applies to the node's own API; this API takes ecash because the app, not the node, sets its price.
 
 ## A publishing site
 
-The site is a Memeplex client (chapter 9) with an identity of its own. A user signs in, the site shows them a grant request as a link, and their wallet creates the grant on a registry the request lists. The site finds a signed-in user's grants with `grantsFrom`, keeps those in force that allow posts (`liveGrants`, `allows`), and publishes under the earliest. The user is the author of what the site publishes; the site holds it until it hands it over.
+The site is a Memeplex client (chapter 10) with an identity of its own. A user signs in, the site shows them a grant request as a link, and their wallet creates the grant on a registry the request lists. The site finds a signed-in user's grants with `grantsFrom`, keeps those in force that allow posts (`liveGrants`, `allows`), and publishes under the earliest. The user is the author of what the site publishes; the site holds it until it hands it over.
 
-A grant counts from when its creation is anchored, and a post is listed from when its own creation is anchored and the indexer has read it. On a node, the chain mediator anchors and the indexer reads the node's changes every few seconds; the example does both itself with `anchor` and `startIndexer` from [`node.ts`](../../book/examples/09-publishing/node.ts).
+A grant counts from when its creation is anchored, and a post is listed from when its own creation is anchored and the indexer has read it. On a node, the chain mediator anchors and the indexer reads the node's changes every few seconds; the example does both itself with `anchor` and `startIndexer` from [`node.ts`](../../book/examples/10-publishing/node.ts).
 
 ```ts
 import { randomBytes } from 'node:crypto';
@@ -5176,7 +5177,7 @@ import type Keymaster from '@didcid/keymaster';
 import { IndexerClient, MemeplexClient, allows, liveGrants } from '@didcid/memeplex/client';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
 import type { Book } from '../book.js';
-import { anchor, startIndexer } from '../09-publishing/node.js';
+import { anchor, startIndexer } from '../10-publishing/node.js';
 
 // A publishing site: a Memeplex client with an identity of its own. Users sign
 // in with their wallets and grant the site the right to publish posts for
@@ -5282,7 +5283,7 @@ export class PublishingSite {
 
 export default async function site({ keymaster, newKeymaster, gatekeeper, log }: Book) {
     // The node in this process runs no chain mediator or indexer, so the
-    // example anchors and serves the indexer itself (chapter 9).
+    // example anchors and serves the indexer itself (chapter 10).
     const indexer = await startIndexer(gatekeeper);
     try {
         await keymaster.createId('Garden Notes');
@@ -5329,7 +5330,7 @@ export default async function site({ keymaster, newKeymaster, gatekeeper, log }:
 }
 ```
 
-*`12-publishing/site.ts`*
+*`13-publishing/site.ts`*
 
 Output:
 
@@ -5352,14 +5353,14 @@ A site that keeps running needs what the example leaves out: a store for session
 
 A DID anchored on a chain gives an app a time that nobody can move earlier, including whoever created the DID. A version's `didDocumentMetadata.timestamp.upperBound` is the block that anchored it (chapter 3), so whatever that version holds existed by that block. The notary uses this to prove that a document existed by a given time without anyone having to trust the notary: the user stamps the document by creating an asset that holds its SHA-256 hash on `BTC:mainnet`, and anyone with the document and the stamp's DID checks it on a node of their own. A node answers what its own stored history says, so a checker who asks someone else's node trusts that node; running one's own node removes that trust, since it reads the anchoring block from the chain.
 
-The check reads the stamp's first version, the creation, with `versionSequence: 1`. The asset's controller can change it later, but every version is kept, so a later change gets a later block and leaves the first version's time as it was. The check does not rely on `confirmed`, because a creation counts as confirmed from the start; a stamp that no block has anchored yet has no upper bound, and proves nothing about time until it has one. The example anchors the stamp itself with `anchor` from [`node.ts`](../../book/examples/09-publishing/node.ts); on a node, the chain mediator anchors it in its next batch, which on Bitcoin takes as long as the node takes to fill and confirm a batch.
+The check reads the stamp's first version, the creation, with `versionSequence: 1`. The asset's controller can change it later, but every version is kept, so a later change gets a later block and leaves the first version's time as it was. The check does not rely on `confirmed`, because a creation counts as confirmed from the start; a stamp that no block has anchored yet has no upper bound, and proves nothing about time until it has one. The example anchors the stamp itself with `anchor` from [`node.ts`](../../book/examples/10-publishing/node.ts); on a node, the chain mediator anchors it in its next batch, which on Bitcoin takes as long as the node takes to fill and confirm a batch.
 
 ```ts
 import { createHash } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
 import type { Book } from '../book.js';
-import { anchor } from '../09-publishing/node.js';
+import { anchor } from '../10-publishing/node.js';
 
 // The chain whose blocks give the time. A version's upper bound is the block
 // that anchored it, so the stamp must be created on a chain registry.
@@ -5459,7 +5460,7 @@ export default async function notary({ keymaster, newKeymaster, gatekeeper, log 
 }
 ```
 
-*`12-notary/notary.ts`*
+*`13-notary/notary.ts`*
 
 Output:
 
@@ -5589,7 +5590,7 @@ async def notary(book: Book) -> None:
 run(notary)
 ```
 
-*`12-notary/notary.py`*
+*`13-notary/notary.py`*
 
 Output:
 
@@ -5740,7 +5741,7 @@ export default async function provenance({ keymaster, newKeymaster, gatekeeper, 
 }
 ```
 
-*`12-provenance/provenance.ts`*
+*`13-provenance/provenance.ts`*
 
 Output:
 
@@ -5781,11 +5782,11 @@ The seller adds a record after selling it: Unknown ID
 
 The history proves who signed each step, not that what they wrote is true: a shipper that writes "kept cold" has signed that claim, nothing more. It shows only what holders chose to write, since a holder can add nothing, and it does not stop a holder from transferring the item to anyone, including someone the next buyer has never heard of. What it rules out is a step written in someone else's name: once the seller has transferred the item, the seller's Keymaster cannot sign an update of it (`Unknown ID`, since the item's controller is no longer in the seller's wallet), and the node refuses an update signed by anyone but the current holder.
 
-A production version knows its parties: the buyer checks that the maker is the maker it expects, for example by a credential the maker holds (chapter 5), since anyone can create an asset that claims to describe a jar of honey. It also ties the item to the physical thing, such as a label carrying the DID, which no record on the node can do.
+A production version knows its parties: the buyer checks that the maker is the maker it expects, for example by a credential the maker holds (chapter 6), since anyone can create an asset that claims to describe a jar of honey. It also ties the item to the physical thing, such as a label carrying the DID, which no record on the node can do.
 
 ## Encrypted file sharing
 
-A vault (chapter 6) is a shared folder: its owner adds files and chooses who can read them, and each member reads them from their own wallet, with no server in between. The folder below holds one vault. Every file is encrypted to the vault's key and stored on the node, and the vault's item list, which names each file with its size, type and hash, is encrypted too, so the node sees neither names nor contents. A small file's ciphertext, under 8 KB, is also kept in the vault's own data, so reading it needs no second request.
+A vault (chapter 7) is a shared folder: its owner adds files and chooses who can read them, and each member reads them from their own wallet, with no server in between. The folder below holds one vault. Every file is encrypted to the vault's key and stored on the node, and the vault's item list, which names each file with its size, type and hash, is encrypted too, so the node sees neither names nor contents. A small file's ciphertext, under 8 KB, is also kept in the vault's own data, so reading it needs no second request.
 
 The folder runs on a wallet of its own, like the community, because `removeVaultMember` and `rotateVaultKey` act as the wallet's current identity. Its changes take turns, since each reads the vault and writes a new version of it.
 
@@ -5930,7 +5931,7 @@ export default async function fileSharing({ keymaster, newKeymaster, gatekeeper,
 }
 ```
 
-*`12-file-sharing/file-sharing.ts`*
+*`13-file-sharing/file-sharing.ts`*
 
 Output:
 
@@ -5966,15 +5967,15 @@ Key copies: 2
 Names visible in the vault: []
 ```
 
-Stopping sharing with someone takes two steps. `removeVaultMember` takes their copy of the key out of the vault's current version, but earlier versions keep it, so the folder then calls `rotateVaultKey`, which gives the vault a new key and stores every file again encrypted to it. That costs as much as the folder is large, so the folder removes several members and rotates once. A former member keeps what they could read before: the earlier versions still open with their old key, and anything they downloaded is theirs. What they cannot read is anything added after the rotation. If a removal or the rotation fails, `put` refuses to add anything until `unshare` has been called again and finished (chapter 13).
+Stopping sharing with someone takes two steps. `removeVaultMember` takes their copy of the key out of the vault's current version, but earlier versions keep it, so the folder then calls `rotateVaultKey`, which gives the vault a new key and stores every file again encrypted to it. That costs as much as the folder is large, so the folder removes several members and rotates once. A former member keeps what they could read before: the earlier versions still open with their old key, and anything they downloaded is theirs. What they cannot read is anything added after the rotation. If a removal or the rotation fails, `put` refuses to add anything until `unshare` has been called again and finished (chapter 14).
 
-A file goes through the node's buffered routes, so its size is limited by the node: `ARCHON_GATEKEEPER_UPLOAD_LIMIT` and `ARCHON_GATEKEEPER_DOWNLOAD_LIMIT`, 10 MB by default, apply to the ciphertext, which is base64url text about a third larger than the file, so the largest file is about 7.5 MB. A vault item cannot be streamed or read by byte range: it is encrypted as one AES-GCM message, whose tag covers the whole of it, so a range of the ciphertext cannot be decrypted or checked on its own, and the Keymaster reads and decrypts the whole item. An app that needs larger files, or ranges, splits a file into parts and stores each as its own item, encrypted and checked separately. A file meant for anyone is better stored unencrypted with `createFile` or `createFileStream` (chapter 6), which the node streams with byte ranges.
+A file goes through the node's buffered routes, so its size is limited by the node: `ARCHON_GATEKEEPER_UPLOAD_LIMIT` and `ARCHON_GATEKEEPER_DOWNLOAD_LIMIT`, 10 MB by default, apply to the ciphertext, which is base64url text about a third larger than the file, so the largest file is about 7.5 MB. A vault item cannot be streamed or read by byte range: it is encrypted as one AES-GCM message, whose tag covers the whole of it, so a range of the ciphertext cannot be decrypted or checked on its own, and the Keymaster reads and decrypts the whole item. An app that needs larger files, or ranges, splits a file into parts and stores each as its own item, encrypted and checked separately. A file meant for anyone is better stored unencrypted with `createFile` or `createFileStream` (chapter 7), which the node streams with byte ranges.
 
-The node and anyone reading the vault's DID see what chapter 6 lists: the number of key copies, which is the number of members plus one, when each version was made, and the size of the vault's data, which grows with the small files kept in it. Members see each other, since the member list is encrypted to the vault's key; `createVault({ secretMembers: true })` hides it from them. A production folder keeps the DID of each folder's vault, the members it shares with, and whether a removal is unfinished, where it can find them after a restart; the example keeps that last one in memory, so a restart between a removal and its rotation would let it add files under the old key.
+The node and anyone reading the vault's DID see what chapter 7 lists: the number of key copies, which is the number of members plus one, when each version was made, and the size of the vault's data, which grows with the small files kept in it. Members see each other, since the member list is encrypted to the vault's key; `createVault({ secretMembers: true })` hides it from them. A production folder keeps the DID of each folder's vault, the members it shares with, and whether a removal is unfinished, where it can find them after a restart; the example keeps that last one in memory, so a restart between a removal and its rotation would let it add files under the old key.
 
 ## Signing in to an existing app through Herald
 
-An app that already supports OpenID Connect can sign its users in with their wallets with no change to its code: its operator registers it with Herald and configures it with Herald's addresses (chapter 4). Grafana is the example here, version 10.4, the version a node runs in its `observability` profile (chapter 11); any app with a generic OpenID Connect or OAuth 2 login is set up the same way.
+An app that already supports OpenID Connect can sign its users in with their wallets with no change to its code: its operator registers it with Herald and configures it with Herald's addresses (chapter 5). Grafana is the example here, version 10.4, the version a node runs in its `observability` profile (chapter 12); any app with a generic OpenID Connect or OAuth 2 login is set up the same way.
 
 The node's operator registers the app once, with `POST /names/oauth/clients` on the node's public address, the header `X-Archon-Admin-Key` set to the node's admin key, and the body `{ "name": "Grafana", "redirect_uris": ["https://grafana.example/login/generic_oauth"] }`. Grafana's redirect address is the address its users open, followed by `/login/generic_oauth`, and Herald accepts a sign-in only for an address registered exactly as Grafana sends it. Herald answers with `client_id` and `client_secret`, which go to Grafana; the admin key does not. Herald keeps clients registered this way in memory, so after Herald restarts the operator registers the app again and gives Grafana the new client ID and secret.
 
@@ -6005,9 +6006,9 @@ Signing in proves which DID the user controls, not that they may use the app: wi
 
 ## A members-only vote
 
-A poll (chapter 6) lets a club vote without a server of its own: the members vote from their own wallets, and the club's organiser counts. Here the club keeps its members in a group, and a vote's voters are the members when the vote opens. The organiser is a member who runs the vote on a wallet of their own, because creating a poll, changing its voters, counting and publishing act as the wallet's current identity. Recording a ballot names the organiser, and the poll's changes take turns, since each reads the poll's vault and writes a new version of it.
+A poll (chapter 7) lets a club vote without a server of its own: the members vote from their own wallets, and the club's organiser counts. Here the club keeps its members in a group, and a vote's voters are the members when the vote opens. The organiser is a member who runs the vote on a wallet of their own, because creating a poll, changing its voters, counting and publishing act as the wallet's current identity. Recording a ballot names the organiser, and the poll's changes take turns, since each reads the poll's vault and writes a new version of it.
 
-A member votes with `votePoll`, which makes the ballot an asset of the member's, encrypted to the organiser and the member, and `sendBallot`, which sends the organiser a notice naming it. The organiser records it with `updatePoll`. The example passes each ballot straight to the organiser; a running organiser finds them in its notices instead, since `refreshNotices({ identity })` records every ballot it finds (chapter 7). Anyone who is not a voter is refused twice: their wallet cannot decrypt the poll, so `votePoll` fails before a ballot exists, and `updatePoll` refuses a ballot whose author is not a voter. A member who votes again replaces their ballot, because the poll files ballots by voter. A member who leaves the club is taken off the poll with `removePollVoter`, which also gives the poll a new key, so they cannot read ballots or results added later; a member who joins after the vote opened is not a voter unless the organiser adds them.
+A member votes with `votePoll`, which makes the ballot an asset of the member's, encrypted to the organiser and the member, and `sendBallot`, which sends the organiser a notice naming it. The organiser records it with `updatePoll`. The example passes each ballot straight to the organiser; a running organiser finds them in its notices instead, since `refreshNotices({ identity })` records every ballot it finds (chapter 8). Anyone who is not a voter is refused twice: their wallet cannot decrypt the poll, so `votePoll` fails before a ballot exists, and `updatePoll` refuses a ballot whose author is not a voter. A member who votes again replaces their ballot, because the poll files ballots by voter. A member who leaves the club is taken off the poll with `removePollVoter`, which also gives the poll a new key, so they cannot read ballots or results added later; a member who joins after the vote opened is not a voter unless the organiser adds them.
 
 ```ts
 import type Keymaster from '@didcid/keymaster';
@@ -6157,7 +6158,7 @@ export default async function clubVote({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`12-vote/vote.ts`*
+*`13-vote/vote.ts`*
 
 Output:
 
@@ -6327,7 +6328,7 @@ async def club_vote(book: Book) -> None:
 run(club_vote)
 ```
 
-*`12-vote/vote.py`*
+*`13-vote/vote.py`*
 
 Output:
 
@@ -6362,11 +6363,11 @@ The example keeps the vote in memory. A production organiser stores the poll's D
 
 ## A secure messaging app
 
-A messenger built on Archon needs no messaging server. Each user runs the app on their own wallet, on their own device, and the app talks only to a node: a message is a dmail (chapter 7), a vault on the node that only its sender and recipients can read, and a notice tells each recipient's wallet where to find it. The messenger uses dmail rather than DIDComm because dmail needs nothing but a node, while DIDComm needs a relay and a recipient that has published an endpoint; a dmail also waits on the node for a recipient who is offline, which is what a messenger needs most. DIDComm is the choice for an app whose users are reached through DIDComm software outside Archon (chapter 7, "Which one to use").
+A messenger built on Archon needs no messaging server. Each user runs the app on their own wallet, on their own device, and the app talks only to a node: a message is a dmail (chapter 8), a vault on the node that only its sender and recipients can read, and a notice tells each recipient's wallet where to find it. The messenger uses dmail rather than DIDComm because dmail needs nothing but a node, while DIDComm needs a relay and a recipient that has published an endpoint; a dmail also waits on the node for a recipient who is offline, which is what a messenger needs most. DIDComm is the choice for an app whose users are reached through DIDComm software outside Archon (chapter 8, "Which one to use").
 
-A contact is a DID saved under a name in the wallet with `addAlias`. A user can give the DID itself, read from a QR code or a link, or an address `name@domain`, which `checkAddress` looks up by asking the domain (chapter 4). The address belongs to the DID only because the domain says so, so the app shows the DID beside the name and keeps the DID, never the address (chapter 13). The example below adds a contact by DID, since an address needs a domain that answers over HTTPS.
+A contact is a DID saved under a name in the wallet with `addAlias`. A user can give the DID itself, read from a QR code or a link, or an address `name@domain`, which `checkAddress` looks up by asking the domain (chapter 5). The address belongs to the DID only because the domain says so, so the app shows the DID beside the name and keeps the DID, never the address (chapter 14). The example below adds a contact by DID, since an address needs a domain that answers over HTTPS.
 
-A group chat is a group (chapter 6) owned by whoever starts it, whose members are the chat's members. A dmail cannot name a group, so a message to a chat is one dmail to everyone in the group when it is sent, and its subject names the chat. That is also how someone removed from a chat stops receiving it: the chat's owner removes them from the group, and every later message is encrypted to the members left. Each member reads the group from their own node, so a member whose node has not yet received the owner's change still sends to the old list: on `hyperswarm` that takes seconds, and until it arrives the removed member can receive what that member says. Only the owner's own sends are sure to leave the removed member out at once, so a chat that needs that has members pass their messages to the owner, who sends them on. They keep the messages they received before, which are separate dmails they can still read. Anyone can write a chat's DID in a subject, so the app shows a message in the chat only when its author is in the chat now, and otherwise as a message to the user alone. The author is the dmail's controller at its first version, as with a challenge's response (chapter 4), since a dmail can be transferred like any asset.
+A group chat is a group (chapter 7) owned by whoever starts it, whose members are the chat's members. A dmail cannot name a group, so a message to a chat is one dmail to everyone in the group when it is sent, and its subject names the chat. That is also how someone removed from a chat stops receiving it: the chat's owner removes them from the group, and every later message is encrypted to the members left. Each member reads the group from their own node, so a member whose node has not yet received the owner's change still sends to the old list: on `hyperswarm` that takes seconds, and until it arrives the removed member can receive what that member says. Only the owner's own sends are sure to leave the removed member out at once, so a chat that needs that has members pass their messages to the owner, who sends them on. They keep the messages they received before, which are separate dmails they can still read. Anyone can write a chat's DID in a subject, so the app shows a message in the chat only when its author is in the chat now, and otherwise as a message to the user alone. The author is the dmail's controller at its first version, as with a challenge's response (chapter 5), since a dmail can be transferred like any asset.
 
 ```ts
 import type Keymaster from '@didcid/keymaster';
@@ -6374,7 +6375,7 @@ import type { Book } from '../book.js';
 
 // A messenger: each user runs it on their own wallet, on their own device,
 // and it talks only to a node. There is no messaging server. A message is a
-// dmail (chapter 7), a vault on the node encrypted to its sender and its
+// dmail (chapter 8), a vault on the node encrypted to its sender and its
 // recipients, and a notice tells each recipient's wallet where to find it.
 export class Messenger {
     private constructor(
@@ -6400,7 +6401,7 @@ export class Messenger {
 
     // Saves a contact under a name in the wallet, from a DID or from an
     // address `name@domain`. An address belongs to a DID only when its domain
-    // says so, which checkAddress asks over HTTPS (chapter 4).
+    // says so, which checkAddress asks over HTTPS (chapter 5).
     async addContact(name: string, didOrAddress: string): Promise<string> {
         let did = didOrAddress;
         if (!did.startsWith('did:')) {
@@ -6534,7 +6535,7 @@ export default async function messaging({ newKeymaster, gatekeeper, log }: Book)
 }
 ```
 
-*`12-messaging/messaging.ts`*
+*`13-messaging/messaging.ts`*
 
 Output:
 
@@ -6569,20 +6570,20 @@ What the messenger keeps private, and from whom:
 
 - There is no app server, so nothing in between holds messages, contacts or keys. The wallet holds the user's keys and contacts, and backs them up as chapter 3 describes.
 - The node, and anyone who reads it, cannot read a message: its text and its list of recipients are encrypted to the vault's key, which only the sender and the recipients hold.
-- The node, and anyone who reads it, can see who wrote to whom and when: the dmail's controller is the sender, the notice names the recipients, and each version has a time. A group is a public asset, so a chat's members and owner are public too. An app that must hide who talks to whom from anyone reading a node can use DIDComm with `{ anoncrypt: true }` (chapter 7): then only the relay sees envelopes, and an envelope names the recipient's key and not the sender's, so the recipient learns who sent it only from what the message says.
+- The node, and anyone who reads it, can see who wrote to whom and when: the dmail's controller is the sender, the notice names the recipients, and each version has a time. A group is a public asset, so a chat's members and owner are public too. An app that must hide who talks to whom from anyone reading a node can use DIDComm with `{ anoncrypt: true }` (chapter 8): then only the relay sees envelopes, and an envelope names the recipient's key and not the sender's, so the recipient learns who sent it only from what the message says.
 - There is no forward secrecy. A message is encrypted to keys derived from each user's recovery phrase, so anyone who obtains a user's phrase can read every message the user could read, past and future. A messenger that needs forward secrecy, as Signal provides, needs keys that change with each conversation, which dmail does not have.
 
 The example keeps the chat's DID in memory. A production app stores its users' chats and contacts in the wallet, as aliases, so that they survive a restart and travel with the wallet's backup.
 
 ## An exchange with an age check
 
-An exchange sells items that users own: each item is an asset, and selling it transfers the asset to the buyer with `transferAsset`, as the provenance record above passes an item from hand to hand. Some items may be bought only by adults, and the buyer proves it with a credential (chapter 5) from an issuer the exchange trusts to check ages.
+An exchange sells items that users own: each item is an asset, and selling it transfers the asset to the buyer with `transferAsset`, as the provenance record above passes an item from hand to hand. Some items may be bought only by adults, and the buyer proves it with a credential (chapter 6) from an issuer the exchange trusts to check ages.
 
-Only an asset's controller can transfer it: `transferAsset` writes a new version of the asset, which the node accepts only when it is signed by the controller of the version before. So an exchange that is to deliver what it sells has to hold it. Here the seller transfers an item to the exchange and then lists it, and the exchange transfers it to the buyer once it has been paid, or back to the seller who withdraws it. The exchange knows who the seller is from the item's history (`resolveVersions`): the controller of the version before the transfer to the exchange signed that transfer. Listing, withdrawing and buying each start with an answer to a challenge of the exchange's (chapter 4), so the exchange knows who is asking, and it lists an item only for the identity that transferred it and returns it only to that identity.
+Only an asset's controller can transfer it: `transferAsset` writes a new version of the asset, which the node accepts only when it is signed by the controller of the version before. So an exchange that is to deliver what it sells has to hold it. Here the seller transfers an item to the exchange and then lists it, and the exchange transfers it to the buyer once it has been paid, or back to the seller who withdraws it. The exchange knows who the seller is from the item's history (`resolveVersions`): the controller of the version before the transfer to the exchange signed that transfer. Listing, withdrawing and buying each start with an answer to a challenge of the exchange's (chapter 5), so the exchange knows who is asking, and it lists an item only for the identity that transferred it and returns it only to that identity.
 
 The age credential says only `over18: true`, and nothing else about its subject. A holder presents a credential whole, with every claim in it: Keymaster has no way to show some claims of a credential and hide the rest. So the issuer, which checks a birth date, puts only the answer in the credential, and the exchange learns that the issuer found the buyer over 18, never the date. The challenge for an item for adults asks for a credential of that schema from the issuers the exchange trusts, and `verifyResponse` matches only when the buyer presents one that is valid and not revoked. It does not check the credential's dates or what it says, so the exchange checks that the credential is about the buyer, says `over18: true`, and is in force now.
 
-The exchange takes the listing off before it awaits the payment, so two buyers at once cannot both pay for one item, and puts it back if the payment is refused. A payment whose outcome is not known, as after a timeout, keeps the item off sale, so that it cannot be sold twice, until `settle` asks the payment's outcome again by the reference the exchange gave it, and sells or relists the item. An item owed or unsettled cannot be listed again. Listing, withdrawing, buying, settling and delivering take turns, because each reads what the exchange holds and changes it across awaits. Once paid, the item is owed to the buyer, and the exchange transfers it. Payment and transfer are not one step, and either can fail; the order makes the failure safe. A payment refused transfers nothing. A transfer that fails after the payment leaves the item with the exchange, where nobody else can move it, so the exchange tries again; trying again after a transfer that did happen changes nothing, because `transferAsset` returns true when the asset already has that controller. The example is paid from a ledger so that it runs without a mint; a real exchange takes ecash with `receiveCashu` or a Lightning payment (chapter 8), as the paid API above does. A seller who withdraws an item is owed it back in the same way, so a transfer back that fails is tried again too. A real exchange stores what is owed, what is unsettled and what each seller is paid, since a restart would otherwise lose them.
+The exchange takes the listing off before it awaits the payment, so two buyers at once cannot both pay for one item, and puts it back if the payment is refused. A payment whose outcome is not known, as after a timeout, keeps the item off sale, so that it cannot be sold twice, until `settle` asks the payment's outcome again by the reference the exchange gave it, and sells or relists the item. An item owed or unsettled cannot be listed again. Listing, withdrawing, buying, settling and delivering take turns, because each reads what the exchange holds and changes it across awaits. Once paid, the item is owed to the buyer, and the exchange transfers it. Payment and transfer are not one step, and either can fail; the order makes the failure safe. A payment refused transfers nothing. A transfer that fails after the payment leaves the item with the exchange, where nobody else can move it, so the exchange tries again; trying again after a transfer that did happen changes nothing, because `transferAsset` returns true when the asset already has that controller. The example is paid from a ledger so that it runs without a mint; a real exchange takes ecash with `receiveCashu` or a Lightning payment (chapter 9), as the paid API above does. A seller who withdraws an item is owed it back in the same way, so a transfer back that fails is tried again too. A real exchange stores what is owed, what is unsettled and what each seller is paid, since a restart would otherwise lose them.
 
 ```ts
 import { randomUUID } from 'node:crypto';
@@ -6591,7 +6592,7 @@ import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
 import type { Book } from '../book.js';
 
 // How the exchange is paid. A real exchange takes ecash with receiveCashu or
-// a Lightning payment (chapter 8), as the paid API does; the example passes
+// a Lightning payment (chapter 9), as the paid API does; the example passes
 // in a ledger so that it runs without a mint.
 export interface Payments {
     // Takes the amount from the buyer, once for each reference. 'refused'
@@ -6756,7 +6757,7 @@ export class Exchange {
     // Sells an item to whoever answered the challenge. verifyResponse checks
     // that a credential matches the schema and an issuer asked for and is not
     // revoked, but not its dates or what it says, so the exchange checks
-    // those itself (chapter 5).
+    // those itself (chapter 6).
     async buy(item: string, response: string): Promise<void> {
         const { responder, ofAge, vps } = await this.answer(response);
         await this.inTurn(async () => {
@@ -6958,7 +6959,7 @@ export default async function exchange({ keymaster, newKeymaster, gatekeeper, lo
 }
 ```
 
-*`12-exchange/exchange.ts`*
+*`13-exchange/exchange.ts`*
 
 Output:
 
@@ -7001,14 +7002,14 @@ A production exchange keeps its listings, the items it owes and what it owes eac
 
 ## An agent that pays for an API
 
-An AI agent that buys what it needs pays from a wallet of its own, never from its owner's (chapter 10). Here the agent buys forecasts from the paid API above, which serves only agents whose operator it knows: it is started with the credentials it requires, so its challenge asks for a credential of the owner's schema issued by the owner, and `verifyResponse` matches only when the agent presents one that is valid and not revoked. The agent signs in by answering that challenge with its own key, as in chapter 10, and pays each call with `payCashuRequest`. Paying a node's own API by L402 works the same way, through chapter 8's `l402.ts`; the test stack's Drawbridge does not charge, so this example pays an app's API in ecash instead.
+An AI agent that buys what it needs pays from a wallet of its own, never from its owner's (chapter 11). Here the agent buys forecasts from the paid API above, which serves only agents whose operator it knows: it is started with the credentials it requires, so its challenge asks for a credential of the owner's schema issued by the owner, and `verifyResponse` matches only when the agent presents one that is valid and not revoked. The agent signs in by answering that challenge with its own key, as in chapter 11, and pays each call with `payCashuRequest`. Paying a node's own API by L402 works the same way, through chapter 9's `l402.ts`; the test stack's Drawbridge does not charge, so this example pays an app's API in ecash instead.
 
 The agent checks each payment against its budget before it pays, and counts the payment as spent before anything is awaited, so two payments made at once cannot both fit in what is left. A payment that fails stays counted, because the wallet can fail after setting the ecash aside, and that ecash is not spendable until it is reclaimed. It also refuses a request for more than it pays for one call, and gives `payCashuRequest` that amount as `max`.
 
 ```ts
 import type Keymaster from '@didcid/keymaster';
 import type { Book } from '../book.js';
-import { fund, startApi } from '../12-paid-api/paid-api.js';
+import { fund, startApi } from '../13-paid-api/paid-api.js';
 
 // An AI agent that pays for an API in ecash from a wallet of its own, within
 // a budget its owner set. The owner states in a credential that it stands
@@ -7127,7 +7128,7 @@ export default async function payingAgent({ keymaster, newKeymaster, log }: Book
 }
 ```
 
-*`12-agent/agent.ts`*
+*`13-agent/agent.ts`*
 
 Output:
 
@@ -7160,30 +7161,30 @@ To stop the agent, the owner revokes the credential, and the API refuses to sign
 The example keeps the budget and the record in memory, so a restart forgets what was spent. An agent that keeps running stores them, so that a restart does not give it its whole budget again.
 
 
-# 13. Security
+# 14. Security
 
 **At the end of this chapter** you know what an app on Archon should assume about the people who use it and the data it reads, and you have a list of what an app must get right, each with the chapter that explains it.
 
-**It needs** chapters 1 to 9. It collects what they say about security in one place and adds no new calls.
+**It needs** chapters 1 to 10. It collects what they say about security in one place and adds no new calls.
 
-**Examples:** `claims.ts`, run in-process, in `examples/13-security/`. `claims.py` is `claims.ts` in Python, run against a node.
+**Examples:** `claims.ts`, run in-process, in `examples/14-security/`. `claims.py` is `claims.ts` in Python, run against a node.
 
 ## What anyone can do
 
 A node accepts any operation that is signed correctly, from anyone who can reach it, within the node's rate limits and prices. So an app assumes that anyone can:
 
 - **Create DIDs and write anything on them.** Any name, any public data, any address in a `Site` entry (chapter 3), any `proof.created` time. All of it is that DID's claim about itself.
-- **Name anything.** Anyone can create an asset that names any DID: a group that lists it, a notice or a dmail to it (chapter 7), a reply, a tag or a continuation of a publication (chapter 9). Being named in someone else's asset says nothing about the DID named.
-- **Answer any challenge they see.** A challenge is a public DID, and `verifyResponse` reports who answered it, not who it was meant for (chapter 4).
+- **Name anything.** Anyone can create an asset that names any DID: a group that lists it, a notice or a dmail to it (chapter 8), a reply, a tag or a continuation of a publication (chapter 10). Being named in someone else's asset says nothing about the DID named.
+- **Answer any challenge they see.** A challenge is a public DID, and `verifyResponse` reports who answered it, not who it was meant for (chapter 5).
 - **Transfer an asset to anyone.** The new controller signed nothing, and the old one may have changed the asset's contents first.
 - **Repeat what they have seen.** A response DID, a credential DID, a Cashu token, a link or a request can be sent again by anyone who saw it.
-- **Read everything public.** Every DID's document and data, every version of it, every file stored on a node, and the DIDs, versions and sizes of encrypted assets (chapter 6).
+- **Read everything public.** Every DID's document and data, every version of it, every file stored on a node, and the DIDs, versions and sizes of encrypted assets (chapter 7).
 
 What nobody can do without the keys:
 
 - sign as another DID, or change a DID they do not control;
 - read an asset encrypted to others;
-- put an operation in an earlier block than the one that anchored it. A signed time is a claim, but a block on a chain registry is not, which is why Memeplex counts only anchored positions (chapter 9).
+- put an operation in an earlier block than the one that anchored it. A signed time is a claim, but a block on a chain registry is not, which is why Memeplex counts only anchored positions (chapter 10).
 
 A DID's controller can still sign two competing updates. Nodes choose between them by rules they all apply, and the answer can change when a node learns of one later: confirmed is not final (chapter 1).
 
@@ -7228,7 +7229,7 @@ export default async function claims({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`13-security/claims.ts`*
+*`14-security/claims.ts`*
 
 Output:
 
@@ -7285,7 +7286,7 @@ async def claims(book: Book) -> None:
 run(claims)
 ```
 
-*`13-security/claims.py`*
+*`14-security/claims.py`*
 
 Output:
 
@@ -7300,41 +7301,41 @@ Match: false | Responder: none
 
 ### Who the user is
 
-- **Take the user from a session, never from the request.** Sign-in ends in a session token in an `HttpOnly` cookie, served over HTTPS with `secure`, that expires. Every later request finds its user by that token. A DID in a request body, a query or a header such as `X-DID` authenticates nothing (chapters 4 and 8).
-- **Bind each challenge to the browser that asked for it, use it once, and let it expire.** Refuse a challenge that two identities answered, sign in only the identity the user confirms, and give the challenge a `description` and a short `validUntil`, because a challenge relayed to a user can still be answered by them for someone else (chapter 4).
-- **Take the author of an asset from its first version, not from its controller.** `verifyResponse` reports a responder only for a response still at its first version, for the reason the example shows. Apply the same rule to any asset: the controller now may be whoever it was transferred to (chapters 1 and 4).
-- **Never hold users' keys.** Ask the user's wallet, or act under a credential or a grant the user gave (chapters 1, 9 and 10).
+- **Take the user from a session, never from the request.** Sign-in ends in a session token in an `HttpOnly` cookie, served over HTTPS with `secure`, that expires. Every later request finds its user by that token. A DID in a request body, a query or a header such as `X-DID` authenticates nothing (chapters 5 and 9).
+- **Bind each challenge to the browser that asked for it, use it once, and let it expire.** Refuse a challenge that two identities answered, sign in only the identity the user confirms, and give the challenge a `description` and a short `validUntil`, because a challenge relayed to a user can still be answered by them for someone else (chapter 5).
+- **Take the author of an asset from its first version, not from its controller.** `verifyResponse` reports a responder only for a response still at its first version, for the reason the example shows. Apply the same rule to any asset: the controller now may be whoever it was transferred to (chapters 1 and 5).
+- **Never hold users' keys.** Ask the user's wallet, or act under a credential or a grant the user gave (chapters 1, 10 and 11).
 
 ### What a claim proves
 
-- **Treat names, addresses and sites as claims until something else confirms them.** Show a DID's `name` as text beside the DID. An address `name@domain` belongs to a DID only when the domain says so, which `checkAddress` asks (chapter 4). A `Site` entry belongs to a DID only when the site says so (chapter 3).
-- **Check credentials beyond what `verifyResponse` checks.** It checks the issuer's signature, revocation, that the credential has not changed, and the DID it was presented under, and it assigns credentials to requests by schema and by the `issuers` the challenge lists. It does not check `validFrom`, `validUntil` or the claims against the schema; an app that relies on them reads them from `vps` (chapter 5). Without `issuers`, a credential of the schema from any issuer meets the request, including one Mallory issued herself.
-- **Read a timestamp from the block, not the signature.** Only an anchored version has a time nobody can move earlier (chapters 1 and 9).
+- **Treat names, addresses and sites as claims until something else confirms them.** Show a DID's `name` as text beside the DID. An address `name@domain` belongs to a DID only when the domain says so, which `checkAddress` asks (chapter 5). A `Site` entry belongs to a DID only when the site says so (chapter 3).
+- **Check credentials beyond what `verifyResponse` checks.** It checks the issuer's signature, revocation, that the credential has not changed, and the DID it was presented under, and it assigns credentials to requests by schema and by the `issuers` the challenge lists. It does not check `validFrom`, `validUntil` or the claims against the schema; an app that relies on them reads them from `vps` (chapter 6). Without `issuers`, a credential of the schema from any issuer meets the request, including one Mallory issued herself.
+- **Read a timestamp from the block, not the signature.** Only an anchored version has a time nobody can move earlier (chapters 1 and 10).
 
 ### The identity an app acts as
 
-- **Name the app's identity in every call that takes one.** A Keymaster service has one current identity for every caller. An app on a shared service passes `controller` when it creates an asset and `identity` when it acts on one, and never calls `setCurrentId`, because another caller can change the current identity between two of its calls. Calls that take no identity, such as `removeVaultMember` and `rotateVaultKey`, act as the current one, so an app that uses them runs on a wallet of its own (chapters 2, 5, 11 and 12).
+- **Name the app's identity in every call that takes one.** A Keymaster service has one current identity for every caller. An app on a shared service passes `controller` when it creates an asset and `identity` when it acts on one, and never calls `setCurrentId`, because another caller can change the current identity between two of its calls. Calls that take no identity, such as `removeVaultMember` and `rotateVaultKey`, act as the current one, so an app that uses them runs on a wallet of its own (chapters 2, 6, 12 and 13).
 
 ### Money
 
-- **Claim a payment once, before anything else can run.** A Cashu token is redeemed with `receiveCashu`, which the mint refuses a second time, and the amount received is compared with the price. Any record of a payment, such as what the app owes a caller, is updated before the code waits on anything, so two concurrent requests cannot both use it (chapters 8 and 12).
-- **Never answer without payment, and never take payment without an answer.** When the answer fails after the payment was taken, record what the app owes and give it at the next request (chapter 12).
-- **Check an invoice before paying it.** `payLightningInvoice` pays whatever invoice it is given. Decode it and check its amount, network and expiry, give `payCashuRequest` a `max`, and ask the user first (chapter 8).
-- **Never log or send a token, a quote ID, a wallet key, a preimage or a macaroon.** Each is money or proof of payment for whoever holds it (chapter 8).
+- **Claim a payment once, before anything else can run.** A Cashu token is redeemed with `receiveCashu`, which the mint refuses a second time, and the amount received is compared with the price. Any record of a payment, such as what the app owes a caller, is updated before the code waits on anything, so two concurrent requests cannot both use it (chapters 9 and 13).
+- **Never answer without payment, and never take payment without an answer.** When the answer fails after the payment was taken, record what the app owes and give it at the next request (chapter 13).
+- **Check an invoice before paying it.** `payLightningInvoice` pays whatever invoice it is given. Decode it and check its amount, network and expiry, give `payCashuRequest` a `max`, and ask the user first (chapter 9).
+- **Never log or send a token, a quote ID, a wallet key, a preimage or a macaroon.** Each is money or proof of payment for whoever holds it (chapter 9).
 
 ### Changes that take several steps
 
-- **Order the steps that withdraw access, and finish them after a failure.** Several Keymaster calls cannot be made one atomic change, so a failure part way leaves some done and some not. Expelling a member removes them from the vault and rotates its key first, then takes them off the list and revokes their credential (chapter 12). If a step fails, the expulsion is not finished: until the rotation succeeds the former member can read anything added to the vault, so an app shares nothing more and runs the expulsion again until it completes. The community's `expel` can be called again for this, because it forgets the member's credential only at the end, and removing someone who is already removed changes nothing.
-- **Take turns on anything that is read, changed and written back.** A vault, a group or a document is read and a new version written on top of the latest; two concurrent changes for one user or one asset can write over each other. Queue them (chapter 12).
-- **Rotate a vault's key after removing a member.** `removeVaultMember` leaves the old key in earlier versions of the vault, so a former member can read items added later until `rotateVaultKey` runs (chapter 6).
+- **Order the steps that withdraw access, and finish them after a failure.** Several Keymaster calls cannot be made one atomic change, so a failure part way leaves some done and some not. Expelling a member removes them from the vault and rotates its key first, then takes them off the list and revokes their credential (chapter 13). If a step fails, the expulsion is not finished: until the rotation succeeds the former member can read anything added to the vault, so an app shares nothing more and runs the expulsion again until it completes. The community's `expel` can be called again for this, because it forgets the member's credential only at the end, and removing someone who is already removed changes nothing.
+- **Take turns on anything that is read, changed and written back.** A vault, a group or a document is read and a new version written on top of the latest; two concurrent changes for one user or one asset can write over each other. Queue them (chapter 13).
+- **Rotate a vault's key after removing a member.** `removeVaultMember` leaves the old key in earlier versions of the vault, so a former member can read items added later until `rotateVaultKey` runs (chapter 7).
 
 ### Content from others
 
 - **Never serve stored bytes as a page of your own origin.** Anyone can store bytes on a node. An app that serves them from its own site never takes the content type from the caller, and sends `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox; default-src 'none'` with them, as the node's own routes do (`STORED_BYTES_HEADERS` in `@didcid/common/utils`). Otherwise a stored HTML file runs as a page of the app, with its cookies.
 - **Render text from others without HTML.** Text users write, such as a Markdown post, is rendered to elements, never as HTML; links to other sites are followed only to `https:`, and a link to a DID only within the app, as Memepool opens a mention's author page; and remote images are not loaded, because loading one tells its host who is reading. Memepool's renderer does this (`apps/memepool/src/Markdown.tsx`).
-- **Let the node limit what it reads.** `getText(cid, limit)` and `getData(cid, limit)` ask the node to stop reading at a lower limit than its own, and it refuses content larger than that, so content named by someone else cannot make the app read more than it wants (chapter 6).
+- **Let the node limit what it reads.** `getText(cid, limit)` and `getData(cid, limit)` ask the node to stop reading at a lower limit than its own, and it refuses content larger than that, so content named by someone else cannot make the app read more than it wants (chapter 7).
 
 ### Agents
 
-- **Keep secrets out of an agent's reach.** An agent has its own identity and wallet, holds no user's keys, pays only from what its user is willing to let it spend, and has each payment and each tool that reveals a secret approved by its host. `ARCHON_MCP_READ_ONLY` leaves out the tools that change things, not the ones that read secrets (chapter 10).
+- **Keep secrets out of an agent's reach.** An agent has its own identity and wallet, holds no user's keys, pays only from what its user is willing to let it spend, and has each payment and each tool that reveals a secret approved by its host. `ARCHON_MCP_READ_ONLY` leaves out the tools that change things, not the ones that read secrets (chapter 11).
 

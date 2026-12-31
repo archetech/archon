@@ -2,11 +2,11 @@ import { existsSync, globSync, readFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { load } from 'js-yaml';
 
-// Chapter 11 has no examples to run: it shows settings, profiles and files.
+// Chapter 12 has no examples to run: it shows settings, profiles and files.
 // This checks each one it names against the files that define them, so a
 // renamed setting or profile fails here rather than in a reader's node.
 
-const CHAPTER = 'docs/book/11-production.md';
+const CHAPTER = 'docs/book/12-production.md';
 const COMPOSE = globSync('docker/compose/*.yml').concat(['docker-compose.yml']);
 const ENV_FILES = ['sample.env', 'minimal-sample.env'];
 
@@ -48,7 +48,7 @@ function tableAfter(heading: string): string[][] {
     return rows.slice(1);
 }
 
-describe('chapter 11', () => {
+describe('chapter 12', () => {
     it('names only settings that sample.env or a Compose file defines', () => {
         const names = [...new Set(chapter.match(/\b(?:ARCHON|GRAFANA)_[A-Z0-9_]+\b/g) ?? [])];
         expect(names.length).toBeGreaterThan(20);

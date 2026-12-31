@@ -4,13 +4,13 @@ import os from 'os';
 import path from 'path';
 import request from 'supertest';
 
-// Chapter 12 configures Grafana to sign users in through Herald with settings
+// Chapter 13 configures Grafana to sign users in through Herald with settings
 // rather than an example. This checks those settings: that each one is a
 // setting Grafana 10.4 has, that 10.4 is still the version the node runs, and
 // that each Herald endpoint, scope and claim the settings name is one Herald
 // offers.
 
-const CHAPTER = 'docs/book/12-worked-examples.md';
+const CHAPTER = 'docs/book/13-worked-examples.md';
 const SECTION = '## Signing in to an existing app through Herald';
 
 // The [auth.generic_oauth] section of Grafana's conf/defaults.ini at v10.4.0,
@@ -48,7 +48,7 @@ afterAll(() => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-describe('chapter 12: Grafana through Herald', () => {
+describe('chapter 13: Grafana through Herald', () => {
     it('names the Grafana version the node runs', () => {
         expect(fs.readFileSync('docker/compose/observability.yml', 'utf-8')).toContain(`image: grafana/grafana:${GRAFANA_VERSION}`);
         expect(section).toContain(`version ${GRAFANA_VERSION.split('.').slice(0, 2).join('.')}`);

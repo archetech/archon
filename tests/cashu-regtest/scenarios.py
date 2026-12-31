@@ -444,7 +444,7 @@ def book_example(*args, bank, timeout=300):
 
 
 def book_lightning():
-    """docs/book/examples/08-payments/lightning.ts: an invoice checked and paid, and a
+    """docs/book/examples/09-payments/lightning.ts: an invoice checked and paid, and a
     zap to a published DID."""
     section("the book's lightning.ts")
     bank = lightning_wallet("keymaster-ts")
@@ -459,7 +459,7 @@ def book_lightning():
 
 
 def book_l402(method):
-    """docs/book/examples/08-payments/l402.ts: a request to the paywalled node, paid by
+    """docs/book/examples/09-payments/l402.ts: a request to the paywalled node, paid by
     Lightning (the wallet has not the node's mint) or with Cashu."""
     section(f"the book's l402.ts, paying by {method}")
     bank = lightning_wallet("keymaster-ts")

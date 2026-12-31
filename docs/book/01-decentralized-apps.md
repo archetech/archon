@@ -10,7 +10,7 @@ On Archon, a user's account is a DID (decentralized identifier), such as `did:ci
 
 The DID's document is public. It holds the identity's public keys, and anyone who reads it can check a signature made with them. Only the holder of the private keys can change the document, and every change is an operation signed with those keys.
 
-So an app does not create accounts or store passwords. It proves who a user is by asking their wallet: the app creates a challenge, the wallet signs an answer with the user's keys, and the app checks it (chapter 4). The user can take the same DID to every other app, and no app can take it away from them.
+So an app does not create accounts or store passwords. It proves who a user is by asking their wallet: the app creates a challenge, the wallet signs an answer with the user's keys, and the app checks it (chapter 5). The user can take the same DID to every other app, and no app can take it away from them.
 
 ## Nodes and registries
 
@@ -35,26 +35,27 @@ An agent can transfer an asset to another agent, which then controls it.
 
 ## What an app keeps
 
-An app may have its own DID and its own wallet, for what it signs itself: issuing credentials (chapter 5), creating sign-in challenges (chapter 4), or publishing for users who granted it permission (chapter 9). That wallet's keys are the app's, and it keeps them as carefully as any secret.
+An app may have its own DID and its own wallet, for what it signs itself: issuing credentials (chapter 6), creating sign-in challenges (chapter 5), or publishing for users who granted it permission (chapter 10). That wallet's keys are the app's, and it keeps them as carefully as any secret.
 
 An app does not keep:
 
 - **Users' keys.** They stay in the users' wallets. Anything the app does as a user, it does by asking the user's wallet or under a grant the user made.
 - **Copies of what the node already does.** The node stores DIDs, resolves them, keeps their history and serves stored files. An app reads these from the node rather than keeping its own version, which would drift from it.
 
-What an app does keep is its own state: sessions, its users' settings, and whatever else is about the app rather than about the network. Data that users should control can go in a vault on the node, encrypted to the users who may read it (chapter 6).
+What an app does keep is its own state: sessions, its users' settings, and whatever else is about the app rather than about the network. Data that users should control can go in a vault on the node, encrypted to the users who may read it (chapter 7).
 
 ## Choosing the parts
 
 | An app that needs to | uses | chapter |
 | --- | --- | --- |
-| sign users in | challenges and responses, or Herald's OpenID Connect provider | 4 |
-| prove facts about a user, or let users prove them | credentials | 5 |
-| keep data that a group of users, or one user, may read | groups, vaults and encryption | 6 |
-| run a vote | polls | 6 |
-| send messages | dmail or DIDComm | 7 |
-| take or make payments | Lightning, L402 or Cashu | 8 |
-| publish, or publish for its users | Memeplex | 9 |
-| give an AI agent an identity, or let one use Archon | an agent's own DID and the MCP server | 10 |
+| keep data under one name that anyone can read, and update it | a DID as a pointer, and content stored by CID | 4 |
+| sign users in | challenges and responses, or Herald's OpenID Connect provider | 5 |
+| prove facts about a user, or let users prove them | credentials | 6 |
+| keep data that a group of users, or one user, may read | groups, vaults and encryption | 7 |
+| run a vote | polls | 7 |
+| send messages | dmail or DIDComm | 8 |
+| take or make payments | Lightning, L402 or Cashu | 9 |
+| publish, or publish for its users | Memeplex | 10 |
+| give an AI agent an identity, or let one use Archon | an agent's own DID and the MCP server | 11 |
 
 Every app also needs chapter 2, to connect to a node, and chapter 3, to create and read identities.
