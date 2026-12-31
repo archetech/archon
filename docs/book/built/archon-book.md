@@ -3547,11 +3547,11 @@ The `@didcid/*` packages an app uses carry versions of their own, published with
 
 # 12. Worked examples
 
-**At the end of this chapter** you have four complete apps to start from: a community that admits members with a credential, an API that charges in ecash for each call, a site that publishes on Memeplex for its users, and a notary that proves a document existed by a given time.
+**At the end of this chapter** you have five complete apps to start from: a community that admits members with a credential, an API that charges in ecash for each call, a site that publishes on Memeplex for its users, a notary that proves a document existed by a given time, and a provenance record that passes from hand to hand with an item.
 
 **Needs:** chapters 4 to 9. The paid API needs a node with a Cashu mint, such as the test stack the book's examples run against (see [Reading the examples](README.md#reading-the-examples)).
 
-**Examples:** `community.ts` in `examples/12-community/`, `site.ts` in `examples/12-publishing/` and `notary.ts` in `examples/12-notary/`, run in-process; `paid-api.ts` in `examples/12-paid-api/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does.
+**Examples:** `community.ts` in `examples/12-community/`, `site.ts` in `examples/12-publishing/`, `notary.ts` in `examples/12-notary/` and `provenance.ts` in `examples/12-provenance/`, run in-process; `paid-api.ts` in `examples/12-paid-api/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does.
 
 Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates an asset (a challenge, a credential, a vault, a dmail) and `identity` or the identity's name when it acts on one (checking an answer, binding a credential, a vault's items, sending dmail, receiving ecash), so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11). Some calls still take no identity and act as the current one, such as `removeVaultMember` and `rotateVaultKey`, which the community uses to expel a member; an app that uses them on a shared service is exposed to another caller changing the current identity, which is why each app here has a wallet of its own.
 
@@ -4366,6 +4366,175 @@ Signed by Bob: true
 A stamp proves only that the hash existed by the block. It does not show who wrote the document, since anyone with a copy can stamp it, as Bob does in the example, and it does not show that the document did not exist earlier. A version may also have a `lowerBound`: Keymaster names the latest block it knows of when it creates the operation, and nobody can name a block before it exists, so the stamp was made after that block. The creator chooses which block to name, though, so the lower bound limits only how early the stamp could have been made, and says nothing about the document. Only the hash is public, so a document that must stay private stays with the user; a short or guessable document can be found from its hash, and the user adds a random value to such a document before stamping it.
 
 A production notary has no server at all: stamping and checking are a few lines in the user's own wallet or app. What it adds is waiting for the anchor, and keeping the DID with the document, since the stamp cannot be found from the document alone.
+
+## Product provenance
+
+An asset can pass from hand to hand, and every version it has had stays readable, each signed by whoever held it when it was written. A provenance record uses this: each item is an asset that its maker creates, holding a description and a list of records. Each holder adds a record and transfers the asset to the next with `transferAsset`, and anyone with the item's DID reads its whole history and sees who wrote each step.
+
+The history is read with `resolveVersions` (chapter 3, "Finding DIDs and following changes"), which returns every version of the DID. Who wrote a version follows from the node's rule for an asset: its creation is signed by the controller it names, and every later version must be signed by the controller of the version before it, so a transfer is signed by the holder giving the item away, and the next record by the one who received it. The check first resolves the latest version with `verify: true`, which checks the signature of every version up to it again instead of relying on what the node stored, and accepts only an asset. As with the notary, a node answers what its own stored history says, so a checker who asks someone else's node trusts that node.
+
+An update replaces the asset's data as a whole component, and `mergeData` replaces each top-level member it is given, so a holder adding a record reads the list and writes it back with the record added.
+
+```ts
+import type Keymaster from '@didcid/keymaster';
+import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
+import type { Book } from '../book.js';
+
+// One step in an item's life, as the holder at that step wrote it.
+export interface Record {
+    step: string;
+    note?: string;
+}
+
+interface Item {
+    provenance?: { item?: unknown; records?: unknown };
+}
+
+// The maker creates the item: an asset holding its description and the first
+// record. The maker is its controller.
+export async function make(keymaster: Keymaster, item: string, note: string): Promise<string> {
+    return keymaster.createAsset({ provenance: { item, records: [{ step: 'made', note }] } });
+}
+
+// The current holder adds a record. An update replaces the asset's data as a
+// whole component, and mergeData replaces each top-level member it is given,
+// so the holder reads the list and writes it back with the new record added.
+export async function record(keymaster: Keymaster, did: string, entry: Record): Promise<void> {
+    const data = (await keymaster.resolveDID(did)).didDocumentData as Item | undefined;
+    const records = Array.isArray(data?.provenance?.records) ? data.provenance.records : [];
+    await keymaster.mergeData(did, { provenance: { ...data?.provenance, records: [...records, entry] } });
+}
+
+// What one version of the item says, and who wrote it.
+export interface Step {
+    version: number;
+    // The DID whose key signed this version. A creation is signed by the
+    // controller it names; every later version must be signed by the
+    // controller of the version before it.
+    writtenBy: string;
+    // The controller after this version: a transfer changes it.
+    heldBy: string;
+    added?: Record;
+}
+
+// Reads an item's whole history from its DID alone, on the checker's own node.
+export async function history(gatekeeper: GatekeeperInterface, did: string): Promise<Step[] | null> {
+    // `verify` checks every operation's signature again, up to the latest
+    // version, instead of relying on what the node stored.
+    const latest = await gatekeeper.resolveDID(did, { verify: true });
+    if (latest.didDocumentRegistration?.type !== 'asset') {
+        return null;
+    }
+
+    const [versions] = await gatekeeper.resolveVersions([did]);
+    const steps: Step[] = [];
+    let seen = 0;
+    let previous: string | undefined;
+
+    for (const version of versions) {
+        const heldBy = version.didDocument?.controller;
+        if (!heldBy) {
+            return null;
+        }
+        const records = (version.didDocumentData as Item | undefined)?.provenance?.records;
+        const list = Array.isArray(records) ? records as Record[] : [];
+        steps.push({
+            version: Number(version.didDocumentMetadata?.versionSequence),
+            writtenBy: previous ?? heldBy,
+            heldBy,
+            added: list.length > seen ? list[list.length - 1] : undefined,
+        });
+        seen = list.length;
+        previous = heldBy;
+    }
+
+    return steps;
+}
+
+export default async function provenance({ keymaster, newKeymaster, gatekeeper, log }: Book) {
+    const maker = keymaster;
+    const makerDid = await maker.createId('Maker');
+    const shipper = await newKeymaster();
+    const shipperDid = await shipper.createId('Shipper');
+    const seller = await newKeymaster();
+    const sellerDid = await seller.createId('Seller');
+    const buyer = await newKeymaster();
+    const buyerDid = await buyer.createId('Buyer');
+    const names = new Map([[makerDid, 'Maker'], [shipperDid, 'Shipper'], [sellerDid, 'Seller'], [buyerDid, 'Buyer']]);
+
+    // The maker makes a jar of honey and hands it to the shipper.
+    const jar = await make(maker, 'Jar of honey, batch 17', 'Harvested in June');
+    await maker.transferAsset(jar, shipperDid);
+
+    // The shipper records the journey and hands it to the seller. A record is
+    // only what its writer says: "kept cold" is signed, not proved.
+    await record(shipper, jar, { step: 'shipped', note: 'Kept cold' });
+    await shipper.transferAsset(jar, sellerDid);
+    await record(seller, jar, { step: 'received' });
+
+    // Before buying, the buyer reads the history and sees who wrote each step.
+    const show = (steps: Step[] | null) => steps?.map(step => ({
+        version: step.version,
+        writtenBy: names.get(step.writtenBy),
+        heldBy: names.get(step.heldBy),
+        ...(step.added && { added: step.added.step }),
+    }));
+    log('History:', show(await history(gatekeeper, jar)));
+
+    // The seller sells it: the buyer holds it now, and can add records or
+    // hand it on in turn. Nobody can add a step under someone else's name.
+    await seller.transferAsset(jar, buyerDid);
+    log('Held by:', names.get((await gatekeeper.resolveDID(jar)).didDocument?.controller ?? ''));
+    try {
+        await record(seller, jar, { step: 'recalled' });
+    } catch (error) {
+        log('The seller adds a record after selling it:', (error as Error).message);
+    }
+}
+```
+
+*`12-provenance/provenance.ts`*
+
+Output:
+
+```text
+History: [
+  {
+    "version": 1,
+    "writtenBy": "Maker",
+    "heldBy": "Maker",
+    "added": "made"
+  },
+  {
+    "version": 2,
+    "writtenBy": "Maker",
+    "heldBy": "Shipper"
+  },
+  {
+    "version": 3,
+    "writtenBy": "Shipper",
+    "heldBy": "Shipper",
+    "added": "shipped"
+  },
+  {
+    "version": 4,
+    "writtenBy": "Shipper",
+    "heldBy": "Seller"
+  },
+  {
+    "version": 5,
+    "writtenBy": "Seller",
+    "heldBy": "Seller",
+    "added": "received"
+  }
+]
+Held by: Buyer
+The seller adds a record after selling it: Unknown ID
+```
+
+The history proves who signed each step, not that what they wrote is true: a shipper that writes "kept cold" has signed that claim, nothing more. It shows only what holders chose to write, since a holder can add nothing, and it does not stop a holder from transferring the item to anyone, including someone the next buyer has never heard of. What it rules out is a step written in someone else's name: once the seller has transferred the item, the seller's Keymaster cannot sign an update of it (`Unknown ID`, since the item's controller is no longer in the seller's wallet), and the node refuses an update signed by anyone but the current holder.
+
+A production version knows its parties: the buyer checks that the maker is the maker it expects, for example by a credential the maker holds (chapter 5), since anyone can create an asset that claims to describe a jar of honey. It also ties the item to the physical thing, such as a label carrying the DID, which no record on the node can do.
 
 
 # 13. Security
