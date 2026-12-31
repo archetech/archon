@@ -28,16 +28,13 @@ export class PayingAgent {
         }
         // Claimed before anything is awaited, so two payments made at once
         // cannot both fit in what is left of the budget.
+        // A payment that fails stays counted: the wallet can fail after it
+        // has set the ecash aside, and until it is reclaimed that ecash is
+        // not the agent's to spend.
         this.spent += amount;
-        try {
-            const paid = await this.wallet.payCashuRequest(request, { max: amount });
-            this.spends.push({ for: purpose, amount });
-            return paid.token;
-        }
-        catch (error) {
-            this.spent -= amount;
-            throw error;
-        }
+        const paid = await this.wallet.payCashuRequest(request, { max: amount });
+        this.spends.push({ for: purpose, amount });
+        return paid.token;
     }
 }
 

@@ -1406,7 +1406,7 @@ The example keeps the vote in memory. A production organiser stores the poll's D
 
 An AI agent that buys what it needs pays from a wallet of its own, never from its owner's (chapter 10). Here the agent buys forecasts from the paid API above, which serves only agents whose operator it knows: it is started with the credentials it requires, so its challenge asks for a credential of the owner's schema issued by the owner, and `verifyResponse` matches only when the agent presents one that is valid and not revoked. The agent signs in by answering that challenge with its own key, as in chapter 10, and pays each call with `payCashuRequest`. Paying a node's own API by L402 works the same way, through chapter 8's `l402.ts`; the test stack's Drawbridge does not charge, so this example pays an app's API in ecash instead.
 
-The agent checks each payment against its budget before it pays, and counts the payment as spent before anything is awaited, so two payments made at once cannot both fit in what is left; if the payment fails, it gives the amount back. It also refuses a request for more than it pays for one call, and gives `payCashuRequest` that amount as `max`.
+The agent checks each payment against its budget before it pays, and counts the payment as spent before anything is awaited, so two payments made at once cannot both fit in what is left. A payment that fails stays counted, because the wallet can fail after setting the ecash aside, and that ecash is not spendable until it is reclaimed. It also refuses a request for more than it pays for one call, and gives `payCashuRequest` that amount as `max`.
 
 ```ts
 import type Keymaster from '@didcid/keymaster';
@@ -1439,16 +1439,13 @@ export class PayingAgent {
         }
         // Claimed before anything is awaited, so two payments made at once
         // cannot both fit in what is left of the budget.
+        // A payment that fails stays counted: the wallet can fail after it
+        // has set the ecash aside, and until it is reclaimed that ecash is
+        // not the agent's to spend.
         this.spent += amount;
-        try {
-            const paid = await this.wallet.payCashuRequest(request, { max: amount });
-            this.spends.push({ for: purpose, amount });
-            return paid.token;
-        }
-        catch (error) {
-            this.spent -= amount;
-            throw error;
-        }
+        const paid = await this.wallet.payCashuRequest(request, { max: amount });
+        this.spends.push({ for: purpose, amount });
+        return paid.token;
     }
 }
 
