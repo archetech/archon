@@ -1,0 +1,32 @@
+History: [
+  {
+    "version": 1,
+    "writtenBy": "Maker",
+    "heldBy": "Maker",
+    "added": "made"
+  },
+  {
+    "version": 2,
+    "writtenBy": "Maker",
+    "heldBy": "Shipper"
+  },
+  {
+    "version": 3,
+    "writtenBy": "Shipper",
+    "heldBy": "Shipper",
+    "added": "shipped"
+  },
+  {
+    "version": 4,
+    "writtenBy": "Shipper",
+    "heldBy": "Seller"
+  },
+  {
+    "version": 5,
+    "writtenBy": "Seller",
+    "heldBy": "Seller",
+    "added": "received"
+  }
+]
+Held by: Buyer
+The seller adds a record after selling it: Unknown ID
