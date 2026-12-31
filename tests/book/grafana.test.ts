@@ -63,9 +63,15 @@ describe('chapter 12: Grafana through Herald', () => {
     });
 
     it('gives the endpoints, scopes and claims Herald offers', async () => {
+        const previous = process.env.ARCHON_DRAWBRIDGE_PUBLIC_HOST;
         process.env.ARCHON_DRAWBRIDGE_PUBLIC_HOST = 'https://node.example';
-        const discovery = (await request(app).get('/names/oauth/.well-known/openid-configuration')).body;
-        delete process.env.ARCHON_DRAWBRIDGE_PUBLIC_HOST;
+        let discovery;
+        try {
+            discovery = (await request(app).get('/names/oauth/.well-known/openid-configuration')).body;
+        } finally {
+            if (previous === undefined) delete process.env.ARCHON_DRAWBRIDGE_PUBLIC_HOST;
+            else process.env.ARCHON_DRAWBRIDGE_PUBLIC_HOST = previous;
+        }
 
         const endpoint = (setting: string) => value(setting).replace(/`/g, '').replace('<node>', 'https://node.example');
         expect(endpoint('GF_AUTH_GENERIC_OAUTH_AUTH_URL')).toBe(discovery.authorization_endpoint);
