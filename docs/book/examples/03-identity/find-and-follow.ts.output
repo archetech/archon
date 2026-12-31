@@ -1,0 +1,34 @@
+Gardeners: [
+  "did:cid:…1"
+]
+Search for "chess": [
+  "did:cid:…2"
+]
+View: [
+  "did:cid:…1"
+]
+Changed since 8 : 2 DIDs
+View: {
+  "did:cid:…1": {
+    "name": "Alice",
+    "topics": [
+      "gardening",
+      "bees",
+      "compost"
+    ]
+  },
+  "did:cid:…2": {
+    "name": "Bob",
+    "topics": [
+      "chess",
+      "gardening"
+    ]
+  }
+}
+Version 2 of did:cid:…1 : {
+  "name": "Alice",
+  "topics": [
+    "gardening",
+    "bees"
+  ]
+}
