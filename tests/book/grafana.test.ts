@@ -13,20 +13,16 @@ import request from 'supertest';
 const CHAPTER = 'docs/book/12-worked-examples.md';
 const SECTION = '## Signing in to an existing app through Herald';
 
-// The keys of [auth.generic_oauth] in Grafana's conf/defaults.ini at v10.4.0.
-// When the node moves to another Grafana version, check these against that
-// version's defaults.ini and update GRAFANA_VERSION.
+// The [auth.generic_oauth] section of Grafana's conf/defaults.ini at v10.4.0,
+// copied unchanged into the fixture from
+// https://github.com/grafana/grafana/blob/v10.4.0/conf/defaults.ini. When the
+// node moves to another Grafana version, replace the fixture with that
+// version's section and update GRAFANA_VERSION.
 const GRAFANA_VERSION = '10.4.0';
-const GENERIC_OAUTH_KEYS = [
-    'name', 'icon', 'enabled', 'allow_sign_up', 'auto_login', 'client_id', 'client_secret', 'scopes',
-    'empty_scopes', 'email_attribute_name', 'email_attribute_path', 'login_attribute_path',
-    'name_attribute_path', 'role_attribute_path', 'role_attribute_strict', 'groups_attribute_path',
-    'id_token_attribute_name', 'team_ids_attribute_path', 'auth_url', 'token_url', 'api_url',
-    'signout_redirect_url', 'teams_url', 'allowed_domains', 'allowed_groups', 'team_ids',
-    'allowed_organizations', 'tls_skip_verify_insecure', 'tls_client_cert', 'tls_client_key',
-    'tls_client_ca', 'use_pkce', 'auth_style', 'allow_assign_grafana_admin', 'skip_org_role_sync',
-    'use_refresh_token',
-];
+const GENERIC_OAUTH_KEYS = fs.readFileSync(`tests/book/fixtures/grafana-${GRAFANA_VERSION}-generic-oauth.ini`, 'utf-8')
+    .split('\n')
+    .map(line => /^([a-z_]+)\s*=/.exec(line)?.[1])
+    .filter((key): key is string => Boolean(key));
 
 const chapter = fs.readFileSync(CHAPTER, 'utf-8');
 const section = chapter.slice(chapter.indexOf(SECTION));
@@ -81,6 +77,13 @@ describe('chapter 12: Grafana through Herald', () => {
         expect(scopes.filter(scope => !discovery.scopes_supported.includes(scope))).toStrictEqual([]);
         expect(discovery.code_challenge_methods_supported).toStrictEqual(['S256']);
         expect(discovery.claims_supported).toEqual(expect.arrayContaining(['sub', 'name', 'email']));
+    });
+
+    it('admits only listed DIDs', () => {
+        // Without both settings, every DID that signs in gets Grafana's
+        // default role.
+        expect(value('GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH')).toContain("contains(`[\"did:cid:…\", \"did:cid:…\"]`, sub) && 'Viewer'");
+        expect(value('GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_STRICT')).toBe('`true`');
     });
 
     it('registers the redirect address Grafana sends', () => {
