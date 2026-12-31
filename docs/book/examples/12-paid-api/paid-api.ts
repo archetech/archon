@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { PaymentRequest, getTokenMetadata } from '@cashu/cashu-ts';
 import type Keymaster from '@didcid/keymaster';
+import type { Challenge } from '@didcid/clients/keymaster-types';
 import type { Book } from '../book.js';
 
 // An API that charges for each call in ecash from its node's mint:
@@ -18,7 +19,9 @@ import type { Book } from '../book.js';
 const NAME = 'Forecast API';
 const PRICE = 5;
 
-export async function startApi(keymaster: Keymaster) {
+// An API that serves only callers who hold certain credentials names them in
+// `credentials`, and its challenge asks for them.
+export async function startApi(keymaster: Keymaster, credentials?: Challenge['credentials']) {
     await keymaster.createId(NAME);
     const { url: mint } = await keymaster.addCashu(NAME);
 
@@ -43,7 +46,7 @@ export async function startApi(keymaster: Keymaster) {
 
     app.get('/challenge', async (_req, res) => {
         // A challenge is valid for an hour, as long as the API waits for it.
-        const challenge = await keymaster.createChallenge({}, { controller: NAME, validUntil: new Date(Date.now() + LIFETIME).toISOString() });
+        const challenge = await keymaster.createChallenge(credentials ? { credentials } : {}, { controller: NAME, validUntil: new Date(Date.now() + LIFETIME).toISOString() });
         prune();
         asked.set(challenge, Date.now() + LIFETIME);
         res.json({ challenge });
@@ -56,7 +59,8 @@ export async function startApi(keymaster: Keymaster) {
             return;
         }
         const verified = await keymaster.verifyResponse(response, { identity: NAME, retries: 10 });
-        // A challenge of this API, answered once.
+        // A challenge of this API, answered once, with the credentials it asks
+        // for, if any, valid and not revoked.
         const pending = asked.get(verified.challenge);
         if (!verified.match || !verified.responder || pending === undefined || pending <= Date.now() || !asked.delete(verified.challenge)) {
             res.status(401).json({ error: 'not an answer to a challenge of this API' });
@@ -209,7 +213,7 @@ export default async function paidApi({ keymaster, newKeymaster, log }: Book) {
 
 // The stack's mint pays its own invoices; on a real node the user pays the
 // quote's invoice from a Lightning wallet.
-async function fund(wallet: Keymaster, amount: number) {
+export async function fund(wallet: Keymaster, amount: number) {
     const quote = await wallet.createCashuMintQuote(amount);
     for (let attempt = 1; ; attempt++) {
         try {
