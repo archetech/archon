@@ -32,6 +32,9 @@ export class SharedFolder {
     // the node; the vault's item list, also encrypted, names it.
     put(name: string, bytes: Buffer): Promise<void> {
         return this.inTurn(async () => {
+            if (this.unfinished) {
+                throw new Error('a removal is unfinished: call unshare again first');
+            }
             await this.keymaster.addVaultItem(this.did, name, bytes, this.owner);
         });
     }
@@ -47,15 +50,18 @@ export class SharedFolder {
     // versions still hold it, so the vault gets a new key afterwards. The
     // rotation stores every file again, so it runs once, after the last
     // removal. Until it succeeds, a removed member can read anything added;
-    // after a failure the folder adds nothing and calls this again. Removing
-    // someone already removed throws no error; it only writes the member
-    // list again.
+    // after a failure `put` refuses until this is called again and succeeds.
+    // Removing someone already removed throws no error; it only writes the
+    // member list again.
+    private unfinished = false;
     unshare(members: string[]): Promise<void> {
         return this.inTurn(async () => {
+            this.unfinished = true;
             for (const member of members) {
                 await this.keymaster.removeVaultMember(this.did, member);
             }
             await this.keymaster.rotateVaultKey(this.did);
+            this.unfinished = false;
         });
     }
 }

@@ -1032,6 +1032,9 @@ export class SharedFolder {
     // the node; the vault's item list, also encrypted, names it.
     put(name: string, bytes: Buffer): Promise<void> {
         return this.inTurn(async () => {
+            if (this.unfinished) {
+                throw new Error('a removal is unfinished: call unshare again first');
+            }
             await this.keymaster.addVaultItem(this.did, name, bytes, this.owner);
         });
     }
@@ -1047,15 +1050,18 @@ export class SharedFolder {
     // versions still hold it, so the vault gets a new key afterwards. The
     // rotation stores every file again, so it runs once, after the last
     // removal. Until it succeeds, a removed member can read anything added;
-    // after a failure the folder adds nothing and calls this again. Removing
-    // someone already removed throws no error; it only writes the member
-    // list again.
+    // after a failure `put` refuses until this is called again and succeeds.
+    // Removing someone already removed throws no error; it only writes the
+    // member list again.
+    private unfinished = false;
     unshare(members: string[]): Promise<void> {
         return this.inTurn(async () => {
+            this.unfinished = true;
             for (const member of members) {
                 await this.keymaster.removeVaultMember(this.did, member);
             }
             await this.keymaster.rotateVaultKey(this.did);
+            this.unfinished = false;
         });
     }
 }
@@ -1162,7 +1168,7 @@ Key copies: 2
 Names visible in the vault: []
 ```
 
-Stopping sharing with someone takes two steps. `removeVaultMember` takes their copy of the key out of the vault's current version, but earlier versions keep it, so the folder then calls `rotateVaultKey`, which gives the vault a new key and stores every file again encrypted to it. That costs as much as the folder is large, so the folder removes several members and rotates once. A former member keeps what they could read before: the earlier versions still open with their old key, and anything they downloaded is theirs. What they cannot read is anything added after the rotation. If the rotation fails, the folder adds nothing until a second call has finished it (chapter 13).
+Stopping sharing with someone takes two steps. `removeVaultMember` takes their copy of the key out of the vault's current version, but earlier versions keep it, so the folder then calls `rotateVaultKey`, which gives the vault a new key and stores every file again encrypted to it. That costs as much as the folder is large, so the folder removes several members and rotates once. A former member keeps what they could read before: the earlier versions still open with their old key, and anything they downloaded is theirs. What they cannot read is anything added after the rotation. If a removal or the rotation fails, `put` refuses to add anything until `unshare` has been called again and finished (chapter 13).
 
 A file goes through the node's buffered routes, so its size is limited by the node: `ARCHON_GATEKEEPER_UPLOAD_LIMIT` and `ARCHON_GATEKEEPER_DOWNLOAD_LIMIT`, 10 MB by default, apply to the ciphertext, which is base64url text about a third larger than the file, so the largest file is about 7.5 MB. A vault item cannot be streamed or read by byte range: it is encrypted as one AES-GCM message, whose tag covers the whole of it, so a range of the ciphertext cannot be decrypted or checked on its own, and the Keymaster reads and decrypts the whole item. An app that needs larger files, or ranges, splits a file into parts and stores each as its own item, encrypted and checked separately. A file meant for anyone is better stored unencrypted with `createFile` or `createFileStream` (chapter 6), which the node streams with byte ranges.
 
