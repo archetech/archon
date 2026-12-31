@@ -1,10 +1,10 @@
 # 12. Worked examples
 
-**At the end of this chapter** you have six complete apps to start from, and an existing app that signs its users in through Herald without code of its own: a community that admits members with a credential, an API that charges in ecash for each call, a site that publishes on Memeplex for its users, a notary that proves a document existed by a given time, a provenance record that passes from hand to hand with an item, a folder of encrypted files shared with chosen identities, and Grafana.
+**At the end of this chapter** you have seven complete apps to start from, and an existing app that signs its users in through Herald without code of its own: a community that admits members with a credential, an API that charges in ecash for each call, a site that publishes on Memeplex for its users, a notary that proves a document existed by a given time, a provenance record that passes from hand to hand with an item, a folder of encrypted files shared with chosen identities, a vote that only a club's members can take part in, and Grafana.
 
 **Needs:** chapters 4 to 9. The paid API needs a node with a Cashu mint, such as the test stack the book's examples run against (see [Reading the examples](README.md#reading-the-examples)).
 
-**Examples:** `community.ts` in `examples/12-community/`, `site.ts` in `examples/12-publishing/`, `notary.ts` in `examples/12-notary/`, `provenance.ts` in `examples/12-provenance/` and `file-sharing.ts` in `examples/12-file-sharing/`, run in-process; `paid-api.ts` in `examples/12-paid-api/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does. Grafana needs no file: it is configured with settings, which `tests/book/grafana.test.ts` checks against Herald and against the settings Grafana 10.4 has.
+**Examples:** `community.ts` in `examples/12-community/`, `site.ts` in `examples/12-publishing/`, `notary.ts` in `examples/12-notary/`, `provenance.ts` in `examples/12-provenance/`, `file-sharing.ts` in `examples/12-file-sharing/` and `vote.ts` in `examples/12-vote/`, run in-process; `paid-api.ts` in `examples/12-paid-api/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does. Grafana needs no file: it is configured with settings, which `tests/book/grafana.test.ts` checks against Herald and against the settings Grafana 10.4 has.
 
 Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates an asset (a challenge, a credential, a vault, a dmail) and `identity` or the identity's name when it acts on one (checking an answer, binding a credential, a vault's items, sending dmail, receiving ecash), so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11). Some calls still take no identity and act as the current one, such as `removeVaultMember` and `rotateVaultKey`, which the community uses to expel a member; an app that uses them on a shared service is exposed to another caller changing the current identity, which is why each app here has a wallet of its own.
 
@@ -110,3 +110,23 @@ A user who presses the button is sent to Herald's page, which shows a challenge 
 
 Signing in proves which DID the user controls, not that they may use the app: without the last two settings, Grafana gives every DID that signs in its default role, so anyone with a wallet would be let in. The role expression gives `Viewer` to the DIDs listed and nothing to any other, and `ROLE_ATTRIBUTE_STRICT` refuses a sign-in that gets no role. A role can come from the expression too (`'Admin'` for some DIDs, `'Viewer'` for others), and to admit members of a group or holders of a credential instead of a fixed list, the app needs code of its own, as the community above has. The `email` in Herald's tokens is an address Herald makes up from the user's name or DID, not one the user gave, so do not configure Grafana to find users by email or send mail to it.
 
+
+## A members-only vote
+
+A poll (chapter 6) lets a club vote without a server of its own: the members vote from their own wallets, and the club's organiser counts. Here the club keeps its members in a group, and a vote's voters are the members when the vote opens. The organiser is a member who runs the vote on a wallet of their own, because creating a poll, changing its voters, counting and publishing act as the wallet's current identity. Recording a ballot names the organiser, and the poll's changes take turns, since each reads the poll's vault and writes a new version of it.
+
+A member votes with `votePoll`, which makes the ballot an asset of the member's, encrypted to the organiser and the member, and `sendBallot`, which sends the organiser a notice naming it. The organiser records it with `updatePoll`. The example passes each ballot straight to the organiser; a running organiser finds them in its notices instead, since `refreshNotices({ identity })` records every ballot it finds (chapter 7). Anyone who is not a voter is refused twice: their wallet cannot decrypt the poll, so `votePoll` fails before a ballot exists, and `updatePoll` refuses a ballot whose author is not a voter. A member who votes again replaces their ballot, because the poll files ballots by voter. A member who leaves the club is taken off the poll with `removePollVoter`, which also gives the poll a new key, so they cannot read ballots or results added later; a member who joins after the vote opened is not a voter unless the organiser adds them.
+
+<!-- example: 12-vote/vote.ts -->
+
+A poll's owner is always one of its voters, so the vote is final when every voter and the organiser have voted, or at the deadline, and `publishPoll` refuses before then. The deadline is checked by the voter's Keymaster in `votePoll` and by the organiser's in `updatePoll`, each against its own clock; nothing on the node enforces it.
+
+What the poll keeps private, and from whom, decides what kind of election it can run:
+
+- Other members and other nodes cannot read a ballot. Members can see which voters have voted, because the poll files ballots by voter, and once the result is published they see the count, without who voted how.
+- The organiser sees every ballot with its voter, at any time, before the deadline too. A poll is not a secret ballot with respect to its organiser.
+- The organiser alone decides which ballots are recorded, and members cannot check the count against the ballots. The published result is the organiser's statement.
+
+So a poll suits a vote where the members trust the organiser with both their votes and the count, such as a club choosing a date or a chair. Where they do not, the organiser can publish with `{ reveal: true }`, so that each voter can check their own vote in the result, at the cost of every member seeing who voted how; an election that needs votes secret from everyone, and a count anyone can check, needs a protocol built for that, which polls are not.
+
+The example keeps the vote in memory. A production organiser stores the poll's DID, records ballots from its notices as they arrive, and publishes once the vote is final.
