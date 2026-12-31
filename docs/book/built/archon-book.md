@@ -672,22 +672,34 @@ export default async function findAndFollow({ keymaster, gatekeeper, log }: Book
     // The node's query matches public data. `topics[*]` matches any element
     // of the array at didDocumentData.topics.
     const query = { 'topics[*]': { $in: ['gardening'] } };
-    const gardeners = await gatekeeper.queryDocs(query);
-    log('Gardeners:', gardeners);
+    log('Gardeners:', await gatekeeper.queryDocs(query));
 
     // Text search matches anywhere in the JSON of the public data.
     log('Search for "chess":', await gatekeeper.searchDocs('chess'));
 
-    // Asked without `since`, the changes feed returns no changes, only where
-    // the node stands: an epoch and its latest sequence.
-    const start = await gatekeeper.listChanges();
-    let { epoch, sequence } = start;
-
     // The view the app keeps: the current data of each gardener.
     const view = new Map<string, unknown>();
-    for (const [did, versions] of zip(gardeners, await gatekeeper.resolveVersions(gardeners))) {
-        view.set(did, versions[versions.length - 1].didDocumentData);
-    }
+    const gardens = (data: unknown) => ((data as { topics?: string[] } | undefined)?.topics ?? []).includes('gardening');
+    const apply = async (dids: string[]) => {
+        for (const [did, versions] of zip(dids, await gatekeeper.resolveVersions(dids))) {
+            // A DID with no history (removed meanwhile) is absent from the view.
+            const data = versions.at(-1)?.didDocumentData;
+            if (gardens(data)) view.set(did, data);
+            else view.delete(did);
+        }
+    };
+
+    // Reading everything: where the node stands first, then the query, so a
+    // DID that changes in between is also in the feed after that sequence.
+    // Asked without `since`, the changes feed returns only an epoch and its
+    // latest sequence.
+    const sync = async () => {
+        const start = await gatekeeper.listChanges();
+        view.clear();
+        await apply(await gatekeeper.queryDocs(query));
+        return start;
+    };
+    let { epoch, sequence } = await sync();
     log('View:', [...view.keys()]);
 
     // Bob takes up gardening. Alice adds a topic.
@@ -700,22 +712,15 @@ export default async function findAndFollow({ keymaster, gatekeeper, log }: Book
 
         if (page.epoch !== epoch) {
             // The node rebuilt its histories, so the sequences held mean
-            // nothing now: read everything again and start over.
+            // nothing now: read everything again and follow from there.
             log('New epoch: reading everything again');
-            ({ epoch, sequence } = page);
-            break;
+            ({ epoch, sequence } = await sync());
+            continue;
         }
 
         const dids = page.changes.map(change => change.did);
         log('Changed since', sequence, ':', dids.length, 'DIDs');
-
-        for (const [did, versions] of zip(dids, await gatekeeper.resolveVersions(dids))) {
-            const latest = versions[versions.length - 1];
-            const topics = (latest?.didDocumentData as { topics?: string[] } | undefined)?.topics ?? [];
-
-            if (topics.includes('gardening')) view.set(did, latest.didDocumentData);
-            else view.delete(did);
-        }
+        await apply(dids);
 
         if (page.changes.length) sequence = page.changes[page.changes.length - 1].sequence;
         if (page.changes.length < 1000) break;
