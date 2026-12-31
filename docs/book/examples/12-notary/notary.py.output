@@ -1,0 +1,14 @@
+Before anchoring: null
+After anchoring: {
+  "by": 1
+}
+Another document: null
+Latest version: 2 anchored in block 2
+Checked again: {
+  "by": 1
+}
+Bob's stamp: {
+  "by": 3,
+  "after": 2
+}
+Signed by Bob: true

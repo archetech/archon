@@ -6,7 +6,7 @@
 
 **Needs:** chapters 4 to 9. The paid API and the paying agent need a node with a Cashu mint, such as the test stack the book's examples run against (see [Reading the examples](README.md#reading-the-examples)).
 
-**Examples:** `community.ts` in `examples/12-community/`, `site.ts` in `examples/12-publishing/`, `notary.ts` in `examples/12-notary/`, `provenance.ts` in `examples/12-provenance/`, `file-sharing.ts` in `examples/12-file-sharing/`, `vote.ts` in `examples/12-vote/`, `messaging.ts` in `examples/12-messaging/` and `exchange.ts` in `examples/12-exchange/`, run in-process; `paid-api.ts` in `examples/12-paid-api/` and `agent.ts` in `examples/12-agent/`, run against the test stack. Each file holds the app and, as its default export, a run of it that checks what it does. Grafana needs no file: it is configured with settings, which `tests/book/grafana.test.ts` checks against Herald and against the settings Grafana 10.4 has.
+**Examples:** `community.ts` in `examples/12-community/`, `site.ts` in `examples/12-publishing/`, `notary.ts` in `examples/12-notary/`, `provenance.ts` in `examples/12-provenance/`, `file-sharing.ts` in `examples/12-file-sharing/`, `vote.ts` in `examples/12-vote/`, `messaging.ts` in `examples/12-messaging/` and `exchange.ts` in `examples/12-exchange/`, run in-process; `paid-api.ts` in `examples/12-paid-api/` and `agent.ts` in `examples/12-agent/`, run against the test stack. `community.py`, `notary.py` and `vote.py` are the community, the notary and the vote in Python, run against a node; the other apps use the same calls under their Python names, which the earlier chapters' Python examples show, except the paid API and the agent, whose server is an Express app, and the publishing site, which uses the TypeScript Memeplex client library. Each file holds the app and, as its default export, a run of it that checks what it does. Grafana needs no file: it is configured with settings, which `tests/book/grafana.test.ts` checks against Herald and against the settings Grafana 10.4 has.
 
 Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates an asset (a challenge, a credential, a vault, a dmail) and `identity` or the identity's name when it acts on one (checking an answer, binding a credential, a vault's items, sending dmail, receiving ecash), so that nothing changes if the app later shares a Keymaster service with other callers (chapter 11). Some calls still take no identity and act as the current one, such as `removeVaultMember` and `rotateVaultKey`, which the community uses to expel a member; an app that uses them on a shared service is exposed to another caller changing the current identity, which is why each app here has a wallet of its own.
 
@@ -245,6 +245,253 @@ Bob received: []
 Alice after leaving, member: false
 Alice reads in her old session: refused (members only)
 Alice reads the vault directly: refused (Keymaster: No access to vault)
+```
+
+In Python:
+
+```py
+import asyncio
+import secrets
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any, Awaitable, Callable, TypeVar
+
+from keymaster import Keymaster
+
+from book import Book, run
+
+T = TypeVar("T")
+
+
+# A community that admits members with a credential it issues. Members sign
+# in with the credential, read the vault the community shares with them, and
+# receive its announcements by dmail. Anyone else can sign in too, and reads
+# nothing.
+#
+# The community runs on a wallet of its own, and names its identity in every
+# challenge it creates and checks, so nothing depends on which identity the
+# wallet has selected.
+class Community:
+    def __init__(self, keymaster: Keymaster, name: str, did: str, schema: str, members: str, vault_did: str) -> None:
+        self.keymaster = keymaster
+        self.name = name
+        self.did = did
+        self.schema = schema
+        self.members = members
+        self.vault_did = vault_did
+        # Challenges not answered yet, each with when it expires; the expired
+        # ones are dropped whenever a challenge is added.
+        self.asked: dict[str, float] = {}
+        # Who each session token belongs to, until it expires. A request
+        # carries only the token; the community looks up who it is.
+        self.sessions: dict[str, dict[str, Any]] = {}
+        # The credential issued to each member, which ending the membership
+        # revokes.
+        self.credentials: dict[str, str] = {}
+        # Admitting, sharing and expelling take turns: each reads the vault
+        # and writes a new version of it, and one must not write over
+        # another's.
+        self.turn = asyncio.Lock()
+
+    @classmethod
+    async def create(cls, keymaster: Keymaster, name: str) -> "Community":
+        did = await keymaster.create_id(name)
+        # The kind of credential the community issues.
+        schema = await keymaster.create_schema({
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "type": "object",
+            "properties": {"member": {"type": "string"}},
+            "required": ["member"],
+        }, {"controller": name})
+        # A public list of members, and a vault only they and the community read.
+        members = await keymaster.create_group(f"{name} members", {"controller": name})
+        vault = await keymaster.create_vault({"controller": name})
+        return cls(keymaster, name, did, schema, members, vault)
+
+    async def in_turn(self, work: Callable[[], Awaitable[T]]) -> T:
+        async with self.turn:
+            return await work()
+
+    # Admits a user: issues them a membership credential, which their wallet
+    # accepts, adds them to the list and lets them read the vault.
+    async def admit(self, user: str) -> str:
+        async def work() -> str:
+            # One credential per member, so revoking it ends the membership.
+            if await self.keymaster.test_group(self.members, user):
+                raise ValueError("already a member")
+            credential = await self.keymaster.issue_credential(
+                await self.keymaster.bind_credential(user, {"schema": self.schema, "claims": {"member": self.name}, "identity": self.name}),
+                {"controller": self.name},
+            )
+            await self.keymaster.add_group_member(self.members, user)
+            await self.keymaster.add_vault_member(self.vault_did, user, self.name)
+            self.credentials[user] = credential
+            return credential
+        return await self.in_turn(work)
+
+    # A challenge that asks for the community's membership credential. A
+    # wallet answers it with or without one.
+    async def challenge(self) -> str:
+        expires = datetime.now(timezone.utc) + timedelta(hours=1)
+        challenge = await self.keymaster.create_challenge(
+            {"credentials": [{"schema": self.schema, "issuers": [self.did]}]},
+            {"controller": self.name, "validUntil": expires.isoformat().replace("+00:00", "Z")},
+        )
+        now = time.time()
+        for pending, until in list(self.asked.items()):
+            if until <= now:
+                del self.asked[pending]
+        self.asked[challenge] = expires.timestamp()
+        return challenge
+
+    # Signs in whoever answered a challenge of the community's, once, and
+    # returns a session token for them. A member is someone who presented
+    # the credential and is still on the list; reads check the list again.
+    async def sign_in(self, response: str) -> dict[str, Any]:
+        verified = await self.keymaster.verify_response(response, {"identity": self.name, "retries": 10})
+        responder = verified.get("responder")
+        if not responder or self.asked.pop(verified["challenge"], 0) <= time.time():
+            raise ValueError("not an answer to a challenge of this community")
+        member = bool(verified["match"]) and await self.keymaster.test_group(self.members, responder)
+        now = time.time()
+        for token, session in list(self.sessions.items()):
+            if session["expires"] <= now:
+                del self.sessions[token]
+        token = secrets.token_urlsafe(32)
+        self.sessions[token] = {"did": responder, "expires": now + 24 * 60 * 60}
+        return {"token": token, "did": responder, "member": member}
+
+    async def share(self, name: str, text: str) -> None:
+        await self.in_turn(lambda: self.keymaster.add_vault_item(self.vault_did, name, text.encode(), self.name))
+
+    # What a signed-in user may read. The community checks the list at each
+    # read, so ending a membership also ends the sessions already signed in;
+    # the vault's encryption is what keeps everyone else out of the content.
+    async def read(self, token: str, name: str) -> str:
+        session = self.sessions.get(token)
+        if not session or session["expires"] <= time.time() or not await self.keymaster.test_group(self.members, session["did"]):
+            raise PermissionError("members only")
+        item = await self.keymaster.get_vault_item(self.vault_did, name, None, self.name)
+        return item.decode() if item else "no such item"
+
+    # Sends a dmail to every member on the list.
+    async def announce(self, subject: str, body: str) -> None:
+        members = (await self.keymaster.get_group(self.members))["members"]
+        dmail = await self.keymaster.create_dmail({"to": members, "subject": subject, "body": body}, {"controller": self.name})
+        await self.keymaster.send_dmail(dmail, {"identity": self.name})
+
+    # Ends a membership. The community removes the member from the vault and
+    # gives the vault a new key, which the member does not get, so they
+    # cannot read what is shared afterwards. Then it takes them off the list
+    # and revokes their credential.
+    async def expel(self, user: str) -> None:
+        async def work() -> None:
+            credential = self.credentials.get(user)
+            if not credential:
+                raise ValueError("not a member")
+            await self.keymaster.remove_vault_member(self.vault_did, user)
+            await self.keymaster.rotate_vault_key(self.vault_did)
+            await self.keymaster.remove_group_member(self.members, user)
+            await self.keymaster.revoke_credential(credential)
+            del self.credentials[user]
+        await self.in_turn(work)
+
+
+async def refused(attempt: Awaitable[Any], success: str = "read it") -> str:
+    try:
+        await attempt
+        return success
+    except Exception as error:
+        return f"refused ({error})"
+
+
+async def community(book: Book) -> None:
+    log = book.log
+    club = await Community.create(book.keymaster, "Garden Club")
+    await club.share("schedule.txt", "Seed swap on Saturday at ten.")
+
+    alices_wallet = await book.new_keymaster()
+    alice = await alices_wallet.create_id("Alice")
+    bobs_wallet = await book.new_keymaster()
+    bob = await bobs_wallet.create_id("Bob")
+
+    # Alice joins: the community issues her credential and her wallet accepts it.
+    credential = await club.admit(alice)
+    log("Alice accepts her credential:", await alices_wallet.accept_credential(credential))
+
+    # Each signs in by answering a challenge from their own wallet.
+    async def sign_in(wallet: Keymaster) -> dict[str, Any]:
+        return await club.sign_in(await wallet.create_response(await club.challenge()))
+
+    alice_in = await sign_in(alices_wallet)
+    bob_in = await sign_in(bobs_wallet)
+    log("Alice signs in:", alice_in["did"] == alice, "member:", alice_in["member"])
+    log("Bob signs in:", bob_in["did"] == bob, "member:", bob_in["member"])
+
+    async def read(user: dict[str, Any], name: str = "schedule.txt") -> str:
+        try:
+            return await club.read(user["token"], name)
+        except Exception as error:
+            return f"refused ({error})"
+
+    log("Alice reads:", await read(alice_in))
+    log("Bob reads:", await read(bob_in))
+
+    # Bob cannot get round the app by reading the vault from the node either.
+    log("Bob reads the vault directly:", await refused(bobs_wallet.get_vault_item(club.vault_did, "schedule.txt")))
+
+    # An answer is used once.
+    response = await alices_wallet.create_response(await club.challenge())
+    await club.sign_in(response)
+    try:
+        await club.sign_in(response)
+        again = "signed in"
+    except Exception as error:
+        again = str(error)
+    log("The same answer again:", again)
+
+    # Announcements go to the members by dmail.
+    await club.announce("Seed swap", "Bring your spare seeds on Saturday.")
+    for name, wallet in (("Alice", alices_wallet), ("Bob", bobs_wallet)):
+        await wallet.refresh_notices()
+        subjects = [item["message"]["subject"] for item in (await wallet.list_dmail()).values()]
+        log(f"{name} received:", subjects)
+
+    # When Alice leaves, her credential is revoked, so it no longer signs her
+    # in as a member, and the session she already had reads nothing either.
+    await club.expel(alice)
+    after = await sign_in(alices_wallet)
+    log("Alice after leaving, member:", after["member"])
+    log("Alice reads in her old session:", await read(alice_in))
+
+    # What the community shares now is encrypted to the vault's new key,
+    # which her wallet does not have.
+    await club.share("minutes.txt", "Next swap in March.")
+    log("Alice reads the vault directly:", await refused(alices_wallet.get_vault_item(club.vault_did, "minutes.txt")))
+
+
+run(community)
+```
+
+*`12-community/community.py`*
+
+Output:
+
+```text
+Alice accepts her credential: true
+Alice signs in: true member: true
+Bob signs in: true member: false
+Alice reads: Seed swap on Saturday at ten.
+Bob reads: refused (members only)
+Bob reads the vault directly: refused (No access to vault)
+The same answer again: not an answer to a challenge of this community
+Alice received: [
+  "Seed swap"
+]
+Bob received: []
+Alice after leaving, member: false
+Alice reads in her old session: refused (members only)
+Alice reads the vault directly: refused (No access to vault)
 ```
 
 The example keeps its sessions, its pending challenges and the credential it issued to each member in memory, so a restart signs everyone out and leaves it unable to expel anyone, since it no longer knows which credential to revoke. A community that keeps running stores them, and the vault's DID, where they survive a restart. It also inherits chapter 4's limit on sign-in: a challenge relayed to a member can be answered by them for someone else.
@@ -834,6 +1081,136 @@ Bob's stamp: {
 Signed by Bob: true
 ```
 
+In Python, against the book's test node, which anchors on request:
+
+```py
+import hashlib
+
+from keymaster import Keymaster
+from keymaster.gatekeeper_client import GatekeeperClient
+
+from book import Book, anchor, run
+
+# The chain whose blocks give the time. A version's upper bound is the block
+# that anchored it, so the stamp must be created on a chain registry.
+REGISTRY = "BTC:mainnet"
+
+
+def sha256(document: bytes) -> str:
+    return hashlib.sha256(document).hexdigest()
+
+
+# Stamps a document: creates an asset holding its hash on the chain. The
+# document itself stays with the user; only its hash is public.
+async def stamp(keymaster: Keymaster, document: bytes) -> str:
+    return await keymaster.create_asset({"notarized": {"sha256": sha256(document)}}, {"registry": REGISTRY})
+
+
+# Checks a document against a stamp, from the stamp's DID alone, on the
+# checker's own node. Returns the block that anchored the stamp, by which the
+# document existed, and the latest block the stamp's creator said they had
+# seen, if any, which is the creator's choice and says nothing about the
+# document. It reads the stamp's first version, the creation, so a later
+# change to the asset cannot change the time it reports.
+async def check(gatekeeper: GatekeeperClient, did: str, document: bytes) -> dict | None:
+    # `verify` checks the creation's signature again instead of relying on
+    # what the node stored.
+    first = await gatekeeper.resolve_did(did, {"versionSequence": 1, "verify": True})
+    registration = first.get("didDocumentRegistration") or {}
+    data = first.get("didDocumentData") or {}
+    notarized = data.get("notarized") if isinstance(data, dict) else None
+
+    if registration.get("type") != "asset" or registration.get("registry") != REGISTRY \
+            or not isinstance(notarized, dict) or notarized.get("sha256") != sha256(document):
+        return None
+
+    # A creation counts as confirmed from the start, so `confirmed` does not
+    # say it is anchored. Only the upper bound does.
+    timestamp = (first.get("didDocumentMetadata") or {}).get("timestamp") or {}
+    upper, lower = timestamp.get("upperBound"), timestamp.get("lowerBound")
+    if not upper:
+        return None
+
+    existed = {"by": {"height": upper["height"], "time": upper["timeISO"]}}
+    if lower:
+        existed["after"] = {"height": lower["height"], "time": lower["timeISO"]}
+    return existed
+
+
+# Prints which blocks a check reports.
+def blocks(existed: dict | None) -> dict | None:
+    if existed is None:
+        return None
+    shown = {"by": existed["by"]["height"]}
+    if "after" in existed:
+        shown["after"] = existed["after"]["height"]
+    return shown
+
+
+async def notary(book: Book) -> None:
+    keymaster, gatekeeper, log = book.keymaster, book.gatekeeper, book.log
+    await keymaster.create_id("Alice")
+    contract = b"Alice agrees to deliver 40 jars of honey by June."
+
+    # Alice stamps her document. Until a block anchors the stamp, it proves
+    # nothing about time.
+    did = await stamp(keymaster, contract)
+    log("Before anchoring:", blocks(await check(gatekeeper, did, contract)))
+
+    # On a node, the chain mediator anchors the stamp in its next batch.
+    await anchor(gatekeeper)
+    log("After anchoring:", blocks(await check(gatekeeper, did, contract)))
+
+    # Any other document fails, even one differing by a character.
+    log("Another document:", blocks(await check(gatekeeper, did, b"Alice agrees to deliver 400 jars of honey by June.")))
+
+    # Alice changes the asset later, and that change is anchored in a later
+    # block. The stamp's first version, and the time it reports, stay as
+    # they were.
+    await keymaster.merge_data(did, {"notarized": {"sha256": sha256(b"a different document")}})
+    await anchor(gatekeeper)
+    metadata = (await gatekeeper.resolve_did(did))["didDocumentMetadata"]
+    log("Latest version:", metadata["versionSequence"], "anchored in block", metadata["timestamp"]["upperBound"]["height"])
+    log("Checked again:", blocks(await check(gatekeeper, did, contract)))
+
+    # Anyone with a copy of the document can stamp it too, so a stamp shows
+    # that the document's hash existed by its block, not who wrote it, and
+    # not that it did not exist earlier.
+    bobs_wallet = await book.new_keymaster()
+    await bobs_wallet.create_id("Bob")
+    copy = await stamp(bobs_wallet, contract)
+    await anchor(gatekeeper)
+    # Bob's stamp was made after block 2, the latest his Keymaster knew of,
+    # so it has a lower bound too.
+    log("Bob's stamp:", blocks(await check(gatekeeper, copy, contract)))
+    controller = (await gatekeeper.resolve_did(copy))["didDocument"]["controller"]
+    log("Signed by Bob:", controller == (await bobs_wallet.fetch_id_info())["did"])
+
+
+run(notary)
+```
+
+*`12-notary/notary.py`*
+
+Output:
+
+```text
+Before anchoring: null
+After anchoring: {
+  "by": 1
+}
+Another document: null
+Latest version: 2 anchored in block 2
+Checked again: {
+  "by": 1
+}
+Bob's stamp: {
+  "by": 3,
+  "after": 2
+}
+Signed by Bob: true
+```
+
 A stamp proves only that the hash existed by the block. It does not show who wrote the document, since anyone with a copy can stamp it, as Bob does in the example, and it does not show that the document did not exist earlier. A version may also have a `lowerBound`: Keymaster names the latest block it knows of when it creates the operation, and nobody can name a block before it exists, so the stamp was made after that block. The creator chooses which block to name, though, so the lower bound limits only how early the stamp could have been made, and says nothing about the document. Only the hash is public, so a document that must stay private stays with the user; a short or guessable document can be found from its hash, and the user adds a random value to such a document before stamping it.
 
 A production notary has no server at all: stamping and checking are a few lines in the user's own wallet or app. What it adds is waiting for the anchor, and keeping the DID with the document, since the stamp cannot be found from the document alone.
@@ -1382,6 +1759,176 @@ export default async function clubVote({ keymaster, newKeymaster, log }: Book) {
 ```
 
 *`12-vote/vote.ts`*
+
+Output:
+
+```text
+Mallory votes: refused (Invalid parameter: pollId)
+Erin sees, before she has voted: [
+  "Alice for Alice",
+  "Bob for Bob",
+  "Carol for Alice"
+]
+Votes: {
+  "eligible": 4,
+  "received": 3,
+  "pending": 1
+} final: false
+After Erin votes, final: true
+Alice reads the result: spoil: 0, Alice: 3, Bob: 1
+Alice reads who voted how: false
+```
+
+In Python:
+
+```py
+import asyncio
+from datetime import datetime, timedelta, timezone
+from typing import Any, Awaitable
+
+from keymaster import Keymaster
+
+from book import Book, run
+
+
+# A club's election: the club keeps its members in a group, and a vote is a
+# poll whose voters are the members when it opens. The organiser, a member
+# who runs the vote, creates the poll from their wallet, records the ballots
+# members send them and publishes the result.
+#
+# The organiser's wallet is the vote's own: creating a poll, adding and
+# removing voters, counting and publishing act as the wallet's current
+# identity, which must be the organiser's.
+class ClubVote:
+    def __init__(self, keymaster: Keymaster, organiser: str, poll: str) -> None:
+        self.keymaster = keymaster
+        self.organiser = organiser
+        self.poll = poll
+        # Changes to the poll take turns: each reads the poll's vault and
+        # writes a new version of it, and one must not write over another's.
+        self.turn = asyncio.Lock()
+
+    # Opens a vote for everyone in the members group at this moment. The
+    # organiser is not added: a poll's owner is always one of its voters.
+    @classmethod
+    async def open(cls, keymaster: Keymaster, organiser: str, members: str, question: str, options: list[str], deadline: datetime) -> "ClubVote":
+        me = (await keymaster.fetch_id_info(organiser))["did"]
+        # The organiser votes too, so only a member may open the vote.
+        group = await keymaster.get_group(members)
+        if not group:
+            raise ValueError(f"no group {members}")
+        if me not in group["members"]:
+            raise ValueError("only a member can open a vote")
+
+        poll = await keymaster.create_poll({
+            "version": 2,
+            "name": "club-vote",
+            "description": question,
+            "options": options,
+            "deadline": deadline.isoformat().replace("+00:00", "Z"),
+        }, {"controller": organiser})
+
+        for member in group["members"]:
+            if member != me:
+                await keymaster.add_poll_voter(poll, member)
+
+        return cls(keymaster, organiser, poll)
+
+    # Records a ballot a member sent. update_poll refuses a ballot from
+    # anyone who is not a voter, and any ballot after the deadline. A second
+    # ballot from the same voter replaces the first. update_poll records a
+    # ballot in the poll the ballot names, so the vote first checks that it
+    # is this poll.
+    async def record(self, ballot: str) -> bool:
+        async with self.turn:
+            if (await self.keymaster.view_ballot(ballot))["poll"] != self.poll:
+                raise ValueError("the ballot is for another poll")
+            return await self.keymaster.update_poll(ballot, self.organiser)
+
+    # A member who leaves the club before the vote closes. remove_poll_voter
+    # also gives the poll a new key, so they cannot read ballots or results
+    # added afterwards.
+    async def leave(self, member: str) -> bool:
+        async with self.turn:
+            return await self.keymaster.remove_poll_voter(self.poll, member)
+
+    # What the organiser can see at any time, before the deadline too.
+    async def running(self) -> dict[str, Any]:
+        return await self.keymaster.view_poll(self.poll)
+
+    # Once the vote is final, at the deadline or when every voter and the
+    # organiser have voted, writes the count into the poll for the voters,
+    # without who voted how.
+    async def publish(self) -> bool:
+        async with self.turn:
+            return await self.keymaster.publish_poll(self.poll)
+
+
+# A member votes from their own wallet: the ballot is an asset of theirs,
+# encrypted to the organiser and to them, and a notice tells the organiser
+# where it is.
+async def vote(wallet: Keymaster, poll: str, choice: int) -> str:
+    ballot = await wallet.vote_poll(poll, choice)
+    await wallet.send_ballot(ballot, poll)
+    return ballot
+
+
+async def refused(attempt: Awaitable[Any]) -> str:
+    try:
+        await attempt
+        return "accepted"
+    except Exception as error:
+        return f"refused ({error})"
+
+
+async def club_vote(book: Book) -> None:
+    keymaster, log = book.keymaster, book.log
+    organiser = "Erin"
+    erin = await keymaster.create_id(organiser)
+    members = await keymaster.create_group("Garden Club members", {"controller": organiser})
+
+    people: dict[str, dict[str, Any]] = {"Erin": {"wallet": keymaster, "did": erin}}
+    for name in ("Alice", "Bob", "Carol", "Mallory"):
+        wallet = await book.new_keymaster()
+        people[name] = {"wallet": wallet, "did": await wallet.create_id(name)}
+    for name in ("Erin", "Alice", "Bob", "Carol"):
+        await keymaster.add_group_member(members, people[name]["did"])
+
+    deadline = datetime.now(timezone.utc) + timedelta(days=7)
+    election = await ClubVote.open(keymaster, organiser, members, "Who should chair the club next year?", ["Alice", "Bob"], deadline)
+
+    await election.record(await vote(people["Alice"]["wallet"], election.poll, 1))
+    await election.record(await vote(people["Bob"]["wallet"], election.poll, 2))
+    await election.record(await vote(people["Carol"]["wallet"], election.poll, 2))
+    # Carol changes her mind; her second ballot replaces the first.
+    await election.record(await vote(people["Carol"]["wallet"], election.poll, 1))
+
+    # Mallory is not a member: her wallet cannot even read the poll.
+    log("Mallory votes:", await refused(vote(people["Mallory"]["wallet"], election.poll, 2)))
+
+    # The organiser sees every ballot with its voter while the vote is open.
+    def name_of(did: str) -> str:
+        return next((name for name, person in people.items() if person["did"] == did), did)
+
+    running = await election.running()
+    log("Erin sees, before she has voted:", [f"{name_of(b['voter'])} for {b['option']}" for b in running["results"]["ballots"]])
+    log("Votes:", running["results"]["votes"], "final:", running["results"]["final"])
+
+    # Erin votes too, which makes the vote final before its deadline.
+    await election.record(await vote(keymaster, election.poll, 1))
+    running = await election.running()
+    log("After Erin votes, final:", running["results"]["final"])
+
+    await election.publish()
+    alices = await people["Alice"]["wallet"].view_poll(election.poll)
+    log("Alice reads the result:", ", ".join(f"{entry['option']}: {entry['count']}" for entry in alices["results"]["tally"]))
+    log("Alice reads who voted how:", "ballots" in alices["results"])
+
+
+run(club_vote)
+```
+
+*`12-vote/vote.py`*
 
 Output:
 

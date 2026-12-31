@@ -6,8 +6,9 @@ import GatekeeperClient from '@didcid/clients/gatekeeper';
 import DrawbridgeClient from '@didcid/clients/drawbridge';
 import CipherNode from '@didcid/cipher/node';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
-import { EXAMPLES, notRun, placeholders, stackExamples } from '../../scripts/book.mjs';
+import { chainExamples, EXAMPLES, notRun, placeholders, stackExamples } from '../../scripts/book.mjs';
 import { expectRecorded, runExample } from './harness.ts';
+import { startChainNode } from './chain-node.ts';
 import type { Stack } from '../../docs/book/examples/book.js';
 
 // Runs the examples listed in tests/book/stack.json against the test stack
@@ -21,7 +22,11 @@ import type { Stack } from '../../docs/book/examples/book.js';
 // with BOOK_PYTHON (python3 by default), which must be able to import
 // keymaster_sdk and keymaster (archon-keymaster), and what it prints is its
 // output. Its Keymasters reach the node through the same Drawbridge, from
-// examples/book.py, which it imports.
+// examples/book.py, which it imports. A Python example listed in
+// tests/book/chain.json anchors on BTC:mainnet, which the stack has no chain
+// for, and runs instead against the book's test node (chain-node.ts), the
+// in-process node of examples.test.ts served over HTTP, with identities on
+// hyperswarm as there.
 
 const gatekeeperUrl = process.env.ARCHON_BOOK_GATEKEEPER_URL || 'http://localhost:4224';
 const drawbridge = process.env.ARCHON_BOOK_DRAWBRIDGE_URL || 'http://localhost:4222';
@@ -35,6 +40,7 @@ let stack: Stack;
 
 const skipped: Record<string, string> = notRun();
 const examples: string[] = stackExamples().filter((example: string) => !(example in skipped));
+const onChain: string[] = chainExamples();
 
 let node: DrawbridgeClient;
 
@@ -74,11 +80,18 @@ it('has stack examples to run', () => {
     expect(examples.length).toBeGreaterThan(0);
 });
 
-async function runPython(example: string): Promise<string> {
+it('runs on the book\'s test node only Python examples it lists', () => {
+    for (const example of onChain) {
+        expect(examples).toContain(example);
+        expect(example.endsWith('.py')).toBe(true);
+    }
+});
+
+async function runPython(example: string, url = drawbridge, registry = 'local'): Promise<string> {
     const env = {
         ...process.env,
-        ARCHON_GATEKEEPER_URL: drawbridge,
-        ARCHON_DEFAULT_REGISTRY: 'local',
+        ARCHON_GATEKEEPER_URL: url,
+        ARCHON_DEFAULT_REGISTRY: registry,
         ARCHON_PASSPHRASE: 'book example passphrase',
         PYTHONPATH: EXAMPLES,
     };
@@ -88,9 +101,21 @@ async function runPython(example: string): Promise<string> {
 
 describe.each(examples)('example %s', (example) => {
     it('prints the recorded output', async () => {
-        const output = example.endsWith('.py')
-            ? await runPython(example)
-            : await runExample(example, newKeymaster, node, stack);
+        let output: string;
+        if (onChain.includes(example)) {
+            const chain = await startChainNode();
+            try {
+                output = await runPython(example, chain.url, 'hyperswarm');
+            }
+            finally {
+                await chain.close();
+            }
+        }
+        else {
+            output = example.endsWith('.py')
+                ? await runPython(example)
+                : await runExample(example, newKeymaster, node, stack);
+        }
         expectRecorded(example, output);
     });
 });

@@ -4,7 +4,7 @@
 
 **It needs** chapter 3, and chapter 6 for content stored on the node. Publishing for real needs a node that anchors on one of the chains Memeplex permits, and reading needs a node that runs the Memeplex indexer behind its Drawbridge.
 
-**Examples:** `own-post.ts`, `client-grant.ts` and `status.ts`, all run in-process, in `examples/09-publishing/`.
+**Examples:** `own-post.ts`, `client-grant.ts` and `status.ts`, all run in-process, in `examples/09-publishing/`. `own-post.py` is `own-post.ts` in Python, run against a node.
 
 ## The model
 
@@ -43,6 +43,10 @@ The `body` option carries the text of a post or a paper, in Markdown. Keymaster 
 <!-- example: 09-publishing/own-post.ts -->
 
 The verifier attributes the longest run of versions, from the creation on, that satisfy its checks. A version that waits for its block leaves it and the versions after it pending; a version that fails a check ends attribution there, and the earlier versions stay attributed. The publication shows its last attributed version.
+
+The verifier is a TypeScript package, so a Python app reads its verdict from the node's indexer, with `memeplex_status` (see Reading, below). The indexer has nothing for an object until its creation is anchored. The example runs against the book's test node, which anchors on request, as `node.ts` does for the TypeScript examples:
+
+<!-- example: 09-publishing/own-post.py -->
 
 ## Publishing for users, as a client
 
