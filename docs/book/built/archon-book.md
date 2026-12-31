@@ -5181,9 +5181,10 @@ Only an asset's controller can transfer it: `transferAsset` writes a new version
 
 The age credential says only `over18: true`, and nothing else about its subject. A holder presents a credential whole, with every claim in it: Keymaster has no way to show some claims of a credential and hide the rest. So the issuer, which checks a birth date, puts only the answer in the credential, and the exchange learns that the issuer found the buyer over 18, never the date. The challenge for an item for adults asks for a credential of that schema from the issuers the exchange trusts, and `verifyResponse` matches only when the buyer presents one that is valid and not revoked. It does not check the credential's dates or what it says, so the exchange checks that the credential is about the buyer, says `over18: true`, and is in force now.
 
-The exchange takes the listing off before it awaits the payment, so two buyers at once cannot both pay for one item, and puts it back if the payment is refused. A payment whose outcome is not known, as after a timeout, keeps the item off sale until the exchange has settled it with the mint or node, so that it cannot be sold twice. Once paid, the item is owed to the buyer, and the exchange transfers it. Payment and transfer are not one step, and either can fail; the order makes the failure safe. A payment refused transfers nothing. A transfer that fails after the payment leaves the item with the exchange, where nobody else can move it, so the exchange tries again; trying again after a transfer that did happen changes nothing, because `transferAsset` returns true when the asset already has that controller. The example is paid from a ledger so that it runs without a mint; a real exchange takes ecash with `receiveCashu` or a Lightning payment (chapter 8), as the paid API above does. A seller who withdraws an item is owed it back in the same way, so a transfer back that fails is tried again too. A real exchange stores what is owed, what is unsettled and what each seller is paid, since a restart would otherwise lose them.
+The exchange takes the listing off before it awaits the payment, so two buyers at once cannot both pay for one item, and puts it back if the payment is refused. A payment whose outcome is not known, as after a timeout, keeps the item off sale, so that it cannot be sold twice, until `settle` asks the payment's outcome again by the reference the exchange gave it, and sells or relists the item. An item owed or unsettled cannot be listed again. Once paid, the item is owed to the buyer, and the exchange transfers it. Payment and transfer are not one step, and either can fail; the order makes the failure safe. A payment refused transfers nothing. A transfer that fails after the payment leaves the item with the exchange, where nobody else can move it, so the exchange tries again; trying again after a transfer that did happen changes nothing, because `transferAsset` returns true when the asset already has that controller. The example is paid from a ledger so that it runs without a mint; a real exchange takes ecash with `receiveCashu` or a Lightning payment (chapter 8), as the paid API above does. A seller who withdraws an item is owed it back in the same way, so a transfer back that fails is tried again too. A real exchange stores what is owed, what is unsettled and what each seller is paid, since a restart would otherwise lose them.
 
 ```ts
+import { randomUUID } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
 import type { Book } from '../book.js';
@@ -5192,9 +5193,13 @@ import type { Book } from '../book.js';
 // a Lightning payment (chapter 8), as the paid API does; the example passes
 // in a ledger so that it runs without a mint.
 export interface Payments {
-    // Takes the amount from the buyer. 'refused' means nothing was taken; a
-    // throw means the outcome is not known, as after a timeout.
-    take(from: string, amount: number): Promise<'paid' | 'refused'>;
+    // Takes the amount from the buyer, once for each reference. 'refused'
+    // means nothing was taken; a throw means the outcome is not known, as
+    // after a timeout.
+    take(from: string, amount: number, reference: string): Promise<'paid' | 'refused'>;
+    // What became of the payment with that reference, or a throw while that
+    // is still not known.
+    outcome(reference: string): Promise<'paid' | 'refused'>;
 }
 
 export interface Listing {
@@ -5223,7 +5228,7 @@ export class Exchange {
     private readonly owed = new Map<string, string>();
     // Items whose payment has an unknown outcome, kept off sale until it is
     // settled.
-    private readonly unsettled = new Map<string, { listing: Listing, buyer: string }>();
+    private readonly unsettled = new Map<string, { listing: Listing, buyer: string, reference: string }>();
     // What the exchange owes each seller for what it sold.
     private readonly payouts = new Map<string, number>();
 
@@ -5312,8 +5317,8 @@ export class Exchange {
         if (!seller || seller !== responder) {
             throw new Error('the exchange does not hold this item for you');
         }
-        if (this.listings.has(item)) {
-            throw new Error('already listed');
+        if (this.listings.has(item) || this.owed.has(item) || this.unsettled.has(item)) {
+            throw new Error('already listed or sold');
         }
         this.listings.set(item, { item, seller, price, adultsOnly });
     }
@@ -5362,21 +5367,37 @@ export class Exchange {
         // Only a payment refused puts it back: one whose outcome is not known
         // keeps it off sale until it is settled, so that it is not sold twice.
         this.listings.delete(item);
+        const reference = randomUUID();
         let outcome;
         try {
-            outcome = await this.payments.take(responder, listing.price);
+            outcome = await this.payments.take(responder, listing.price, reference);
         } catch (error) {
-            this.unsettled.set(item, { listing, buyer: responder });
+            this.unsettled.set(item, { listing, buyer: responder, reference });
             throw error;
         }
+        await this.paid(item, listing, responder, outcome);
+    }
+
+    // Asks again what became of a payment whose outcome was not known, by its
+    // reference, and sells or relists the item accordingly.
+    async settle(item: string): Promise<void> {
+        const pending = this.unsettled.get(item);
+        if (!pending) {
+            return;
+        }
+        const outcome = await this.payments.outcome(pending.reference);
+        this.unsettled.delete(item);
+        await this.paid(item, pending.listing, pending.buyer, outcome);
+    }
+
+    private async paid(item: string, listing: Listing, buyer: string, outcome: 'paid' | 'refused'): Promise<void> {
         if (outcome === 'refused') {
             this.listings.set(item, listing);
             throw new Error('payment refused');
         }
-
         // Paid: the item is owed to the buyer from now on, and the seller is
         // owed the price.
-        this.owed.set(item, responder);
+        this.owed.set(item, buyer);
         this.payouts.set(listing.seller, (this.payouts.get(listing.seller) ?? 0) + listing.price);
         await this.deliver(item);
     }
@@ -5407,14 +5428,27 @@ export default async function exchange({ keymaster, newKeymaster, gatekeeper, lo
 
     // The exchange is paid from a ledger in this run.
     const balances = new Map<string, number>();
+    const outcomes = new Map<string, 'paid' | 'refused'>();
     const payments: Payments = {
-        async take(from, amount) {
-            const balance = balances.get(from) ?? 0;
-            if (balance < amount) {
-                return 'refused';
+        async take(from, amount, reference) {
+            const known = outcomes.get(reference);
+            if (known) {
+                return known;
             }
-            balances.set(from, balance - amount);
-            return 'paid';
+            const balance = balances.get(from) ?? 0;
+            const outcome = balance < amount ? 'refused' : 'paid';
+            if (outcome === 'paid') {
+                balances.set(from, balance - amount);
+            }
+            outcomes.set(reference, outcome);
+            return outcome;
+        },
+        async outcome(reference) {
+            const known = outcomes.get(reference);
+            if (!known) {
+                throw new Error('no such payment');
+            }
+            return known;
         },
     };
     const market = await Exchange.create(keymaster, gatekeeper, payments, { schema, issuers: [issuer] });
