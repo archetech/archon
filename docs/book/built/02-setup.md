@@ -2,11 +2,11 @@
 
 *The examples in this book were checked against Archon 0.17.0.*
 
-**At the end of this chapter** you have a Keymaster connected to a node, with a wallet, and an identity in it: either a Keymaster library in your app's own process, or a Keymaster service that your app calls, from TypeScript or Python.
+**At the end of this chapter** you have a Keymaster connected to a node, with a wallet, and an identity in it: either a Keymaster library in your app's own process, or a Keymaster service that your app calls, from TypeScript or Python. You can also test an app against a node that runs in the test's own process.
 
-**It needs** chapter 1, and Node.js 22.13 or later, or Python for the Python examples. The first example is given a node; the others need a running node with a Keymaster service.
+**It needs** chapter 1, and Node.js 22.13 or later, or Python for the Python examples. `library.ts` and `testing.ts` make their own node in the process; `service.ts` and `service.py` need a running node with a Keymaster service.
 
-**Examples:** `library.ts`, run in-process, and `service.ts` and `service.py`, run against a node, all in `examples/02-setup/`.
+**Examples:** `library.ts` and `testing.ts`, run in-process, and `service.ts` and `service.py`, run against a node, all in `examples/02-setup/`.
 
 ## Which node
 
@@ -224,6 +224,123 @@ A wallet store keeps the wallet, which the Keymaster encrypts with the passphras
 `WalletCache` (`@didcid/keymaster/wallet/cache`) wraps another store and keeps the wallet in memory between reads. A Keymaster service chooses its store with `ARCHON_KEYMASTER_DB`.
 
 Every identity's keys are derived from the wallet's recovery phrase, which `decryptMnemonic()` returns. Anyone with the phrase can sign as every identity in the wallet, so show it once to whoever owns the wallet, and never log it or store it unencrypted. The passphrase decrypts the stored wallet; without it, the wallet cannot be opened, and changing the configured passphrase does not re-encrypt a stored wallet (`changePassphrase` does). Chapter 3 covers backups and recovery.
+
+## Testing an app
+
+An app's tests do not need a running node, Docker or a chain. A Gatekeeper can run in the test's own process with its database and IPFS in memory, and each user is a Keymaster with a wallet in memory, all from the published packages:
+
+| Part | Class | Import |
+| --- | --- | --- |
+| The node | `Gatekeeper` | `@didcid/gatekeeper` |
+| Its database | `DbJsonMemory` | `@didcid/gatekeeper/db/json-memory` |
+| Its IPFS | `MemoryClient` | `@didcid/ipfs/memory` |
+| A user's wallet | `WalletJsonMemory` | `@didcid/keymaster/wallet/json-memory` |
+| The cryptography | `CipherNode` | `@didcid/cipher/node` |
+
+Each test makes a new node, so tests do not see each other's DIDs, and a second user, or a second device of one user, is another Keymaster on the same node.
+
+One thing a node does needs doing in the test. An update on `hyperswarm`, the default registry, is pending until the node's Hyperswarm mediator has shared it and merged it back, which a running node does within seconds; a test node has no mediator. The example's node merges each update back as soon as it is made, so a test reads its own updates as confirmed, as an app does on a running node a few seconds later. The book's own examples run on such a node (`tests/book/examples.test.ts`).
+
+```ts
+import assert from 'node:assert/strict';
+import Gatekeeper from '@didcid/gatekeeper';
+import DbJsonMemory from '@didcid/gatekeeper/db/json-memory';
+import MemoryClient from '@didcid/ipfs/memory';
+import Keymaster from '@didcid/keymaster';
+import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
+import CipherNode from '@didcid/cipher/node';
+import type { GatekeeperEvent, Operation } from '@didcid/clients/gatekeeper-types';
+import type { Book } from '../book.js';
+
+// The code under test: an app function that gives an identity a display name,
+// and one that reads another identity's name from its DID.
+async function setName(keymaster: Keymaster, name: string): Promise<void> {
+    await keymaster.mergeData((await keymaster.fetchIdInfo()).did, { name });
+}
+
+async function nameOf(keymaster: Keymaster, did: string): Promise<string | undefined> {
+    const data = (await keymaster.resolveDID(did)).didDocumentData as { name?: string } | undefined;
+    return data?.name;
+}
+
+// A node in this process, with nothing behind it but memory. On a running
+// node, the Hyperswarm mediator shares each update and merges it back within
+// seconds, which makes it confirmed; this node does that at once, so a test
+// reads its own updates as confirmed.
+class TestNode extends Gatekeeper {
+    async updateDID(operation: Operation): Promise<boolean> {
+        const ok = await super.updateDID(operation);
+        await this.merge();
+        return ok;
+    }
+
+    async deleteDID(operation: Operation): Promise<boolean> {
+        const ok = await super.deleteDID(operation);
+        await this.merge();
+        return ok;
+    }
+
+    private async merge(): Promise<void> {
+        const queue = await this.getQueue('hyperswarm');
+        if (queue.length) {
+            await this.clearQueue('hyperswarm', queue);
+            await this.importBatch(queue.map((operation, index): GatekeeperEvent => ({
+                registry: 'hyperswarm',
+                time: operation.proof?.created ?? '',
+                ordinal: [Date.now(), index],
+                operation,
+            })));
+            await this.processEvents();
+        }
+    }
+}
+
+export default async function testing({ log }: Book) {
+    const ipfs = new MemoryClient();
+    await ipfs.start();
+    const node = new TestNode({ db: new DbJsonMemory('test'), ipfs, registries: ['local', 'hyperswarm'] });
+
+    // Each user is a Keymaster with a wallet that lives only in memory.
+    const newUser = async () => {
+        const keymaster = new Keymaster({ gatekeeper: node, wallet: new WalletJsonMemory(), cipher: new CipherNode(), passphrase: 'test' });
+        await keymaster.loadOrCreateWallet();
+        return keymaster;
+    };
+
+    try {
+        const alicesWallet = await newUser();
+        const bobsWallet = await newUser();
+        const alice = await alicesWallet.createId('Alice');
+        await bobsWallet.createId('Bob');
+
+        await setName(alicesWallet, 'Alice Liddell');
+        assert.equal(await nameOf(bobsWallet, alice), 'Alice Liddell');
+        log('Bob reads the name Alice set:', await nameOf(bobsWallet, alice));
+
+        await setName(alicesWallet, 'Alice');
+        assert.equal(await nameOf(bobsWallet, alice), 'Alice');
+        log('And her change to it:', await nameOf(bobsWallet, alice));
+    }
+    finally {
+        await ipfs.stop();
+    }
+}
+```
+
+*`02-setup/testing.ts`*
+
+Output:
+
+```text
+Bob reads the name Alice set: Alice Liddell
+And her change to it: Alice
+```
+
+The example checks its results with `node:assert`, which throws on a failure, so the same checks work inside any test runner: call the function from a test, as the book's own tests call each example's default export.
+
+Anchoring is the other thing a test does itself. A test node has no chain mediator, so nothing on a chain registry is ever anchored unless the test anchors it, by adding a block and importing the operations waiting for the registry as that block's receipts. Memeplex needs this, because it attributes objects only on the mainnets it permits and a grant is valid only there: add `BTC:mainnet` to the node's `registries` and anchor what the test publishes. Chapter 9's examples do so with `anchor` in `examples/09-publishing/node.ts`. Do not add a test registry to make a grant valid elsewhere; the verifier would not accept it.
+
+An app that talks to a Keymaster service or a Drawbridge over HTTP is tested against the test stack instead, as the book's stack examples are; the book's README says how to start it.
 
 ## Packages
 

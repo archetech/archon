@@ -1,10 +1,10 @@
 # 2. Setup
 
-**At the end of this chapter** you have a Keymaster connected to a node, with a wallet, and an identity in it: either a Keymaster library in your app's own process, or a Keymaster service that your app calls, from TypeScript or Python.
+**At the end of this chapter** you have a Keymaster connected to a node, with a wallet, and an identity in it: either a Keymaster library in your app's own process, or a Keymaster service that your app calls, from TypeScript or Python. You can also test an app against a node that runs in the test's own process.
 
-**It needs** chapter 1, and Node.js 22.13 or later, or Python for the Python examples. The first example is given a node; the others need a running node with a Keymaster service.
+**It needs** chapter 1, and Node.js 22.13 or later, or Python for the Python examples. `library.ts` and `testing.ts` make their own node in the process; `service.ts` and `service.py` need a running node with a Keymaster service.
 
-**Examples:** `library.ts`, run in-process, and `service.ts` and `service.py`, run against a node, all in `examples/02-setup/`.
+**Examples:** `library.ts` and `testing.ts`, run in-process, and `service.ts` and `service.py`, run against a node, all in `examples/02-setup/`.
 
 ## Which node
 
@@ -60,6 +60,30 @@ A wallet store keeps the wallet, which the Keymaster encrypts with the passphras
 `WalletCache` (`@didcid/keymaster/wallet/cache`) wraps another store and keeps the wallet in memory between reads. A Keymaster service chooses its store with `ARCHON_KEYMASTER_DB`.
 
 Every identity's keys are derived from the wallet's recovery phrase, which `decryptMnemonic()` returns. Anyone with the phrase can sign as every identity in the wallet, so show it once to whoever owns the wallet, and never log it or store it unencrypted. The passphrase decrypts the stored wallet; without it, the wallet cannot be opened, and changing the configured passphrase does not re-encrypt a stored wallet (`changePassphrase` does). Chapter 3 covers backups and recovery.
+
+## Testing an app
+
+An app's tests do not need a running node, Docker or a chain. A Gatekeeper can run in the test's own process with its database and IPFS in memory, and each user is a Keymaster with a wallet in memory, all from the published packages:
+
+| Part | Class | Import |
+| --- | --- | --- |
+| The node | `Gatekeeper` | `@didcid/gatekeeper` |
+| Its database | `DbJsonMemory` | `@didcid/gatekeeper/db/json-memory` |
+| Its IPFS | `MemoryClient` | `@didcid/ipfs/memory` |
+| A user's wallet | `WalletJsonMemory` | `@didcid/keymaster/wallet/json-memory` |
+| The cryptography | `CipherNode` | `@didcid/cipher/node` |
+
+Each test makes a new node, so tests do not see each other's DIDs, and a second user, or a second device of one user, is another Keymaster on the same node.
+
+One thing a node does needs doing in the test. An update on `hyperswarm`, the default registry, is pending until the node's Hyperswarm mediator has shared it and merged it back, which a running node does within seconds; a test node has no mediator. The example's node merges each update back as soon as it is made, so a test reads its own updates as confirmed, as an app does on a running node a few seconds later. The book's own examples run on such a node (`tests/book/examples.test.ts`).
+
+<!-- example: 02-setup/testing.ts -->
+
+The example checks its results with `node:assert`, which throws on a failure, so the same checks work inside any test runner: call the function from a test, as the book's own tests call each example's default export.
+
+Anchoring is the other thing a test does itself. A test node has no chain mediator, so nothing on a chain registry is ever anchored unless the test anchors it, by adding a block and importing the operations waiting for the registry as that block's receipts. Memeplex needs this, because it attributes objects only on the mainnets it permits and a grant is valid only there: add `BTC:mainnet` to the node's `registries` and anchor what the test publishes. Chapter 9's examples do so with `anchor` in `examples/09-publishing/node.ts`. Do not add a test registry to make a grant valid elsewhere; the verifier would not accept it.
+
+An app that talks to a Keymaster service or a Drawbridge over HTTP is tested against the test stack instead, as the book's stack examples are; the book's README says how to start it.
 
 ## Packages
 
