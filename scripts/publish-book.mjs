@@ -17,7 +17,8 @@
 // later run edits the same objects as the same identity; `--identity`, a name
 // or DID in the Keymaster's wallet, is needed only for the first. A run that
 // stopped part way is finished by running it again, and an object that is
-// already as it should be is left alone.
+// already as it should be is left alone. If it stopped while an object was
+// being published, it says so instead, since that object may exist.
 //
 // It is run by hand for a release, never in CI: it signs as the author, and
 // every object is anchored on a chain. With --dry-run it changes nothing and
@@ -130,7 +131,7 @@ async function call(method, url, body) {
     const text = await response.text();
 
     if (!response.ok) {
-        throw new Error(`${method} ${url}: ${response.status} ${text}`);
+        throw Object.assign(new Error(`${method} ${url}: ${response.status} ${text}`), { status: response.status });
     }
     return text;
 }
@@ -168,6 +169,12 @@ async function main() {
     const published = existsSync(record) ? JSON.parse(readFileSync(record, 'utf-8')) : { chapters: {} };
     const save = () => writeFileSync(record, `${JSON.stringify(published, null, 4)}\n`);
 
+    // Publishing again would make a second object, so a run that stopped before
+    // it could record a DID leaves that for the operator to settle.
+    if (published.publishing) {
+        throw new Error(`a run stopped while publishing "${published.publishing}": if the author has that object, record its DID in ${record}; then remove "publishing" from that file and run this again`);
+    }
+
     if (named) {
         const did = JSON.parse(await call('GET', `${KEYMASTER}/api/v1/ids/${encodeURIComponent(named)}`)).docs.didDocument.id;
 
@@ -192,16 +199,32 @@ async function main() {
             throw new Error(`the node did not accept the edit of ${did}`);
         }
     });
+    const create = (what, object, body, recorded) => step(`publish ${what}`, async () => {
+        published.publishing = object.title;
+        save();
+
+        try {
+            recorded(await publish(object, { identity, registry: REGISTRY, body }));
+        }
+        catch (error) {
+            // A refused request published nothing. After any other failure
+            // the object may exist.
+            if (error.status >= 400 && error.status < 500) {
+                delete published.publishing;
+                save();
+            }
+            throw error;
+        }
+        delete published.publishing;
+        save();
+    });
     const post = ({ title, summary }) => ({ kind: 'post', title, summary });
 
     // The collection names the chapters, and each chapter names a version of
     // the collection, so the chapters are published first and say what they
     // are part of in an edit.
     for (const chapter of book.chapters.filter(({ chapter }) => !published.chapters[chapter])) {
-        await step(`publish ${chapter.title}`, async () => {
-            published.chapters[chapter.chapter] = await publish(post(chapter), { identity, registry: REGISTRY, body: chapter.body });
-            save();
-        });
+        await create(chapter.title, post(chapter), chapter.body, did => { published.chapters[chapter.chapter] = did; });
     }
 
     const collection = { kind: 'collection', title: book.title, summary: book.summary };
@@ -210,10 +233,7 @@ async function main() {
     const unchanged = published.collection && await current(published.collection, collection, body);
 
     if (!published.collection) {
-        await step(`publish the collection ${book.title}`, async () => {
-            published.collection = await publish(collection, { identity, registry: REGISTRY, body });
-            save();
-        });
+        await create(`the collection ${book.title}`, collection, body, did => { published.collection = did; });
     }
     else if (!unchanged) {
         await edit(published.collection, `the collection ${book.title}`, collection, body);
