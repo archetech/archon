@@ -156,17 +156,23 @@ describe('importNostr', () => {
 // A backup holds the identity's key index at the time it was taken. Recovered
 // after a rotation, the identity has none of the keys its document now
 // publishes, so everything that signs or decrypts as it must fail plainly.
-describe('an identity recovered from a backup older than its key', () => {
+// Publishes a key that no derivation of the wallet's seed gives as the
+// identity's operation key.
+async function nameForeignKey(did: string) {
+    const doc = await keymaster.resolveDID(did);
+    const document = doc.didDocument!;
+    document.verificationMethod![0].publicKeyJwk = cipher.generateRandomJwk().publicJwk;
+    await keymaster.updateDID(did, { didDocument: document });
+}
+
+describe('an identity whose document names a key the wallet cannot derive', () => {
     let alice: string;
     let bob: string;
 
     beforeEach(async () => {
         bob = await keymaster.createId('Bob', { registry: 'local' });
         alice = await keymaster.createId('Alice', { registry: 'local' });
-        await keymaster.backupId('Alice');
-        await keymaster.rotateKeys();
-        await keymaster.removeId('Alice');
-        await keymaster.recoverId(alice);
+        await nameForeignKey(alice);
     });
 
     it('has no key pair', async () => {

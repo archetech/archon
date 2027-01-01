@@ -554,7 +554,7 @@ describe('recovery into a version 3 wallet', () => {
         // writeRestoredEntries reads the prefixes after the wallet is saved.
         jest.spyOn(db.owned, 'listOwnedPrefixes').mockRejectedValueOnce(new Error('stopped'));
 
-        await keymaster.recoverWallet();
+        await expect(keymaster.recoverWallet()).rejects.toThrow('stopped');
 
         expect((await db.owned.getOwnedState())?.complete).toBe(false);
         jest.restoreAllMocks();

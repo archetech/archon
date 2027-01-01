@@ -194,6 +194,13 @@ function isValidDID(did: string): boolean {
 }
 
 const REMOTE_NAME_LOOKUP_TIMEOUT_MS = 2000;
+
+// How many key indexes past an identity's stored one the wallet derives when
+// looking for the key its document names. Each rotation advances the index by
+// one, so this covers a backup made up to that many rotations ago.
+const KEY_SEARCH_AHEAD = 100;
+
+type HDKeyLike = { derive(path: string): { privateKey?: Uint8Array | null } };
 // Registries with no chain to anchor an operation: what a node accepts on one
 // of them is in effect at once.
 const UNANCHORED_REGISTRIES = ['local', 'hyperswarm', 'pin'];
@@ -1399,85 +1406,147 @@ export default class Keymaster implements KeymasterInterface {
         return backupDID;
     }
 
+    // A failed recovery throws: on a new device the current wallet is empty,
+    // and returning it would look like the recovery of a wallet with nothing in
+    // it. The errors of reading the node are passed on as they are.
     async recoverWallet(did?: string): Promise<WalletFile> {
         let targets: OwnedTarget[];
         let wasComplete = false;
 
-        try {
+        if (!did) {
+            const seedBank = await this.resolveSeedBank();
+            if (seedBank.didDocumentData && typeof seedBank.didDocumentData === 'object' && !Array.isArray(seedBank.didDocumentData)) {
+                const data = seedBank.didDocumentData as { wallet?: string };
+                did = data.wallet;
+            }
             if (!did) {
-                const seedBank = await this.resolveSeedBank();
-                if (seedBank.didDocumentData && typeof seedBank.didDocumentData === 'object' && !Array.isArray(seedBank.didDocumentData)) {
-                    const data = seedBank.didDocumentData as { wallet?: string };
-                    did = data.wallet;
+                throw new InvalidParameterError('no wallet backup found');
+            }
+        }
+
+        const keypair = await this.hdKeyPair();
+        const data = await this.resolveAsset(did);
+        const found = data ? backupIn(data) : undefined;
+        if (!found) {
+            throw new InvalidParameterError('not a wallet backup');
+        }
+
+        let wallet: any;
+        try {
+            wallet = JSON.parse(this.cipher.decryptMessage(keypair.privateJwk, found.payload, keypair.publicJwk));
+        }
+        catch {
+            throw new InvalidParameterError('wallet backup cannot be decrypted');
+        }
+
+        await this.enqueue(async () => {
+            const before = await this.loadStoredWalletInTurn();
+            const inStore = before.version === 3 && !!this.db.owned;
+            let started: OwnedStart;
+
+            await this.mutateInTurn(async (current) => {
+                const previous: WalletFile = JSON.parse(JSON.stringify(current));
+
+                if (isWalletFile(wallet)) {
+                    const mnemonic = await this.decryptMnemonic();
+                    // Backup might have a different mnemonic passphase so re-encrypt
+                    wallet.seed.mnemonicEnc = await encryptWithPassphrase(mnemonic, this.passphrase);
                 }
-                if (!did) {
-                    throw new InvalidParameterError('No backup DID found');
+
+                // Clear all existing properties from the current wallet
+                // This ensures a clean slate before restoring the recovered wallet
+                for (const k in current) {
+                    delete current[k as keyof StoredWallet];
                 }
-            }
 
-            const keypair = await this.hdKeyPair();
-            const data = await this.resolveAsset(did);
-            if (!data) {
-                throw new InvalidParameterError('No asset data found');
-            }
+                // Decrypt the wallet if needed
+                wallet = isWalletEncFile(wallet) ? await this.decryptWalletFromStorage(wallet) : wallet;
 
-            const found = backupIn(data);
-            if (!found) {
-                throw new InvalidParameterError('Asset "backup" is missing or not a string');
-            }
+                // Upgrade the recovered wallet to the latest version if needed
+                wallet = await this.upgradeWallet(wallet);
 
-            const backup = this.cipher.decryptMessage(keypair.privateJwk, found.payload, keypair.publicJwk);
-            let wallet = JSON.parse(backup);
+                // Copy all properties from the recovered wallet into the cleared current wallet
+                // This effectively replaces the current wallet with the recovered one
+                Object.assign(current, wallet);
+                // The recovered wallet keeps its lists where the current one does.
+                current.version = inStore ? 3 : 2;
 
-            await this.enqueue(async () => {
-                const before = await this.loadStoredWalletInTurn();
-                const inStore = before.version === 3 && !!this.db.owned;
-                let started: OwnedStart;
-
-                await this.mutateInTurn(async (current) => {
-                    const previous: WalletFile = JSON.parse(JSON.stringify(current));
-
-                    if (isWalletFile(wallet)) {
-                        const mnemonic = await this.decryptMnemonic();
-                        // Backup might have a different mnemonic passphase so re-encrypt
-                        wallet.seed.mnemonicEnc = await encryptWithPassphrase(mnemonic, this.passphrase);
-                    }
-
-                    // Clear all existing properties from the current wallet
-                    // This ensures a clean slate before restoring the recovered wallet
-                    for (const k in current) {
-                        delete current[k as keyof StoredWallet];
-                    }
-
-                    // Decrypt the wallet if needed
-                    wallet = isWalletEncFile(wallet) ? await this.decryptWalletFromStorage(wallet) : wallet;
-
-                    // Upgrade the recovered wallet to the latest version if needed
-                    wallet = await this.upgradeWallet(wallet);
-
-                    // Copy all properties from the recovered wallet into the cleared current wallet
-                    // This effectively replaces the current wallet with the recovered one
-                    Object.assign(current, wallet);
-                    // The recovered wallet keeps its lists where the current one does.
-                    current.version = inStore ? 3 : 2;
-
-                    started = await this.startOwnedRebuild(current, Object.values(current.ids), previous, inStore ? before : undefined);
-                });
-
-                targets = started!.targets;
-                wasComplete = started!.wasComplete;
-                await this.writeRestoredEntries(started!.entries);
+                started = await this.startOwnedRebuild(current, Object.values(current.ids), previous, inStore ? before : undefined);
             });
-        }
-        catch (error) {
-            // If we can't recover the wallet, just return the current one
-            return this.loadWallet();
-        }
+
+            targets = started!.targets;
+            wasComplete = started!.wasComplete;
+            await this.writeRestoredEntries(started!.entries);
+        });
 
         // The wallet is restored. Rebuilding `owned` records what it could not
-        // read in `ownedIncomplete` instead of failing the recovery.
+        // read in `ownedIncomplete` instead of failing the recovery, and an
+        // identity whose key cannot be found keeps the index it had.
         await this.finishOwnedRebuild(targets!, wasComplete);
+        await this.catchUpKeyIndexes();
         return this.loadWallet();
+    }
+
+    // A backup made before an identity rotated its keys holds an older key
+    // index. Each identity whose document names a later key from the seed
+    // takes that index, so that it can sign and decrypt again.
+    private async catchUpKeyIndexes(dids?: string[]): Promise<void> {
+        const wallet = await this.loadWallet();
+        const hdkey = await this.getHDKeyFromCacheOrMnemonic(wallet);
+        const raised = new Map<string, number>();
+
+        for (const id of Object.values(wallet.ids)) {
+            if (dids && !dids.includes(id.did)) {
+                continue;
+            }
+            try {
+                const doc = await this.resolveDID(id.did, { confirm: true });
+                const found = this.findKey(hdkey, id, this.getPublicKeyJwk(doc));
+                if (found && found.index > id.index) {
+                    raised.set(id.did, found.index);
+                }
+            }
+            catch {
+                // An identity that cannot be read keeps its index.
+            }
+        }
+
+        if (raised.size > 0) {
+            await this.mutateWallet(async (current) => {
+                for (const id of Object.values(current.ids)) {
+                    const index = raised.get(id.did);
+                    if (index !== undefined && index > id.index) {
+                        id.index = index;
+                    }
+                }
+            });
+        }
+    }
+
+    // The derivation of an identity's key that matches the public key given:
+    // its stored index and the ones before it, then up to KEY_SEARCH_AHEAD
+    // indexes after it, for a wallet restored from a backup older than the
+    // identity's latest key rotation.
+    private findKey(hdkey: HDKeyLike, id: IDInfo, publicJwk: EcdsaJwkPublic): { index: number, keypair: EcdsaJwkPair } | null {
+        const at = (index: number) => {
+            const didkey = hdkey.derive(`m/44'/0'/${id.account}'/0/${index}`);
+            const keypair = this.cipher.generateJwk(didkey.privateKey!);
+            return keypair.publicJwk.x === publicJwk.x && keypair.publicJwk.y === publicJwk.y ? keypair : null;
+        };
+
+        for (let index = id.index; index >= 0; index--) {
+            const keypair = at(index);
+            if (keypair) {
+                return { index, keypair };
+            }
+        }
+        for (let index = id.index + 1; index <= id.index + KEY_SEARCH_AHEAD; index++) {
+            const keypair = at(index);
+            if (keypair) {
+                return { index, keypair };
+            }
+        }
+        return null;
     }
 
     // The first half of rebuilding `owned` for restored identities, run in the
@@ -1760,21 +1829,7 @@ export default class Keymaster implements KeymasterInterface {
         const id = await this.fetchIdInfo(name);
         const hdkey = await this.getHDKeyFromCacheOrMnemonic(wallet);
         const doc = await this.resolveDID(id.did, { confirm: true });
-        const confirmedPublicKeyJwk = this.getPublicKeyJwk(doc);
-
-        for (let i = id.index; i >= 0; i--) {
-            const path = `m/44'/0'/${id.account}'/0/${i}`;
-            const didkey = hdkey.derive(path);
-            const keypair = this.cipher.generateJwk(didkey.privateKey!);
-
-            if (keypair.publicJwk.x === confirmedPublicKeyJwk.x &&
-                keypair.publicJwk.y === confirmedPublicKeyJwk.y
-            ) {
-                return keypair;
-            }
-        }
-
-        return null;
+        return this.findKey(hdkey, id, this.getPublicKeyJwk(doc))?.keypair ?? null;
     }
 
     async createAsset(
@@ -2676,6 +2731,28 @@ export default class Keymaster implements KeymasterInterface {
             result.issues.push({ code: 'missing-operation-permission', message: 'Authorize the operation-signing method in capabilityInvocation.' });
             valid.push(signer.id);
         }
+        // An identity of this wallet whose current key the wallet cannot derive
+        // cannot sign, however well formed its document is.
+        let ids: IDInfo[] = [];
+        try {
+            ids = Object.values((await this.loadWallet()).ids);
+        }
+        catch {
+            // A Keymaster with no wallet holds no identity.
+        }
+        if (ids.some(id => id.did === did)) {
+            let keypair: EcdsaJwkPair | null = null;
+            try {
+                keypair = await this.fetchKeyPair(did);
+            }
+            catch {
+                keypair = null;
+            }
+            if (!keypair) {
+                result.issues.push({ code: 'operation-key-unavailable',
+                    message: 'This wallet cannot sign with the current operation key. Recover the wallet from a backup made after the key was last rotated.' });
+            }
+        }
         if (!result.issues.length) {
             return result;
         }
@@ -3419,6 +3496,7 @@ export default class Keymaster implements KeymasterInterface {
 
     async recoverId(did: string): Promise<string> {
         let name: string;
+        let restored: string;
         let targets: OwnedTarget[];
         let wasComplete = false;
 
@@ -3439,6 +3517,7 @@ export default class Keymaster implements KeymasterInterface {
             const backup = this.cipher.decryptMessage(keypair.privateJwk, found.payload, keypair.publicJwk);
             const data = JSON.parse(backup) as { name: string; id: IDInfo };
             name = data.name;
+            restored = data.id.did;
 
             await this.enqueue(async () => {
                 const before = await this.loadStoredWalletInTurn();
@@ -3471,6 +3550,7 @@ export default class Keymaster implements KeymasterInterface {
         // The identity is restored. Rebuilding `owned` records what it could
         // not read in `ownedIncomplete` instead of failing the recovery.
         await this.finishOwnedRebuild(targets!, wasComplete);
+        await this.catchUpKeyIndexes([restored!]);
         return name;
     }
 
@@ -3479,14 +3559,22 @@ export default class Keymaster implements KeymasterInterface {
 
         await this.mutateWallet(async (wallet) => {
             const id = wallet.ids[wallet.current!];
-            const nextIndex = id.index + 1;
-
             const hdkey = await this.getHDKeyFromCacheOrMnemonic(wallet);
+            const doc = await this.resolveDID(id.did);
+
+            // The next key after the one the document names, which can be past
+            // the stored index in a wallet restored from an older backup.
+            let current = id.index;
+            try {
+                current = Math.max(current, this.findKey(hdkey, id, this.getPublicKeyJwk(doc))?.index ?? current);
+            }
+            catch {
+                // A document without a usable key keeps the stored index.
+            }
+            const nextIndex = current + 1;
             const path = `m/44'/0'/${id.account}'/0/${nextIndex}`;
             const didkey = hdkey.derive(path);
             const keypair = this.cipher.generateJwk(didkey.privateKey!);
-
-            const doc = await this.resolveDID(id.did);
 
             if (!doc.didDocumentMetadata?.confirmed) {
                 throw new KeymasterError('Cannot rotate keys');
