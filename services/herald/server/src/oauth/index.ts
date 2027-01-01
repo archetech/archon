@@ -525,7 +525,14 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
                 return res.status(400).json({ error: 'unknown_challenge' });
             }
 
-            if ((await findClient(pending.client_id))?.members_only) {
+            // A client removed since the authorization started gets no code.
+            const client = await findClient(pending.client_id);
+            if (!client) {
+                pendingAuths.delete(challengeDID);
+                return res.status(400).json({ error: 'invalid_client' });
+            }
+
+            if (client.members_only) {
                 const member = await getMemberByDID(userDID);
                 if (!member || !member.credentialDid) {
                     return res.status(403).json({ 

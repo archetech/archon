@@ -919,6 +919,26 @@ describe('client registration', () => {
         expect(configured.status).toBe(409);
     });
 
+    it('gives no code when the client was removed after the authorization started', async () => {
+        const registered = await request(app)
+            .post('/oauth/clients')
+            .set('X-Archon-Admin-Key', adminKey)
+            .send({ name: 'Gone', redirect_uris: ['https://gone.test/cb'] });
+        keymasterImpl = {
+            createChallenge: jest.fn<any>().mockResolvedValue('did:cid:gone-challenge'),
+            verifyResponse: jest.fn<any>().mockResolvedValue({ match: true, challenge: 'did:cid:gone-challenge', responder: 'did:cid:alice' }),
+        };
+        await request(app)
+            .get(`/oauth/authorize?client_id=${registered.body.client_id}&redirect_uri=https://gone.test/cb&response_type=code`)
+            .set('Accept', 'application/json')
+            .expect(200);
+        await request(app).delete(`/oauth/clients/${registered.body.client_id}`).set('X-Archon-Admin-Key', adminKey).expect(200);
+
+        const callback = await request(app).post('/oauth/callback').send({ response: 'did:cid:gone-response' });
+        expect(callback.status).toBe(400);
+        expect(callback.body).toEqual({ error: 'invalid_client' });
+    });
+
     it('knows a registered client after a restart with the same database', async () => {
         const registered = await request(app)
             .post('/oauth/clients')
