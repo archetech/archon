@@ -20,9 +20,14 @@ type ToolDefinitionBase = {
     // Only tools that always return a JSON object may declare one -- see README.
     outputSchema?: z.ZodTypeAny;
     mutates?: boolean;
-    // Returns the wallet's secrets or decrypts data for the caller. Read-only
-    // mode leaves such a tool out as it does a tool that changes anything.
+    // Returns a secret (key material or decrypted data), so the caller must pass
+    // `reveal: true`.
     reveals?: boolean;
+    // Returns key material that controls the wallet's identities. Read-only mode
+    // leaves such a tool out.
+    revealsKeys?: boolean;
+    // Signs as the user. Read-only mode leaves such a tool out.
+    signsAsUser?: boolean;
 };
 
 // What tool() accepts: the handler's args are tied to this tool's own input schema.
@@ -56,6 +61,13 @@ const ResolveOptionsSchema = z.object({
 });
 const ConfirmSchema = z.object({ confirm: z.literal(true) });
 const RevealSchema = z.object({ reveal: z.literal(true) });
+
+// The admin key of a Lightning wallet can spend from it, so no tool returns it.
+// It stays in the wallet, where show-wallet can reveal it.
+function withoutAdminKey(config: object): object {
+    const { adminKey: _adminKey, ...rest } = config as Record<string, unknown>;
+    return rest;
+}
 const ConfirmPaymentSchema = z.object({ confirmPayment: z.literal(true) });
 const JsonObjectSchema = z.record(z.string(), z.unknown());
 // A Memeplex object's fields. Passthrough, since every field but `kind` is the
@@ -446,10 +458,10 @@ export const ARCHON_MCP_TOOL_DEFINITIONS: ArchonToolDefinition[] = [
     tool({ name: 'archon_check_wallet', cliCommand: 'check-wallet', description: 'Check that the DIDs in the local wallet resolve. Counts DIDs that resolve as deactivated (deleted) apart from DIDs that did not resolve (unresolved), which may only mean the Gatekeeper is unreachable or has not synced. Also counts owned DIDs now controlled by another DID (ownedElsewhere) and assets the controller index lists for an identity that its owned list lacks (ownedMissing; identities whose index could not be read are in ownedUnchecked), lists identities whose owned assets may be incomplete after a recovery (ownedIncomplete), reports whether the owned store is still being rebuilt (ownedStoreIncomplete) and why moving the owned lists into it failed (ownedMigrationError), and gives the size a wallet backup would have against the limit (backupSize, backupLimit).', schema: EmptySchema, outputSchema: CheckWalletOutputSchema, handler: runtime => requireKeymaster(runtime).checkWallet() }),
     tool({ name: 'archon_fix_wallet', cliCommand: 'fix-wallet', description: 'Remove identities, owned and held DIDs, and aliases whose DIDs resolve as deactivated from the local wallet, and owned DIDs now controlled by another DID. Entries whose DIDs do not resolve are kept and counted in the *Unresolved fields. Adds the assets the controller index lists for each identity that are missing from its owned list (ownedAdded); identities whose index could not be read are listed in ownedIncomplete.', schema: ConfirmSchema, outputSchema: FixWalletOutputSchema, mutates: true, handler: runtime => requireKeymaster(runtime).fixWallet() }),
     tool({ name: 'archon_import_wallet', cliCommand: 'import-wallet', description: 'Create a new wallet from a recovery phrase.', schema: z.object({ recoveryPhrase: z.string() }).merge(ConfirmSchema), mutates: true, handler: (runtime, { recoveryPhrase }) => requireKeymaster(runtime).newWallet(recoveryPhrase, true) }),
-    tool({ name: 'archon_show_wallet', cliCommand: 'show-wallet', description: 'Show the decrypted local wallet.', schema: RevealSchema, reveals: true, handler: runtime => requireKeymaster(runtime).loadWallet() }),
-    tool({ name: 'archon_backup_wallet_file', cliCommand: 'backup-wallet-file', description: 'Return the encrypted wallet backup payload.', schema: RevealSchema, reveals: true, handler: runtime => requireKeymaster(runtime).exportEncryptedWallet() }),
+    tool({ name: 'archon_show_wallet', cliCommand: 'show-wallet', description: 'Show the decrypted local wallet.', schema: RevealSchema, reveals: true, revealsKeys: true, handler: runtime => requireKeymaster(runtime).loadWallet() }),
+    tool({ name: 'archon_backup_wallet_file', cliCommand: 'backup-wallet-file', description: 'Return the encrypted wallet backup payload.', schema: RevealSchema, reveals: true, revealsKeys: true, handler: runtime => requireKeymaster(runtime).exportEncryptedWallet() }),
     tool({ name: 'archon_restore_wallet_file', cliCommand: 'restore-wallet-file', description: 'Restore the local wallet from a wallet payload, either an encrypted backup or a wallet whose metadata is unencrypted. The seed is passphrase-encrypted in both, and the current passphrase must match.', schema: z.object({ wallet: StoredWalletSchema }).merge(ConfirmSchema), mutates: true, handler: (runtime, { wallet }) => requireKeymaster(runtime).saveWallet(wallet, true) }),
-    tool({ name: 'archon_show_mnemonic', cliCommand: 'show-mnemonic', description: 'Reveal the wallet recovery phrase.', schema: RevealSchema, reveals: true, handler: runtime => requireKeymaster(runtime).decryptMnemonic() }),
+    tool({ name: 'archon_show_mnemonic', cliCommand: 'show-mnemonic', description: 'Reveal the wallet recovery phrase.', schema: RevealSchema, reveals: true, revealsKeys: true, handler: runtime => requireKeymaster(runtime).decryptMnemonic() }),
     tool({ name: 'archon_backup_wallet_did', cliCommand: 'backup-wallet-did', description: 'Backup wallet to an encrypted DID and seed bank.', schema: ConfirmSchema, mutates: true, handler: runtime => requireKeymaster(runtime).backupWallet() }),
     tool({ name: 'archon_recover_wallet_did', cliCommand: 'recover-wallet-did', description: 'Recover wallet from seed bank or encrypted DID.', schema: z.object({ did: z.string().optional() }).merge(ConfirmSchema), mutates: true, handler: (runtime, { did }) => requireKeymaster(runtime).recoverWallet(did) }),
 
@@ -487,7 +499,7 @@ export const ARCHON_MCP_TOOL_DEFINITIONS: ArchonToolDefinition[] = [
     tool({ name: 'archon_encrypt_file', cliCommand: 'encrypt-file', description: 'Encrypt inline text data for a DID.', schema: z.object({ file: InlineDataSchema, did: z.string() }), mutates: true, handler: (runtime, { file, did }) => requireKeymaster(runtime).encryptMessage(bufferFromInlineData(file).toString('utf8'), did) }),
     tool({ name: 'archon_decrypt_did', cliCommand: 'decrypt-did', description: 'Decrypt an encrypted message DID.', schema: DidSchema.merge(RevealSchema), reveals: true, handler: (runtime, { did }) => requireKeymaster(runtime).decryptMessage(did) }),
     tool({ name: 'archon_decrypt_json', cliCommand: 'decrypt-json', description: 'Decrypt an encrypted JSON DID.', schema: DidSchema.merge(RevealSchema), reveals: true, handler: (runtime, { did }) => requireKeymaster(runtime).decryptJSON(did) }),
-    tool({ name: 'archon_sign_file', cliCommand: 'sign-file', description: 'Sign an inline JSON object.', schema: z.object({ object: JsonObjectSchema }), handler: (runtime, { object }) => requireKeymaster(runtime).addProof(signableJson(object)) }),
+    tool({ name: 'archon_sign_file', cliCommand: 'sign-file', description: 'Sign an inline JSON object.', schema: z.object({ object: JsonObjectSchema }), signsAsUser: true, handler: (runtime, { object }) => requireKeymaster(runtime).addProof(signableJson(object)) }),
     tool({ name: 'archon_verify_file', cliCommand: 'verify-file', description: 'Verify the proof in an inline JSON object.', schema: z.object({ object: JsonObjectSchema }), handler: (runtime, { object }) => requireKeymaster(runtime).verifyProof(object) }),
 
     tool({ name: 'archon_create_challenge', cliCommand: 'create-challenge', description: 'Create a challenge DID.', schema: z.object({ challenge: JsonObjectSchema.optional(), alias: z.string().optional(), registry: z.string().optional() }), mutates: true, handler: (runtime, { challenge, alias, registry }) => requireKeymaster(runtime).createChallenge(challenge, compactOptions({ alias, registry })) }),
@@ -535,7 +547,7 @@ export const ARCHON_MCP_TOOL_DEFINITIONS: ArchonToolDefinition[] = [
     tool({ name: 'archon_import_nostr', cliCommand: 'import-nostr', description: 'Import Nostr keys from an nsec private key.', schema: z.object({ nsec: z.string(), id: z.string().optional() }).merge(ConfirmSchema), mutates: true, handler: (runtime, { nsec, id }) => requireKeymaster(runtime).importNostr(nsec, id) }),
     tool({ name: 'archon_remove_nostr', cliCommand: 'remove-nostr', description: 'Remove Nostr keys from an agent DID.', schema: z.object({ id: z.string().optional() }).merge(ConfirmSchema), mutates: true, handler: (runtime, { id }) => requireKeymaster(runtime).removeNostr(id) }),
 
-    tool({ name: 'archon_add_lightning', cliCommand: 'add-lightning', description: 'Create a Lightning wallet for a DID.', schema: z.object({ id: z.string().optional() }), mutates: true, handler: (runtime, { id }) => requireKeymaster(runtime).addLightning(id) }),
+    tool({ name: 'archon_add_lightning', cliCommand: 'add-lightning', description: 'Create a Lightning wallet for a DID.', schema: z.object({ id: z.string().optional() }), mutates: true, handler: async (runtime, { id }) => withoutAdminKey(await requireKeymaster(runtime).addLightning(id)) }),
     tool({ name: 'archon_remove_lightning', cliCommand: 'remove-lightning', description: 'Remove the Lightning wallet on this node from a DID, refused while it holds funds or its balance cannot be read. force discards every wallet the DID holds, even with funds in them or the node unreachable; the recovery phrase cannot restore them.', schema: z.object({ force: z.boolean().optional(), id: z.string().optional() }).merge(ConfirmSchema), mutates: true, handler: (runtime, { force, id }) => requireKeymaster(runtime).removeLightning(id, force) }),
     tool({ name: 'archon_lightning_balance', cliCommand: 'lightning-balance', description: 'Check Lightning wallet balance.', schema: z.object({ id: z.string().optional() }), handler: (runtime, { id }) => requireKeymaster(runtime).getLightningBalance(id) }),
     tool({ name: 'archon_lightning_decode', cliCommand: 'lightning-decode', description: 'Decode a Lightning BOLT11 invoice.', schema: z.object({ bolt11: z.string() }), handler: (runtime, { bolt11 }) => requireKeymaster(runtime).decodeLightningInvoice(bolt11) }),
@@ -755,7 +767,7 @@ export const ARCHON_MCP_TOOL_DEFINITIONS: ArchonToolDefinition[] = [
     tool({ name: 'archon_unpublish_assertion_key', cliCommand: 'unpublish-assertion-key', description: 'Remove the Ed25519 assertion key from the current ID.', schema: z.object({ name: z.string().optional() }), mutates: true, handler: (runtime, { name }) => requireKeymaster(runtime).unpublishAssertionKey(name) }),
     tool({ name: 'archon_publish_didcomm', cliCommand: 'publish-didcomm', description: 'Publish an X25519 key-agreement key (and optional DIDCommMessaging service) to the current ID.', schema: z.object({ endpoint: z.string().optional(), name: z.string().optional(), routingKeys: z.array(z.string()).optional() }), mutates: true, handler: (runtime, { endpoint, name, routingKeys }) => requireKeymaster(runtime).publishDidComm(endpoint, name, routingKeys) }),
     tool({ name: 'archon_unpublish_didcomm', cliCommand: 'unpublish-didcomm', description: 'Remove the DIDComm key-agreement key and service from the current ID.', schema: z.object({ name: z.string().optional() }), mutates: true, handler: (runtime, { name }) => requireKeymaster(runtime).unpublishDidComm(name) }),
-    tool({ name: 'archon_pack_didcomm', cliCommand: 'pack-didcomm', description: 'Pack a DIDComm v2 message (encrypted, optionally signed) for one or more recipient DIDs.', schema: z.object({ message: JsonObjectSchema, to: z.union([z.string(), z.array(z.string())]), sign: z.boolean().optional(), anoncrypt: z.boolean().optional(), encryption: DidCommEncSchema.optional(), name: z.string().optional() }), handler: (runtime, { message, to, sign, anoncrypt, encryption, name }) => requireKeymaster(runtime).packDidComm(message, to, compactOptions({ sign, anoncrypt, encryption, name })) }),
+    tool({ name: 'archon_pack_didcomm', cliCommand: 'pack-didcomm', description: 'Pack a DIDComm v2 message (encrypted, optionally signed) for one or more recipient DIDs.', schema: z.object({ message: JsonObjectSchema, to: z.union([z.string(), z.array(z.string())]), sign: z.boolean().optional(), anoncrypt: z.boolean().optional(), encryption: DidCommEncSchema.optional(), name: z.string().optional() }), signsAsUser: true, handler: (runtime, { message, to, sign, anoncrypt, encryption, name }) => requireKeymaster(runtime).packDidComm(message, to, compactOptions({ sign, anoncrypt, encryption, name })) }),
     tool({ name: 'archon_unpack_didcomm', cliCommand: 'unpack-didcomm', description: 'Unpack (decrypt and verify) a DIDComm v2 message addressed to the current ID.', schema: z.object({ packed: z.string(), name: z.string().optional() }), handler: (runtime, { packed, name }) => requireKeymaster(runtime).unpackDidComm(packed, compactOptions({ name })) }),
     tool({ name: 'archon_send_didcomm', cliCommand: 'send-didcomm', description: 'Pack a DIDComm message and deliver it to each recipient DID\'s mailbox.', schema: z.object({ message: JsonObjectSchema, to: z.union([z.string(), z.array(z.string())]), sign: z.boolean().optional(), anoncrypt: z.boolean().optional(), encryption: DidCommEncSchema.optional(), name: z.string().optional() }), mutates: true, handler: (runtime, { message, to, sign, anoncrypt, encryption, name }) => requireKeymaster(runtime).sendDidComm(message, to, compactOptions({ sign, anoncrypt, encryption, name })) }),
     tool({ name: 'archon_receive_didcomm', cliCommand: 'receive-didcomm', description: 'Fetch and unpack queued DIDComm messages from the current ID\'s mailbox. Acknowledges (removes) them unless ack is false.', schema: z.object({ name: z.string().optional(), endpoint: z.string().optional(), ack: z.boolean().optional() }), mutates: true, handler: (runtime, { name, endpoint, ack }) => requireKeymaster(runtime).receiveDidComm(compactOptions({ name, endpoint, ack })) }),
@@ -775,7 +787,10 @@ function registerToolDefinition(
     config: McpServerConfig,
     definition: ArchonToolDefinition
 ) {
-    const omitted = (definition.mutates || definition.reveals) && config.readOnly;
+    // Read-only mode leaves out every tool that changes something, signs as the
+    // user or returns key material. Tools that decrypt or read what the wallet's
+    // identities can read stay, since reading is what such an agent is for.
+    const omitted = (definition.mutates || definition.signsAsUser || definition.revealsKeys) && config.readOnly;
     if (omitted) {
         return;
     }
