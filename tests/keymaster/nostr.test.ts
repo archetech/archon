@@ -483,7 +483,9 @@ describe('exportNsec', () => {
 
         for (const vector of vectors) {
             await keymaster.newWallet(vector.mnemonic, true);
-            await keymaster.createId('Bob');
+            for (let account = 0; account <= vector.account; account++) {
+                await keymaster.createId(`Id${account}`);
+            }
 
             const nostr = await keymaster.addNostr();
 

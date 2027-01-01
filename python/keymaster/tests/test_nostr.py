@@ -100,7 +100,8 @@ def test_nostr_key_is_the_nip06_key_of_the_recovery_phrase(testbed):
 
     for vector in vectors:
         run(testbed.keymaster.new_wallet(vector["mnemonic"], True))
-        run(testbed.keymaster.create_id("Bob"))
+        for account in range(vector["account"] + 1):
+            run(testbed.keymaster.create_id(f"Id{account}"))
 
         nostr = run(testbed.keymaster.add_nostr())
 
