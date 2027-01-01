@@ -176,4 +176,4 @@ Match: false | Responder: none
 
 ### Agents
 
-- **Keep secrets out of an agent's reach.** An agent has its own identity and wallet, holds no user's keys, pays only from what its user is willing to let it spend, and has each payment and each tool that reveals a secret approved by its host. `ARCHON_MCP_READ_ONLY` leaves out the tools that change things, not the ones that read secrets (chapter 11).
+- **Keep secrets out of an agent's reach.** An agent has its own identity and wallet, holds no user's keys, pays only from what its user is willing to let it spend, and has each payment and each tool that reveals a secret approved by its host. `ARCHON_MCP_READ_ONLY` leaves out the tools that change things and the ones that reveal the wallet's secrets or decrypt data (chapter 11).

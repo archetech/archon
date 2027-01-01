@@ -93,6 +93,8 @@ export function normalizePath(path: string): string {
         .replace(/\/poppy\/api\/(names|members)\/[^/]+/, '/poppy/api/$1/:name')
         .replace(/\/poppy\/api\/dids\/[^/]+/, '/poppy/api/dids/:did')
         .replace(/\/api\/poppy\/connections\/[^/]+/, '/api/poppy/connections/:id')
+        // Herald's admin route that removes a sign-in client names its ID.
+        .replace(/\/oauth\/clients\/[^/]+/, '/oauth/clients/:id')
         // Cashu mint routes carry keyset and quote IDs, and a payment method
         // the caller chooses.
         .replace(/\/cashu\/v1\/keys\/[^/]+/, '/cashu/v1/keys/:keyset')

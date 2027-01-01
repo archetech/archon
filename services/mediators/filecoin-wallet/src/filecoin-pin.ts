@@ -27,8 +27,28 @@ export interface WalletPinResult {
         pieceCid: string;
         network: string;
         ipniValidated: boolean;
+        // False when fewer copies were stored than were requested.
+        complete: boolean;
+        copies: StoredCopy[];
+        // Every copy attempt that failed, including ones filecoin-pin
+        // replaced with another provider when the upload is complete.
+        failed?: FailedCopy[];
         depositTx?: string;
     };
+}
+
+export interface StoredCopy {
+    providerId: string;
+    dataSetId: string;
+    pieceId: string;
+    role: string;
+    retrievalUrl: string;
+}
+
+export interface FailedCopy {
+    providerId: string;
+    role: string;
+    error: string;
 }
 
 let synapseClient: Awaited<ReturnType<typeof initializeSynapse>> | null = null;
@@ -125,6 +145,27 @@ export async function pinCid(cid: string, fingerprint?: string, registry?: strin
             }
         );
 
+        // executeUpload throws when no copy was stored. When only some were,
+        // the pin is still reported as pinned, since the content is stored
+        // and another attempt would upload it again, and the copies that
+        // failed are reported with it.
+        const copies: StoredCopy[] = uploadResult.copies.map((copy: any) => ({
+            providerId: String(copy.providerId),
+            dataSetId: String(copy.dataSetId),
+            pieceId: String(copy.pieceId),
+            role: String(copy.role),
+            retrievalUrl: String(copy.retrievalUrl),
+        }));
+        const failed: FailedCopy[] = uploadResult.failedAttempts.map((attempt: any) => ({
+            providerId: String(attempt.providerId),
+            role: String(attempt.role),
+            error: String(attempt.error),
+        }));
+        const complete = uploadResult.complete === true;
+        if (!complete) {
+            logger.warn({ cid, pieceCid: uploadResult.pieceCid, copies: copies.length, failed }, 'Filecoin upload stored fewer copies than requested');
+        }
+
         return {
             requestid,
             status: 'pinned',
@@ -135,6 +176,9 @@ export async function pinCid(cid: string, fingerprint?: string, registry?: strin
                 pieceCid: uploadResult.pieceCid,
                 network: uploadResult.network,
                 ipniValidated: Boolean(uploadResult.ipniValidated),
+                complete,
+                copies,
+                ...(failed.length > 0 && { failed }),
                 ...(depositTx && { depositTx }),
             },
         };

@@ -24,10 +24,22 @@ export interface EmailMapping {
     createdAt: string;
 }
 
+// A sign-in client registered through `POST /oauth/clients`. Herald keeps
+// only the SHA-256 of the client's secret, as lowercase hex.
+export interface OAuthClientRecord {
+    client_id: string;
+    secret_hash: string;
+    name?: string;
+    redirect_uris: string[];
+    members_only: boolean;
+    created_at: string;
+}
+
 export interface DatabaseStructure {
     users?: Record<string, User>;
     replyTokens?: Record<string, ReplyToken>;
     emailMappings?: Record<string, EmailMapping>;
+    oauthClients?: Record<string, OAuthClientRecord>;
 }
 
 export interface DatabaseInterface {
@@ -45,4 +57,12 @@ export interface DatabaseInterface {
     deleteExpiredReplyTokens(maxAgeMs: number): Promise<number>;
     setEmailMapping(dmailDid: string, mapping: EmailMapping): Promise<void>;
     getEmailMapping(dmailDid: string): Promise<EmailMapping | null>;
+
+    // Registered sign-in clients
+    setOAuthClient(client: OAuthClientRecord): Promise<void>;
+    getOAuthClient(clientId: string): Promise<OAuthClientRecord | null>;
+    deleteOAuthClient(clientId: string): Promise<boolean>;
+    listOAuthClients(): Promise<OAuthClientRecord[]>;
 }
+
+export type OAuthClientStore = Pick<DatabaseInterface, 'setOAuthClient' | 'getOAuthClient' | 'deleteOAuthClient' | 'listOAuthClients'>;

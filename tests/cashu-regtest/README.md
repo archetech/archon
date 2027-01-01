@@ -74,9 +74,7 @@ the examples' wallets what they start with.
 
 The examples refuse an invoice that is not for mainnet (`bc`), and every invoice here is
 for regtest (`bcrt`), so `book.mjs` reports a regtest invoice to them as `bc` and
-refuses any other network. LNbits creates every invoice with a CLN rune limited to 120
-uses a minute, which CLN enforces as half a second between uses, so `book.mjs` waits a
-second between the calls that create an invoice. It writes each Lightning and Cashu call
+refuses any other network. It writes each Lightning and Cashu call
 an example makes to stderr, which names the step that failed and shows how `l402.ts`
 paid.
 

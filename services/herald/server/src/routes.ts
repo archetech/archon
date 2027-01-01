@@ -677,7 +677,13 @@ export function createHeraldRoutes(ctx: HeraldContext): {
     }
 
     // Mount OAuth routes (ctx.keymaster accessed lazily)
-    const oauthRouter = createOAuthRoutes(() => ctx.keymaster, getMemberByDID);
+    // ctx.db is set after the routes are registered, so it is read per call.
+    const oauthRouter = createOAuthRoutes(() => ctx.keymaster, getMemberByDID, {
+        setOAuthClient: client => ctx.db.setOAuthClient(client),
+        getOAuthClient: clientId => ctx.db.getOAuthClient(clientId),
+        deleteOAuthClient: clientId => ctx.db.deleteOAuthClient(clientId),
+        listOAuthClients: () => ctx.db.listOAuthClients(),
+    });
     router.use('/oauth', oauthRouter);
     console.log('OAuth routes mounted at /oauth');
 

@@ -17790,6 +17790,29 @@ describe('passages', () => {
         window.history.replaceState(null, '', '/');
     });
 
+    it('marks an open article as long-form, which a large screen shows wider, and not the listed one or a reply', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({
+            me: granted,
+            timeline: [{ ...post('did:cid:1', BOB, ''), memeplex: { kind: 'post', author: BOB, title: 'Wide', content: { cid: 'bafkreiwide', type: 'text/markdown', bytes: 1 } } }],
+        });
+        state.bodies.bafkreiwide = 'Some text.\n\n$$\\sum_{i=1}^{n} i$$\n';
+        vi.mocked(api.thread).mockResolvedValue([{ publication: replyTo('did:cid:r1', 'A reply.', 'op-did:cid:1'), depth: 1 }]);
+        window.history.replaceState(null, '', '/articles');
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByText('Wide');
+        expect(document.querySelector('article.post.long')).toBeNull();
+        await user.click(await toOpen());
+        await screen.findByText('A reply.');
+
+        await waitFor(() => expect(document.querySelector('article.post.long .markdown.article .katex-display')).not.toBeNull());
+        expect(document.querySelectorAll('article.post.long')).toHaveLength(1);
+        expect(screen.getByText('A reply.').closest('article')!.classList.contains('long')).toBe(false);
+        window.history.replaceState(null, '', '/');
+    });
+
     it('places a reply to an earlier version where its quote occurs once in the version shown, and not where it occurs twice', async () => {
         const v1 = 'First words, and the claim.';
         const latest = 'New opening. And the claim. And the claim is twice? No: the claim.';

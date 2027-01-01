@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { DatabaseInterface, DatabaseStructure, User, ReplyToken, EmailMapping } from './interfaces.js';
+import { DatabaseInterface, DatabaseStructure, User, ReplyToken, EmailMapping, OAuthClientRecord } from './interfaces.js';
 
 export class DbJson implements DatabaseInterface {
     private readonly dbPath: string;
@@ -118,5 +118,33 @@ export class DbJson implements DatabaseInterface {
     async getEmailMapping(dmailDid: string): Promise<EmailMapping | null> {
         const db = this.loadDb();
         return db.emailMappings?.[dmailDid] || null;
+    }
+
+    async setOAuthClient(client: OAuthClientRecord): Promise<void> {
+        const db = this.loadDb();
+        if (!db.oauthClients) {
+            db.oauthClients = {};
+        }
+        db.oauthClients[client.client_id] = client;
+        this.writeDb(db);
+    }
+
+    async getOAuthClient(clientId: string): Promise<OAuthClientRecord | null> {
+        const db = this.loadDb();
+        return db.oauthClients?.[clientId] || null;
+    }
+
+    async deleteOAuthClient(clientId: string): Promise<boolean> {
+        const db = this.loadDb();
+        if (!db.oauthClients?.[clientId]) {
+            return false;
+        }
+        delete db.oauthClients[clientId];
+        this.writeDb(db);
+        return true;
+    }
+
+    async listOAuthClients(): Promise<OAuthClientRecord[]> {
+        return Object.values(this.loadDb().oauthClients || {});
     }
 }

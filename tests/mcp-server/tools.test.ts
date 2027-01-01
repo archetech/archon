@@ -23,7 +23,8 @@ const baseConfig: McpServerConfig = {
 };
 
 const mutatingTools = ARCHON_MCP_TOOL_DEFINITIONS.filter(definition => definition.mutates).map(definition => definition.name);
-const readTools = ARCHON_MCP_TOOL_DEFINITIONS.filter(definition => !definition.mutates).map(definition => definition.name);
+const revealingTools = ARCHON_MCP_TOOL_DEFINITIONS.filter(definition => definition.reveals).map(definition => definition.name);
+const readTools = ARCHON_MCP_TOOL_DEFINITIONS.filter(definition => !definition.mutates && !definition.reveals).map(definition => definition.name);
 const inlineFile = {
     name: 'hello.txt',
     mimeType: 'text/plain',
@@ -423,16 +424,38 @@ describe('mcp server tools', () => {
         expect(JSON.parse(toJsonResponse.content[0].text)).toBe('did:cid:credential');
     });
 
-    it('does not advertise mutating tools in read-only mode', () => {
+    it('does not advertise mutating or secret-revealing tools in read-only mode', () => {
         const server = new FakeServer();
         const runtime = mockRuntime();
         registerArchonTools(server, runtime as any, { ...baseConfig, readOnly: true });
 
         expect([...server.tools.keys()].sort()).toStrictEqual(readTools.sort());
-        for (const tool of mutatingTools) {
+        for (const tool of [...mutatingTools, ...revealingTools]) {
             expect(server.tools.has(tool)).toBe(false);
         }
         expect(runtime.keymaster.createId).not.toHaveBeenCalled();
+    });
+
+    it('marks every tool that takes reveal: true and changes nothing as revealing', () => {
+        const takesReveal = ARCHON_MCP_TOOL_DEFINITIONS
+            .filter(definition => !definition.mutates && 'reveal' in ((definition.schema as any).shape ?? {}))
+            .map(definition => definition.name);
+        expect(revealingTools.sort()).toStrictEqual(takesReveal.sort());
+        expect(revealingTools.sort()).toStrictEqual([
+            'archon_backup_wallet_file',
+            'archon_decrypt_did',
+            'archon_decrypt_json',
+            'archon_show_mnemonic',
+            'archon_show_wallet',
+        ]);
+    });
+
+    it('offers the secret-revealing tools when read-only mode is off', () => {
+        const server = new FakeServer();
+        registerArchonTools(server, mockRuntime() as any, baseConfig);
+        for (const tool of revealingTools) {
+            expect(server.tools.has(tool)).toBe(true);
+        }
     });
 
     it('inspects a DID without writing and requires confirmation to repair it', async () => {

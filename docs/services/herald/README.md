@@ -214,13 +214,16 @@ which is the `nostrPubkey` it advertises.
 | `POST` | `/oauth/token` | Exchange an authorization `code` (plus `code_verifier` when the code was issued with a PKCE challenge) for an `access_token` + `id_token`. Only `grant_type=authorization_code` is supported; there are no refresh tokens. Form-encoded body. |
 | `GET` | `/oauth/userinfo` | Bearer-token-protected. Returns `{ sub, name, preferred_username, picture, updated_at }`, with `email` and `email_verified` only as described below. The `/oauth/.well-known/openid-configuration` discovery payload advertises `scopes_supported: ['openid','profile','email']` and `claims_supported: ['sub','name','preferred_username','picture','email','email_verified']`. |
 | `GET` | `/oauth/.well-known/jwks.json` | The Herald's ES256 public signing key. |
-| `POST` | `/oauth/clients` | Registers a client and returns its generated `client_id` and `client_secret`. Takes `name`, `redirect_uris` and optionally `members_only` (`true` admits only members). Requires `X-Archon-Admin-Key`. Clients registered this way are kept in memory and are lost when Herald restarts. |
+| `POST` | `/oauth/clients` | Registers a client and returns its generated `client_id` and `client_secret`. Takes `name`, `redirect_uris` and optionally `members_only` (`true` admits only members). Requires `X-Archon-Admin-Key`. The secret is returned only here: Herald stores the client in its database (`ARCHON_HERALD_DB`) with the SHA-256 of the secret, not the secret itself. |
+| `GET` | `/oauth/clients` | Lists the clients, without secrets: the configured client first, marked `configured: true`, then the registered ones with `created_at`. Requires `X-Archon-Admin-Key`. |
+| `DELETE` | `/oauth/clients/:id` | Removes a registered client, which can then no longer start a sign-in or exchange a code; tokens already issued to it stay valid until they expire. Answers `404` for an unknown ID and `409` for the configured client, which is removed by unsetting its settings. Requires `X-Archon-Admin-Key`. |
 
 **Clients.** Herald registers no client of its own. An operator registers one with
-`POST /oauth/clients`, or configures one that survives a restart with
+`POST /oauth/clients`, which keeps it in Herald's database across restarts, or configures one with
 `ARCHON_HERALD_OAUTH_CLIENT_ID`, `ARCHON_HERALD_OAUTH_CLIENT_SECRET` and
 `ARCHON_HERALD_OAUTH_REDIRECT_URIS` (§8.2); the configured client is registered only when all
-three are set. With `ARCHON_HERALD_OAUTH_MEMBERS_ONLY=true`, that client signs in only users who
+three are set. The configured client's ID always refers to the configured client, even if a
+registered client had the same ID. With `ARCHON_HERALD_OAUTH_MEMBERS_ONLY=true`, that client signs in only users who
 hold a Herald name with a membership credential.
 
 **Email.** An ID token and the userinfo answer state `email` (with `email_verified: true`) only
@@ -409,7 +412,7 @@ expires.
 ### 3.3 OAuth bearer
 
 Access tokens issued by `/oauth/token` are random opaque strings
-backed by an in-memory map (or persistent store in production).
+backed by an in-memory map, so they do not survive a restart.
 ID tokens are ES256 JWTs. Both expire per the standard
 `expires_in` field returned in the token response (default 3600 s).
 

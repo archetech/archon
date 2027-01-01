@@ -50,27 +50,6 @@ async function fund(wallet, sats) {
     await until(async () => (await wallet.getLightningBalance()).balance >= before + sats, 30);
 }
 
-// LNbits creates every invoice with one CLN rune limited to 120 uses a minute, which
-// CLN enforces as half a second between uses: an invoice created sooner after the
-// last is refused with "Not permitted: too soon". The examples create invoices one
-// after another, so each call that creates one waits a second after the last. The
-// harness creates an invoice just before it starts this script, so the first call
-// waits a second from the start too.
-let lastInvoice = Date.now();
-
-async function spaced(create) {
-    const wait = lastInvoice + 1000 - Date.now();
-    if (wait > 0) {
-        await new Promise(resolve => setTimeout(resolve, wait));
-    }
-    try {
-        return await create();
-    }
-    finally {
-        lastInvoice = Date.now();
-    }
-}
-
 // Each Lightning and Cashu call an example's wallet makes is written to stderr, so
 // that a failure names the step, and the scenario can tell how l402.ts paid.
 const TRACED = ['addLightning', 'createLightningInvoice', 'payLightningInvoice', 'checkLightningPayment',
@@ -81,11 +60,10 @@ function traced(keymaster) {
     const label = `wallet ${++wallets}`;
     for (const method of TRACED) {
         const call = keymaster[method].bind(keymaster);
-        const invoices = method === 'createLightningInvoice' || method === 'zapLightning';
         keymaster[method] = async (...args) => {
             console.error(`${label}: ${method}`);
             try {
-                return await (invoices ? spaced(() => call(...args)) : call(...args));
+                return await call(...args);
             }
             catch (error) {
                 console.error(`${label}: ${method} failed:`, error);

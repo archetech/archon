@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { DatabaseInterface, User, ReplyToken, EmailMapping } from './interfaces.js';
+import { DatabaseInterface, User, ReplyToken, EmailMapping, OAuthClientRecord } from './interfaces.js';
 
 export class DbSqlite implements DatabaseInterface {
     private db: DatabaseSync;
@@ -44,6 +44,17 @@ export class DbSqlite implements DatabaseInterface {
                 emailAddress TEXT NOT NULL,
                 recipientDid TEXT NOT NULL,
                 createdAt TEXT NOT NULL
+            );
+        `);
+
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS oauth_clients (
+                client_id TEXT PRIMARY KEY,
+                secret_hash TEXT NOT NULL,
+                name TEXT,
+                redirect_uris TEXT NOT NULL,
+                members_only INTEGER NOT NULL,
+                created_at TEXT NOT NULL
             );
         `);
 
@@ -149,4 +160,46 @@ export class DbSqlite implements DatabaseInterface {
         const row = this.db.prepare('SELECT * FROM email_mappings WHERE dmailDid = ?').get(dmailDid) as EmailMapping | undefined;
         return row || null;
     }
+
+    async setOAuthClient(client: OAuthClientRecord): Promise<void> {
+        this.db.prepare(`
+            INSERT OR REPLACE INTO oauth_clients (client_id, secret_hash, name, redirect_uris, members_only, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+        `).run(
+            client.client_id,
+            client.secret_hash,
+            client.name ?? null,
+            JSON.stringify(client.redirect_uris),
+            client.members_only ? 1 : 0,
+            client.created_at,
+        );
+    }
+
+    async getOAuthClient(clientId: string): Promise<OAuthClientRecord | null> {
+        const row = this.db.prepare('SELECT * FROM oauth_clients WHERE client_id = ?').get(clientId);
+        return row ? oauthClientOf(row) : null;
+    }
+
+    async deleteOAuthClient(clientId: string): Promise<boolean> {
+        const result = this.db.prepare('DELETE FROM oauth_clients WHERE client_id = ?').run(clientId);
+        return result.changes > 0;
+    }
+
+    async listOAuthClients(): Promise<OAuthClientRecord[]> {
+        return this.db.prepare('SELECT * FROM oauth_clients').all().map(oauthClientOf);
+    }
+}
+
+function oauthClientOf(row: any): OAuthClientRecord {
+    const client: OAuthClientRecord = {
+        client_id: row.client_id,
+        secret_hash: row.secret_hash,
+        redirect_uris: JSON.parse(row.redirect_uris),
+        members_only: row.members_only === 1,
+        created_at: row.created_at,
+    };
+    if (row.name !== null) {
+        client.name = row.name;
+    }
+    return client;
 }
