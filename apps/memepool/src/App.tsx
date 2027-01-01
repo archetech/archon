@@ -2256,6 +2256,8 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
     // and what another text is given to show this version of it.
     const link = publication.did ? linkTo({ publication: publication.did }) : '';
     const written = object.text !== undefined || object.content !== undefined;
+    // An open article, paper or collection, which a large screen shows wider (`.post.long`).
+    const long = opened && (object.kind === 'paper' || object.kind === 'collection' || (object.text === undefined && object.content !== undefined));
     // The tooltip on its time, which says when it was anchored, or that an edit of the reader's waits.
     const at = waiting ? `${WAITS}. Until it is, others see this as it was.` : anchoredWhen(publication);
     const more = opened && publication.did ? [
@@ -2279,7 +2281,7 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
     return (
         <Collapsed publication={publication} what={whatIs(object)}>
             <article
-                className={['post', ...(onOpen ? ['opens'] : []), ...(unread ? ['unread'] : [])].join(' ')}
+                className={['post', ...(long ? ['long'] : []), ...(onOpen ? ['opens'] : []), ...(unread ? ['unread'] : [])].join(' ')}
                 onClick={event => { if (onOpen && onItself(event)) { onOpen(publication); } }}
             >
                 <header>
