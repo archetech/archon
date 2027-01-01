@@ -100,8 +100,8 @@ set -euo pipefail
 cli="lightning-cli --rpc-file=/data/lightning/regtest/regtest/lightning-rpc"
 mkdir -p /data/lightning/lnbits /data/lightning/drawbridge
 readonly=$($cli createrune restrictions='[["method=listfunds","method=listpays","method=listinvoices","method=getinfo","method=summary","method=waitanyinvoice"]]' | jq -er .rune)
-invoice=$($cli createrune restrictions='[["method=invoice"],["rate=120"]]' | jq -er .rune)
-pay=$($cli createrune restrictions='[["method=pay"],["rate=30"]]' | jq -er .rune)
+invoice=$($cli createrune restrictions='[["method=invoice"]]' | jq -er .rune)
+pay=$($cli createrune restrictions='[["method=pay"]]' | jq -er .rune)
 printf 'CLNREST_READONLY_RUNE="%s"\nCLNREST_INVOICE_RUNE="%s"\nCLNREST_PAY_RUNE="%s"\n' "$readonly" "$invoice" "$pay" > /data/lightning/lnbits/runes.env
 cp /data/lightning/regtest/regtest/ca.pem /data/lightning/regtest/regtest/server.pem /data/lightning/lnbits/
 drawbridge=$($cli createrune restrictions='[["method^invoice","method^listinvoices"]]' | jq -er .rune)
