@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import type { Book } from '../../../../../lib/book.js';
 
@@ -35,9 +35,10 @@ export class Community {
         return new Community(keymaster, name, did, schema, members, vault);
     }
 
-    // Challenges not answered yet, each with when it expires; the expired
-    // ones are dropped whenever a challenge is added.
-    private readonly asked = new Map<string, number>();
+    // Challenges not answered yet, each with when it expires and the secret
+    // given to whoever asked for it; the expired ones are dropped whenever a
+    // challenge is added.
+    private readonly asked = new Map<string, { expires: number, secret: string }>();
 
     // Who each session token belongs to, until it expires. A request carries
     // only the token; the community looks up who it is.
@@ -55,46 +56,66 @@ export class Community {
         return next;
     }
 
+    // Members whose expulsion is unfinished. Until it succeeds, a removed
+    // member may still read what is shared, so sharing waits for it.
+    private readonly leaving = new Set<string>();
+
     // Admits a user: issues them a membership credential, which their wallet
-    // accepts, adds them to the list and lets them read the vault.
+    // accepts, adds them to the list and lets them read the vault. Each step
+    // checks that the node accepted it. After a failure, calling admit again
+    // continues from where it stopped, with the same credential.
     admit(user: string): Promise<string> {
         return this.inTurn(async () => {
-            // One credential per member, so revoking it ends the membership.
-            if (await this.keymaster.testGroup(this.members, user)) {
-                throw new Error('already a member');
+            if (this.leaving.has(user)) {
+                throw new Error('an expulsion is unfinished: call expel again first');
             }
-            const credential = await this.keymaster.issueCredential(
-                await this.keymaster.bindCredential(user, { schema: this.schema, claims: { member: this.name }, identity: this.name }),
-                { controller: this.name },
-            );
-            await this.keymaster.addGroupMember(this.members, user);
-            await this.keymaster.addVaultMember(this.vaultDid, user, this.name);
-            this.credentials.set(user, credential);
+            // One credential per member, so revoking it ends the membership.
+            let credential = this.credentials.get(user);
+            if (!credential) {
+                credential = await this.keymaster.issueCredential(
+                    await this.keymaster.bindCredential(user, { schema: this.schema, claims: { member: this.name }, identity: this.name }),
+                    { controller: this.name },
+                );
+                this.credentials.set(user, credential);
+            }
+            if (!await this.keymaster.addGroupMember(this.members, user)) {
+                throw new Error('could not add them to the list');
+            }
+            if (!await this.keymaster.addVaultMember(this.vaultDid, user, this.name)) {
+                throw new Error('could not add them to the vault');
+            }
             return credential;
         });
     }
 
     // A challenge that asks for the community's membership credential. A
     // wallet answers it with or without one.
-    async challenge(): Promise<string> {
+    // It comes with a secret for whoever asked for it, which a web app keeps
+    // in the browser as a cookie: the response is an asset on the node, so
+    // anyone can read its DID, and only the secret shows that the one signing
+    // in is the one who asked.
+    async challenge(): Promise<{ challenge: string, secret: string }> {
         const expires = Date.now() + 60 * 60 * 1000;
         const challenge = await this.keymaster.createChallenge(
             { credentials: [{ schema: this.schema, issuers: [this.did] }] },
             { controller: this.name, validUntil: new Date(expires).toISOString() },
         );
-        for (const [pending, until] of this.asked) {
+        for (const [pending, { expires: until }] of this.asked) {
             if (until <= Date.now()) this.asked.delete(pending);
         }
-        this.asked.set(challenge, expires);
-        return challenge;
+        const secret = randomBytes(32).toString('base64url');
+        this.asked.set(challenge, { expires, secret });
+        return { challenge, secret };
     }
 
-    // Signs in whoever answered a challenge of the community's, once, and
-    // returns a session token for them. A member is someone who presented the
-    // credential and is still on the list; reads check the list again.
-    async signIn(response: string): Promise<{ token: string, did: string, member: boolean }> {
+    // Signs in whoever answered a challenge of the community's, once, if the
+    // request carries the secret given with it, and returns a session token
+    // for them. A member is someone who presented the credential and is still
+    // on the list; reads check the list again.
+    async signIn(response: string, secret: string): Promise<{ token: string, did: string, member: boolean }> {
         const verified = await this.keymaster.verifyResponse(response, { identity: this.name, retries: 10 });
-        if (!verified.responder || (this.asked.get(verified.challenge) ?? 0) <= Date.now() || !this.asked.delete(verified.challenge)) {
+        const pending = this.asked.get(verified.challenge);
+        if (!verified.responder || !pending || pending.expires <= Date.now() || !sameSecret(pending.secret, secret) || !this.asked.delete(verified.challenge)) {
             throw new Error('not an answer to a challenge of this community');
         }
         const member = verified.match && await this.keymaster.testGroup(this.members, verified.responder);
@@ -108,7 +129,14 @@ export class Community {
     }
 
     async share(name: string, text: string): Promise<void> {
-        await this.inTurn(() => this.keymaster.addVaultItem(this.vaultDid, name, Buffer.from(text), this.name));
+        await this.inTurn(async () => {
+            if (this.leaving.size > 0) {
+                throw new Error('an expulsion is unfinished: call expel again first');
+            }
+            if (!await this.keymaster.addVaultItem(this.vaultDid, name, Buffer.from(text), this.name)) {
+                throw new Error('could not share it');
+            }
+        });
     }
 
     // What a signed-in user may read. The community checks the list at each
@@ -123,29 +151,53 @@ export class Community {
         return item ? item.toString() : 'no such item';
     }
 
-    // Sends a dmail to every member on the list.
+    // Sends a dmail to every member on the list. It reads the list in turn,
+    // so it does not send to someone being expelled.
     async announce(subject: string, body: string): Promise<void> {
-        const { members } = (await this.keymaster.getGroup(this.members))!;
-        await this.keymaster.sendDmail(await this.keymaster.createDmail({ to: members, subject, body }, { controller: this.name }), { identity: this.name });
+        await this.inTurn(async () => {
+            const { members } = (await this.keymaster.getGroup(this.members))!;
+            const to = members.filter(member => !this.leaving.has(member));
+            await this.keymaster.sendDmail(await this.keymaster.createDmail({ to, subject, body }, { controller: this.name }), { identity: this.name });
+        });
     }
 
     // Ends a membership. The community removes the member from the vault and
     // gives the vault a new key, which the member does not get, so they
     // cannot read what is shared afterwards. Then it takes them off the list
-    // and revokes their credential.
+    // and revokes their credential. Each step checks that the node accepted
+    // it; after a failure the expulsion is unfinished, sharing refuses, and
+    // calling expel again repeats the steps, which are safe to repeat. The
+    // credential is forgotten last, so a retry can still revoke it.
     expel(user: string): Promise<void> {
         return this.inTurn(async () => {
             const credential = this.credentials.get(user);
             if (!credential) {
                 throw new Error('not a member');
             }
-            await this.keymaster.removeVaultMember(this.vaultDid, user);
-            await this.keymaster.rotateVaultKey(this.vaultDid);
-            await this.keymaster.removeGroupMember(this.members, user);
-            await this.keymaster.revokeCredential(credential);
+            this.leaving.add(user);
+            if (!await this.keymaster.removeVaultMember(this.vaultDid, user)) {
+                throw new Error('could not remove them from the vault');
+            }
+            if (!await this.keymaster.rotateVaultKey(this.vaultDid)) {
+                throw new Error('could not rotate the vault key');
+            }
+            if (!await this.keymaster.removeGroupMember(this.members, user)) {
+                throw new Error('could not take them off the list');
+            }
+            if (!await this.keymaster.revokeCredential(credential)) {
+                throw new Error('could not revoke the credential');
+            }
             this.credentials.delete(user);
+            this.leaving.delete(user);
         });
     }
+}
+
+// Compares two secrets in a time that does not depend on where they differ.
+function sameSecret(a: string, b: string): boolean {
+    const x = Buffer.from(a);
+    const y = Buffer.from(b);
+    return x.length === y.length && timingSafeEqual(x, y);
 }
 
 export default async function community({ keymaster, newKeymaster, log }: Book) {
@@ -162,7 +214,10 @@ export default async function community({ keymaster, newKeymaster, log }: Book) 
     log('Alice accepts her credential:', await alicesWallet.acceptCredential(credential));
 
     // Each signs in by answering a challenge from their own wallet.
-    const signIn = async (wallet: Keymaster) => club.signIn(await wallet.createResponse(await club.challenge()));
+    const signIn = async (wallet: Keymaster) => {
+        const { challenge, secret } = await club.challenge();
+        return club.signIn(await wallet.createResponse(challenge), secret);
+    };
     const aliceIn = await signIn(alicesWallet);
     const bobIn = await signIn(bobsWallet);
     log('Alice signs in:', aliceIn.did === alice, 'member:', aliceIn.member);
@@ -176,11 +231,14 @@ export default async function community({ keymaster, newKeymaster, log }: Book) 
     const direct = await bobsWallet.getVaultItem(club.vaultDid, 'schedule.txt').then(() => 'read it', (error: Error) => `refused (${error.message})`);
     log('Bob reads the vault directly:', direct);
 
-    // An answer is used once.
-    const challenge = await club.challenge();
+    // An answer is used once, and only with the secret given to whoever asked
+    // for the challenge. Its DID is public on the node, so a stranger who
+    // finds it can submit it, but not the secret.
+    const { challenge, secret } = await club.challenge();
     const response = await alicesWallet.createResponse(challenge);
-    await club.signIn(response);
-    log('The same answer again:', await club.signIn(response).then(() => 'signed in', (error: Error) => error.message));
+    log('A stranger submits her answer:', await club.signIn(response, 'guessed').then(() => 'signed in', (error: Error) => error.message));
+    await club.signIn(response, secret);
+    log('The same answer again:', await club.signIn(response, secret).then(() => 'signed in', (error: Error) => error.message));
 
     // Announcements go to the members by dmail.
     await club.announce('Seed swap', 'Bring your spare seeds on Saturday.');

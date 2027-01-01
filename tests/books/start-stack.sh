@@ -26,6 +26,31 @@ export ARCHON_HERALD_URL=http://herald:4230
 export ARCHON_HERALD_SESSION_SECRET=book-examples-session-secret
 export ARCHON_HERALD_TOR_PROXY=
 
+# The wallet is replaced, so the script refuses a wallet it did not create:
+# one holding an identity the node still resolves, other than Herald's. The
+# CLI tests leave either no wallet or identities the reset node no longer has.
+ARCHON_ADMIN_API_KEY="${ARCHON_ADMIN_API_KEY}" ARCHON_HERALD_NAME="${ARCHON_HERALD_NAME:-}" KEYMASTER="http://localhost:${ARCHON_KEYMASTER_PORT:-4226}/api/v1" node --input-type=module -e '
+const base = process.env.KEYMASTER;
+const headers = { "x-archon-admin-key": process.env.ARCHON_ADMIN_API_KEY };
+// A wallet that cannot be inspected is not replaced. An identity the node no
+// longer has is answered 404 by the TypeScript Keymaster and 400 by the
+// Python one; any other failure stops the script.
+const refuse = (why) => { console.error(`${why}. Refusing to replace the Keymaster wallet.`); process.exit(1); };
+const listed = await fetch(`${base}/ids`, { headers });
+if (!listed.ok) refuse(`Listing the identities in the wallet failed with ${listed.status}`);
+const { ids = [] } = await listed.json();
+for (const id of ids) {
+    if (id === (process.env.ARCHON_HERALD_NAME || "herald")) continue;
+    const resolved = await fetch(`${base}/did/${encodeURIComponent(id)}`, { headers });
+    if (resolved.status === 404 || resolved.status === 400) continue;
+    if (!resolved.ok) refuse(`Resolving ${id} failed with ${resolved.status}`);
+    if ((await resolved.json()).docs?.didDocument) {
+        console.error(`The Keymaster wallet holds ${id}, which the node resolves: not a wallet this script created. Refusing to replace it.`);
+        process.exit(1);
+    }
+}
+'
+
 curl -fsS -X POST "http://localhost:${ARCHON_KEYMASTER_PORT:-4226}/api/v1/wallet/new" \
   -H "x-archon-admin-key: ${ARCHON_ADMIN_API_KEY}" \
   -H 'content-type: application/json' \

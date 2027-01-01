@@ -111,8 +111,13 @@ The Keymaster's Gatekeeper client does not pay a `402` itself. An app that pays 
 import type { Book } from '../../../../lib/book.js';
 
 // Lightning payments not settled yet, by payment hash, with the macaroon each
-// one pays for. A real app keeps these where they survive a restart.
+// one pays for, and the credentials the app has bought and not used: each
+// macaroon with the preimage that proves its payment. The node's macaroon for
+// a priced request is good for one use, so a credential stays here only until
+// a request made with it is answered. A real app keeps these where they
+// survive a restart.
 const pendingPayments = new Map<string, string>();
+const credentials: string[] = [];
 
 // A payment is settled once it has failed, or succeeded with the preimage
 // that proves it. The status is optional in the answer, so a payment without
@@ -129,11 +134,11 @@ function expiresAt(decoded: { created?: string, expires?: string }): number {
     return decoded.created ? Date.parse(decoded.created) + 3600 * 1000 : 0;
 }
 
-// Checks the payments that were still pending, and returns an Authorization
-// header for each that has succeeded since: with its macaroon, it is still a
+// Checks the payments that were still pending, and keeps a credential for
+// each that has succeeded since: with its macaroon, the preimage is still a
 // credential for the request it paid for. Payments that failed are dropped.
+// Returns the Authorization header of every credential the app holds.
 export async function settledPayments(wallet: Book['keymaster']): Promise<string[]> {
-    const settled: string[] = [];
     for (const [paymentHash, macaroon] of pendingPayments) {
         // A payment that never reached the Lightning wallet is answered with
         // an error; it stays listed, and the others are still checked.
@@ -141,12 +146,14 @@ export async function settledPayments(wallet: Book['keymaster']): Promise<string
         if (!status || pending(status)) {
             continue;
         }
-        pendingPayments.delete(paymentHash);
+        // Kept before the payment leaves the pending list, so that a
+        // credential is never lost between the two.
         if (status.preimage) {
-            settled.push(`L402 ${macaroon}:${status.preimage}`);
+            credentials.push(`L402 ${macaroon}:${status.preimage}`);
         }
+        pendingPayments.delete(paymentHash);
     }
-    return settled;
+    return [...credentials];
 }
 
 // Alice's app makes a request to a node whose Drawbridge charges for its API,
@@ -162,6 +169,19 @@ export default async function l402({ keymaster, stack, log }: Book) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ where: { 'didDocumentData.name': { $in: ['Garden Club'] } } }),
     };
+
+    // A credential bought and not used is tried first, so that a request
+    // whose answer was lost is made again without paying again. Once the
+    // node answers, the credential is used up: it answers 401 or 402 to a
+    // credential it no longer accepts.
+    for (const credential of await settledPayments(wallet)) {
+        const again = await fetch(url, { ...request, headers: { ...request.headers, authorization: credential } });
+        credentials.splice(credentials.indexOf(credential), 1);
+        if (again.status !== 401 && again.status !== 402) {
+            log('Answer with a credential already bought:', again.status, await again.json());
+            return;
+        }
+    }
 
     const first = await fetch(url, request);
     if (first.status !== 402) {
@@ -187,9 +207,20 @@ export default async function l402({ keymaster, stack, log }: Book) {
             throw new Error('The Cashu request does not match the price');
         }
         // A Cashu token pays for this one request. The node redeems it before
-        // it answers.
-        const { token } = await wallet.payCashuRequest(challenge.cashu!, { max: most });
-        paid = await fetch(url, { ...request, headers: { ...request.headers, 'x-cashu': token } });
+        // it answers. If the request fails, the node may not have redeemed
+        // it, so the app takes it back with the operation's ID; reclaiming a
+        // token the node did redeem recovers nothing.
+        const { token, operationId } = await wallet.payCashuRequest(challenge.cashu!, { max: most });
+        try {
+            paid = await fetch(url, { ...request, headers: { ...request.headers, 'x-cashu': token } });
+        }
+        catch (error) {
+            await wallet.reclaimCashu(operationId).catch(() => undefined);
+            throw error;
+        }
+        if (paid.status === 402) {
+            await wallet.reclaimCashu(operationId).catch(() => undefined);
+        }
     }
     else if (challenge.invoice) {
         // The invoice must be for the price, and the price within what Alice
@@ -220,16 +251,19 @@ export default async function l402({ keymaster, stack, log }: Book) {
         if (pending(status)) {
             throw new Error('The payment is still pending; settledPayments checks it again later');
         }
-        pendingPayments.delete(paymentHash);
         if (!status.preimage) {
+            pendingPayments.delete(paymentHash);
             throw new Error('The payment failed');
         }
         // The macaroon and the preimage together are the credential. The app
-        // keeps them to reuse until the macaroon expires, and never logs them.
-        paid = await fetch(url, {
-            ...request,
-            headers: { ...request.headers, authorization: `L402 ${challenge.macaroon}:${status.preimage}` },
-        });
+        // keeps them before making the request, so a request that gets no
+        // answer is made again without paying again, and drops them once it
+        // is answered. It never logs them.
+        const credential = `L402 ${challenge.macaroon}:${status.preimage}`;
+        credentials.push(credential);
+        pendingPayments.delete(paymentHash);
+        paid = await fetch(url, { ...request, headers: { ...request.headers, authorization: credential } });
+        credentials.splice(credentials.indexOf(credential), 1);
     }
     else {
         throw new Error('The node asks for Cashu from a mint this wallet does not use, and offers no invoice');
@@ -241,6 +275,8 @@ export default async function l402({ keymaster, stack, log }: Book) {
 *`payments/l402.ts`*
 
 This example is not run by the book's tests: the test stack's Drawbridge does not charge for its API. `tests/cashu-regtest/run.sh`, which is not part of CI, runs it against a regtest node whose Drawbridge does, paying once by Lightning and once with Cashu.
+
+The app keeps a Lightning credential, the macaroon with the preimage, before it sends the request, so a request that fails is sent again with it instead of paying again. It keeps the `operationId` of a Cashu payment, and if the request fails or the node refuses the token, takes the token back with `reclaimCashu`; a token the node did redeem gives nothing back.
 
 An app charges for its own API the same way, with its own identity's wallet: for Lightning, it creates an invoice with `createLightningInvoice`, ties it to the request, and serves the request once `checkLightningPayment` says it was paid. For Cashu, it hands out a NUT-18 payment request for a mint it trusts (`PaymentRequest` from `@cashu/cashu-ts`), takes a token with the request, and redeems it with `receiveCashu` before serving it, comparing what `receiveCashu` reports received with the price. Chapter 13's paid API does this.
 
@@ -254,7 +290,7 @@ Holding ecash means trusting its mint. The mint holds the sats behind every toke
 
 - `addCashu()` adds the node's own mint, which Drawbridge serves at `<public address>/cashu`. Keymaster reaches it through the node, as for every other node request.
 - `addCashuMint(url)` adds another mint by its address. Keymaster reaches it only over HTTPS to a public address.
-- `listCashuMints()`, `removeCashuMint(url)`, and `removeCashu()` for the node's mint, which refuse to discard ecash or open operations unless `force` is given.
+- `listCashuMints()` lists the identity's mints. `removeCashuMint(url)` removes one mint, and `removeCashu()` removes every mint from the identity. Both refuse to discard ecash or open operations unless `force` is given, and with `force`, `removeCashu()` discards the ecash at every mint.
 
 Keymaster never contacts a mint the identity has not added: it refuses a token from any other mint before making a request.
 

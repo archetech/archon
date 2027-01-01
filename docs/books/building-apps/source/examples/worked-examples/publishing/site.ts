@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import { IndexerClient, MemeplexClient, allows, liveGrants } from '@didcid/memeplex/client';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
@@ -13,9 +13,10 @@ import { anchor, startIndexer } from '../../publishing/node.js';
 // The site runs on a wallet of its own, and names its identity in each
 // challenge, grant request and publication.
 export class PublishingSite {
-    // Challenges not answered yet, each with when it expires; the expired
-    // ones are dropped whenever a challenge is added.
-    private readonly asked = new Map<string, number>();
+    // Challenges not answered yet, each with when it expires and the secret
+    // given to whoever asked for it; the expired ones are dropped whenever a
+    // challenge is added.
+    private readonly asked = new Map<string, { expires: number, secret: string }>();
     // Who each session token belongs to, until it expires. A request carries
     // only the token; the site looks up who it is.
     private readonly sessions = new Map<string, { did: string, expires: number }>();
@@ -27,21 +28,28 @@ export class PublishingSite {
         this.reader = new IndexerClient(indexer);
     }
 
-    async challenge(): Promise<string> {
+    // A challenge, and a secret for whoever asked for it, which a web app
+    // keeps in the browser as a cookie. The response is an asset on the node,
+    // so anyone can read its DID; only the secret shows that the one signing
+    // in is the one who asked.
+    async challenge(): Promise<{ challenge: string, secret: string }> {
         const expires = Date.now() + 60 * 60 * 1000;
         const challenge = await this.keymaster.createChallenge({}, { controller: this.name, validUntil: new Date(expires).toISOString() });
-        for (const [pending, until] of this.asked) {
+        for (const [pending, { expires: until }] of this.asked) {
             if (until <= Date.now()) this.asked.delete(pending);
         }
-        this.asked.set(challenge, expires);
-        return challenge;
+        const secret = randomBytes(32).toString('base64url');
+        this.asked.set(challenge, { expires, secret });
+        return { challenge, secret };
     }
 
-    // Signs in whoever answered a challenge of the site's, once, and returns
-    // a session token for them.
-    async signIn(response: string): Promise<{ token: string, did: string }> {
+    // Signs in whoever answered a challenge of the site's, once, if the
+    // request carries the secret given with that challenge, and returns a
+    // session token for them.
+    async signIn(response: string, secret: string): Promise<{ token: string, did: string }> {
         const verified = await this.keymaster.verifyResponse(response, { identity: this.name, retries: 10 });
-        if (!verified.match || !verified.responder || (this.asked.get(verified.challenge) ?? 0) <= Date.now() || !this.asked.delete(verified.challenge)) {
+        const pending = this.asked.get(verified.challenge);
+        if (!verified.match || !verified.responder || !pending || pending.expires <= Date.now() || !sameSecret(pending.secret, secret) || !this.asked.delete(verified.challenge)) {
             throw new Error('not an answer to a challenge of this site');
         }
         const now = Date.now();
@@ -107,6 +115,13 @@ export class PublishingSite {
     }
 }
 
+// Compares two secrets in a time that does not depend on where they differ.
+export function sameSecret(a: string, b: string): boolean {
+    const x = Buffer.from(a);
+    const y = Buffer.from(b);
+    return x.length === y.length && timingSafeEqual(x, y);
+}
+
 export default async function site({ keymaster, newKeymaster, gatekeeper, log }: Book) {
     // The node in this process runs no chain mediator or indexer, so the
     // example anchors and serves the indexer itself (chapter 10).
@@ -120,7 +135,10 @@ export default async function site({ keymaster, newKeymaster, gatekeeper, log }:
         const bobsWallet = await newKeymaster();
         await bobsWallet.createId('Bob');
 
-        const signIn = async (wallet: Keymaster) => notes.signIn(await wallet.createResponse(await notes.challenge()));
+        const signIn = async (wallet: Keymaster) => {
+            const { challenge, secret } = await notes.challenge();
+            return notes.signIn(await wallet.createResponse(challenge), secret);
+        };
         const failure = (work: Promise<unknown>) => work.then(() => 'done', (error: Error) => error.message);
 
         // Alice signs in, and her wallet grants the site the link it shows her.
@@ -140,6 +158,14 @@ export default async function site({ keymaster, newKeymaster, gatekeeper, log }:
         // Bob signs in too, and has granted nothing.
         const bobIn = await signIn(bobsWallet);
         log('Bob publishes:', await failure(notes.publish(bobIn.token, 'Hello.')));
+
+        // A response's DID is public, so someone who finds Alice's next
+        // response on the node can submit it, but not the secret her browser
+        // holds.
+        const asked = await notes.challenge();
+        const alicesAnswer = await alicesWallet.createResponse(asked.challenge);
+        log('A stranger submits her answer:', await failure(notes.signIn(alicesAnswer, 'guessed')));
+        log('Alice signs in with it:', (await notes.signIn(alicesAnswer, asked.secret)).did === alice);
 
         // A post counts once it is anchored and the indexer has read it.
         await indexer.poll();

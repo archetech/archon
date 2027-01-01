@@ -1,15 +1,18 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { PaymentRequest, getTokenMetadata } from '@cashu/cashu-ts';
 import type Keymaster from '@didcid/keymaster';
+import { CashuUnavailableError } from '@didcid/common/errors';
 import type { Challenge } from '@didcid/clients/keymaster-types';
 import type { Book } from '../../../../../lib/book.js';
 
 // An API that charges for each call in ecash from its node's mint:
 //
-//   GET  /challenge  a challenge for the caller's wallet to answer
-//   POST /session    signs the caller in with the answer; returns a bearer token
+//   GET  /challenge  a challenge for the caller's wallet to answer, and a
+//                    secret that only the caller that asked for it holds
+//   POST /session    signs the caller in with the answer and the secret;
+//                    returns a bearer token
 //   POST /forecast   402 with a Cashu payment request, or, with a token that
 //                    pays it, the answer encrypted to the caller
 //
@@ -28,12 +31,12 @@ export async function startApi(keymaster: Keymaster, credentials?: Challenge['cr
     // Challenges not answered yet, and bearer tokens, each with when it ends.
     // Both are pruned whenever one is added, so unanswered challenges and
     // expired sessions do not pile up.
-    const asked = new Map<string, number>();
+    const asked = new Map<string, { expires: number, secret: string }>();
     const sessions = new Map<string, { did: string, expires: number }>();
     const LIFETIME = 60 * 60 * 1000;
     const prune = () => {
         const now = Date.now();
-        for (const [challenge, expires] of asked) {
+        for (const [challenge, { expires }] of asked) {
             if (expires <= now) asked.delete(challenge);
         }
         for (const [token, session] of sessions) {
@@ -48,21 +51,25 @@ export async function startApi(keymaster: Keymaster, credentials?: Challenge['cr
         // A challenge is valid for an hour, as long as the API waits for it.
         const challenge = await keymaster.createChallenge(credentials ? { credentials } : {}, { controller: NAME, validUntil: new Date(Date.now() + LIFETIME).toISOString() });
         prune();
-        asked.set(challenge, Date.now() + LIFETIME);
-        res.json({ challenge });
+        // The response will be an asset on the node, so anyone can read its
+        // DID. The secret shows that whoever signs in with it is the caller
+        // that asked for the challenge.
+        const secret = randomBytes(32).toString('base64url');
+        asked.set(challenge, { expires: Date.now() + LIFETIME, secret });
+        res.json({ challenge, secret });
     });
 
     app.post('/session', async (req, res) => {
-        const { response } = req.body ?? {};
-        if (typeof response !== 'string' || !response.startsWith('did:')) {
-            res.status(400).json({ error: 'expected the DID of a response' });
+        const { response, secret } = req.body ?? {};
+        if (typeof response !== 'string' || !response.startsWith('did:') || typeof secret !== 'string') {
+            res.status(400).json({ error: 'expected the DID of a response and the secret' });
             return;
         }
         const verified = await keymaster.verifyResponse(response, { identity: NAME, retries: 10 });
-        // A challenge of this API, answered once, with the credentials it asks
-        // for, if any, valid and not revoked.
+        // A challenge of this API, answered once, by the caller that asked for
+        // it, with the credentials it asks for, if any, valid and not revoked.
         const pending = asked.get(verified.challenge);
-        if (!verified.match || !verified.responder || pending === undefined || pending <= Date.now() || !asked.delete(verified.challenge)) {
+        if (!verified.match || !verified.responder || pending === undefined || pending.expires <= Date.now() || !sameSecret(pending.secret, secret) || !asked.delete(verified.challenge)) {
             res.status(401).json({ error: 'not an answer to a challenge of this API' });
             return;
         }
@@ -92,12 +99,57 @@ export async function startApi(keymaster: Keymaster, credentials?: Challenge['cr
         if (count > 0) owed.set(did, count); else owed.delete(did);
     };
 
+    // Redeeming a token can end with its outcome not known, as when the
+    // mint's reply is lost: Keymaster records the redemption before sending
+    // it, so the sats may still reach the API's balance when the wallet
+    // settles it later. The API tells the outcomes apart by its balance,
+    // which only redemptions change, since it spends nothing. Redemptions
+    // and settling take turns, the API counts what each redemption adds,
+    // and it takes no new payment while one is unsettled, so whatever the
+    // balance holds beyond that count came from the unsettled one.
+    let turn: Promise<unknown> = Promise.resolve();
+    const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+        const next = turn.then(work);
+        turn = next.catch(() => undefined);
+        return next;
+    };
+    // Starts from what the wallet already holds, so only what redemptions
+    // add is counted. A redemption already open, left by an earlier run,
+    // would change the balance later and be taken for a caller's payment,
+    // so the API does not start until it has settled.
+    const { open: left } = await keymaster.checkCashu(mint, NAME);
+    if (left > 0) {
+        throw new Error('the wallet has a redemption still open; settle it with checkCashu before starting');
+    }
+    let counted = (await keymaster.getCashuBalance(mint, NAME)).spendable;
+    let unsettled: string | undefined;   // the DID of the caller who paid
+
+    // Settles the unsettled redemption, if the mint now says how it ended,
+    // and owes that caller a forecast if it paid.
+    const settle = () => inTurn(async () => {
+        if (!unsettled) return;
+        const { open } = await keymaster.checkCashu(mint, NAME);
+        if (open > 0) return;
+        const { spendable } = await keymaster.getCashuBalance(mint, NAME);
+        if (spendable - counted >= PRICE) owe(unsettled, 1);
+        counted = spendable;
+        unsettled = undefined;
+    });
+
     app.post('/forecast', async (req, res) => {
         const bearer = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
         const session = sessions.get(bearer);
         if (!session || session.expires <= Date.now()) {
             sessions.delete(bearer);
             res.status(401).json({ error: 'sign in first' });
+            return;
+        }
+
+        // A mint that cannot be reached leaves the redemption unsettled, and
+        // the caller who paid asks again later.
+        await settle().catch(() => undefined);
+        if (unsettled === session.did) {
+            res.status(503).json({ error: 'your payment has not settled; ask again later without paying' });
             return;
         }
 
@@ -137,14 +189,36 @@ export async function startApi(keymaster: Keymaster, credentials?: Challenge['cr
 
         // Redeeming the token checks with the mint that it is unspent, and
         // what reached the balance has to cover the price.
-        let received;
-        try {
-            received = await keymaster.receiveCashu(payment, NAME);
-        }
-        catch (error) {
-            res.status(402).json({ error: `payment refused: ${(error as Error).message}` });
+        const redeemed = await inTurn(async () => {
+            if (unsettled) {
+                return { busy: true } as const;
+            }
+            try {
+                const received = await keymaster.receiveCashu(payment, NAME);
+                counted += received.amount;
+                return { received } as const;
+            }
+            catch (error) {
+                if (error instanceof CashuUnavailableError) {
+                    unsettled = session.did;
+                    return { unknown: true } as const;
+                }
+                return { refused: (error as Error).message } as const;
+            }
+        });
+        if ('busy' in redeemed) {
+            res.status(503).json({ error: 'another payment is settling; try again shortly' });
             return;
         }
+        if ('unknown' in redeemed) {
+            res.status(503).json({ error: 'the payment has not settled; ask again later without paying' });
+            return;
+        }
+        if ('refused' in redeemed) {
+            res.status(402).json({ error: `payment refused: ${redeemed.refused}` });
+            return;
+        }
+        const { received } = redeemed;
         if (!sameMint(received.mint, mint) || received.amount < PRICE) {
             res.status(402).json({ error: `received ${received.amount} sats of ${PRICE}` });
             return;
@@ -170,6 +244,13 @@ export async function startApi(keymaster: Keymaster, credentials?: Challenge['cr
     return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => server.close() };
 }
 
+// Compares two secrets in a time that does not depend on where they differ.
+function sameSecret(a: string, b: string): boolean {
+    const x = Buffer.from(a);
+    const y = Buffer.from(b);
+    return x.length === y.length && timingSafeEqual(x, y);
+}
+
 export default async function paidApi({ keymaster, newKeymaster, log }: Book) {
     const api = await startApi(keymaster);
     try {
@@ -186,11 +267,11 @@ export default async function paidApi({ keymaster, newKeymaster, log }: Book) {
         });
 
         // Sign in: answer the API's challenge.
-        const { challenge } = await (await fetch(`${api.base}/challenge`)).json();
+        const { challenge, secret } = await (await fetch(`${api.base}/challenge`)).json();
         const response = await callersWallet.createResponse(challenge);
-        const { token } = await (await post('/session', { response })).json();
+        const { token } = await (await post('/session', { response, secret })).json();
         const auth = { authorization: `Bearer ${token}` };
-        log('The same answer again:', (await post('/session', { response })).status);
+        log('The same answer again:', (await post('/session', { response, secret })).status);
 
         // The first call is answered with a payment request.
         const asked = await post('/forecast', { place: 'Lisbon' }, auth);
