@@ -46,7 +46,8 @@ export default async function mcp({ stack, log }: Book) {
 
     try {
         const agent = await start(false);
-        log('Offers:', await offers(agent, ['archon_create_id', 'archon_resolve_id', 'archon_remove_id']));
+        const shown = ['archon_create_id', 'archon_resolve_id', 'archon_remove_id', 'archon_show_mnemonic'];
+        log('Offers:', await offers(agent, shown));
 
         const did = await call(agent, 'archon_create_id', { name: 'Research agent' });
         log('Created:', did);
@@ -57,9 +58,10 @@ export default async function mcp({ stack, log }: Book) {
         log('Removing without confirm:', await call(agent, 'archon_remove_id', { name: 'Research agent' }));
         await agent.close();
 
-        // Read-only, the server offers no tool that changes anything.
+        // Read-only, the server offers no tool that changes anything, and none
+        // that reveals the wallet's recovery phrase or decrypts data.
         const reader = await start(true);
-        log('Read-only offers:', await offers(reader, ['archon_create_id', 'archon_resolve_id', 'archon_remove_id']));
+        log('Read-only offers:', await offers(reader, shown));
         const document = await call(reader, 'archon_resolve_id');
         log('Resolved its own DID:', document.didDocument.id === did);
     }
