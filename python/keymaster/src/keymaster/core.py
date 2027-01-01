@@ -4968,6 +4968,9 @@ class Keymaster:
         identity = self._named_identity((options or {}).get("identity"))
         # Only the Dmail whose tags in the wallet include this tag; the others
         # are not read from the node.
+        # A tag given as None is refused, as the TypeScript port refuses null.
+        if options and "tag" in options and options["tag"] is None:
+            raise KeymasterError("Invalid parameter: tag")
         tag = self._named_identity((options or {}).get("tag"), "tag")
         wallet = await self._load_stored_wallet()
         id_info = await self.fetch_id_info(identity, wallet)

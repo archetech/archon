@@ -177,6 +177,8 @@ def test_list_dmail_by_tag_reads_only_the_dmail_with_it(testbed, monkeypatch: py
         run(keymaster.list_dmail({"tag": ""}))
     with pytest.raises(KeymasterError, match="Invalid parameter: tag"):
         run(keymaster.list_dmail({"tag": 5}))
+    with pytest.raises(KeymasterError, match="Invalid parameter: tag"):
+        run(keymaster.list_dmail({"tag": None}))
 
 
 def test_dmail_message_and_attachment_helpers(testbed):
