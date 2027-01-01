@@ -11,6 +11,13 @@ import request from 'supertest';
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'herald-oauth-'));
 process.env.ARCHON_HERALD_JWT_KEY_PATH = path.join(tmpDir, 'oauth-signing-key.json');
 process.env.ARCHON_ADMIN_API_KEY = 'test-admin-key';
+// The one client an operator can configure; Herald registers no other.
+process.env.ARCHON_HERALD_OAUTH_CLIENT_ID = 'demo-client';
+process.env.ARCHON_HERALD_OAUTH_CLIENT_SECRET = 'demo-secret';
+process.env.ARCHON_HERALD_OAUTH_CLIENT_NAME = 'Demo Application';
+process.env.ARCHON_HERALD_OAUTH_REDIRECT_URIS = 'http://localhost:3001/callback, http://localhost:4000/callback';
+process.env.ARCHON_HERALD_DOMAIN = 'archon.test';
+delete process.env.ARCHON_HERALD_SENDGRID_API_KEY;
 
 const adminKey = 'test-admin-key';
 
@@ -384,11 +391,63 @@ describe('callback endpoint', () => {
     });
 });
 
-describe('grafana membership gate', () => {
+describe('registered clients', () => {
+    async function freshRouter(env: Record<string, string | undefined>) {
+        const saved = { ...process.env };
+        for (const [key, value] of Object.entries(env)) {
+            if (value === undefined) delete process.env[key]; else process.env[key] = value;
+        }
+        jest.resetModules();
+        const { createOAuthRoutes } = await import('../../services/herald/server/src/oauth/index.ts');
+        process.env = saved;
+        const fresh = express();
+        fresh.use('/oauth', createOAuthRoutes(() => ({ createChallenge: async () => 'did:cid:c' }), () => null));
+        return fresh;
+    }
+
+    const authorize = (target: express.Express, clientId: string) => request(target)
+        .get(`/oauth/authorize?client_id=${clientId}&redirect_uri=http://localhost:3001/callback&response_type=code`)
+        .set('Accept', 'application/json');
+
+    it.each(['demo-client', 'grafana-dashboard'])('knows no built-in client %s', async clientId => {
+        const fresh = await freshRouter({
+            ARCHON_HERALD_OAUTH_CLIENT_ID: undefined,
+            ARCHON_HERALD_OAUTH_CLIENT_SECRET: undefined,
+            ARCHON_HERALD_OAUTH_REDIRECT_URIS: undefined,
+        });
+        const response = await authorize(fresh, clientId);
+        expect(response.status).toBe(400);
+        expect(response.body.error).toBe('invalid_client');
+    });
+
+    it('registers the configured client only when its secret is set', async () => {
+        const fresh = await freshRouter({ ARCHON_HERALD_OAUTH_CLIENT_SECRET: undefined });
+        expect((await authorize(fresh, 'demo-client')).body.error).toBe('invalid_client');
+        keymasterImpl = { createChallenge: async () => 'did:cid:c' };
+        expect((await authorize(app, 'demo-client')).status).toBe(200);
+    });
+});
+
+describe('a members-only client', () => {
+    let membersApp: express.Express;
+
+    beforeAll(async () => {
+        const saved = { ...process.env };
+        process.env.ARCHON_HERALD_OAUTH_CLIENT_ID = 'dashboard';
+        process.env.ARCHON_HERALD_OAUTH_REDIRECT_URIS = 'http://localhost:4180/oauth2/callback';
+        process.env.ARCHON_HERALD_OAUTH_MEMBERS_ONLY = 'true';
+        jest.resetModules();
+        const { createOAuthRoutes } = await import('../../services/herald/server/src/oauth/index.ts');
+        process.env = saved;
+        membersApp = express();
+        membersApp.use(express.json());
+        membersApp.use('/oauth', createOAuthRoutes(() => keymasterImpl, (did: string) => memberImpl(did)));
+    });
+
     async function authorizeThenCallback(member: any) {
         keymasterImpl = { createChallenge: jest.fn<any>().mockResolvedValue('did:cid:grafana-challenge') };
-        await request(app)
-            .get('/oauth/authorize?client_id=grafana-dashboard&redirect_uri=http://localhost:4180/oauth2/callback&response_type=code')
+        await request(membersApp)
+            .get('/oauth/authorize?client_id=dashboard&redirect_uri=http://localhost:4180/oauth2/callback&response_type=code')
             .set('Accept', 'application/json');
 
         keymasterImpl = {
@@ -400,7 +459,7 @@ describe('grafana membership gate', () => {
         };
         memberImpl = (_did: string) => member;
 
-        return request(app).post('/oauth/callback').send({ response: 'did:cid:response' });
+        return request(membersApp).post('/oauth/callback').send({ response: 'did:cid:response' });
     }
 
     it('denies a non-member', async () => {
@@ -499,7 +558,13 @@ describe('unfinished authorizations', () => {
 });
 
 describe('full authorization code flow', () => {
+    afterEach(() => {
+        delete process.env.ARCHON_HERALD_SENDGRID_API_KEY;
+    });
+
     it('runs authorize -> callback -> poll -> token -> userinfo', async () => {
+        // With the email bridge on, Herald delivers mail for <name>@<domain>.
+        process.env.ARCHON_HERALD_SENDGRID_API_KEY = 'sendgrid-key';
         const challenge = 'did:cid:flow-challenge';
         const userDid = 'did:cid:flowuser';
 
@@ -554,7 +619,7 @@ describe('full authorization code flow', () => {
             aud: 'demo-client',
             name: 'Flow User',
             preferred_username: 'flow',
-            email: 'flow@archon.social',
+            email: 'flow@archon.test',
             email_verified: true,
             did: userDid,
         });
@@ -579,7 +644,8 @@ describe('full authorization code flow', () => {
             sub: userDid,
             name: 'Flow User',
             preferred_username: 'flow',
-            email: 'flow@archon.social',
+            email: 'flow@archon.test',
+            email_verified: true,
         });
     });
 
@@ -613,21 +679,20 @@ describe('full authorization code flow', () => {
         });
     });
 
-    it('synthesizes an email from the DID when the member has no handle', async () => {
-        const challenge = 'did:cid:nohandle-challenge';
-        const userDid = 'did:cid:abcdefghijklmnopqrstuvwxyz';
+    // Signs a user in through the configured client and returns the id_token's
+    // claims and the userinfo answer.
+    async function signIn(userDid: string, member: any) {
+        const challenge = `did:cid:${crypto.randomUUID()}`;
         keymasterImpl = { createChallenge: jest.fn<any>().mockResolvedValue(challenge) };
         await request(app)
             .get('/oauth/authorize?client_id=demo-client&redirect_uri=http://localhost:3001/callback&response_type=code')
             .set('Accept', 'application/json');
-
         keymasterImpl = {
             verifyResponse: jest.fn<any>().mockResolvedValue({ match: true, challenge, responder: userDid }),
         };
-        memberImpl = (_did: string) => null;
+        memberImpl = (_did: string) => member;
         const callback = await request(app).post('/oauth/callback').send({ response: 'did:cid:response' });
         const code = new URL(callback.body.redirect).searchParams.get('code')!;
-
         const token = await request(app).post('/oauth/token').send({
             grant_type: 'authorization_code',
             code,
@@ -635,14 +700,34 @@ describe('full authorization code flow', () => {
             client_id: 'demo-client',
             client_secret: 'demo-secret',
         });
-
+        const claims = JSON.parse(Buffer.from(token.body.id_token.split('.')[1], 'base64url').toString());
         const userinfo = await request(app)
             .get('/oauth/userinfo')
             .set('Authorization', `Bearer ${token.body.access_token}`);
+        return { claims, userinfo: userinfo.body };
+    }
 
-        expect(userinfo.body.sub).toBe(userDid);
-        expect(userinfo.body.name).toBe(userDid);
-        expect(userinfo.body.email).toBe('abcdefghijklmnop@archon.social');
+    it('states no email address for a user without a Herald name', async () => {
+        process.env.ARCHON_HERALD_SENDGRID_API_KEY = 'sendgrid-key';
+        const userDid = 'did:cid:abcdefghijklmnopqrstuvwxyz';
+        const { claims, userinfo } = await signIn(userDid, null);
+
+        expect(userinfo.sub).toBe(userDid);
+        expect(userinfo.name).toBe(userDid);
+        for (const answer of [claims, userinfo]) {
+            expect(answer).not.toHaveProperty('email');
+            expect(answer).not.toHaveProperty('email_verified');
+        }
+    });
+
+    it('states no email address while the email bridge is off', async () => {
+        const { claims, userinfo } = await signIn('did:cid:named', { name: 'Named', handle: 'named' });
+
+        expect(claims.preferred_username).toBe('named');
+        for (const answer of [claims, userinfo]) {
+            expect(answer).not.toHaveProperty('email');
+            expect(answer).not.toHaveProperty('email_verified');
+        }
     });
 });
 
@@ -703,6 +788,22 @@ describe('client registration', () => {
         }
     });
 
+    it('registers a members-only client, and refuses members_only that is not a boolean', async () => {
+        const members = await request(app)
+            .post('/oauth/clients')
+            .set('X-Archon-Admin-Key', adminKey)
+            .send({ name: 'App', redirect_uris: ['https://app.test/cb'], members_only: true });
+        expect(members.status).toBe(200);
+        expect(members.body.members_only).toBe(true);
+
+        const bad = await request(app)
+            .post('/oauth/clients')
+            .set('X-Archon-Admin-Key', adminKey)
+            .send({ name: 'App', redirect_uris: ['https://app.test/cb'], members_only: 'yes' });
+        expect(bad.status).toBe(400);
+        expect(bad.body).toEqual({ error: 'members_only must be true or false' });
+    });
+
     it('issues credentials for a new client when authorized', async () => {
         const response = await request(app)
             .post('/oauth/clients')
@@ -712,7 +813,7 @@ describe('client registration', () => {
         expect(response.status).toBe(200);
         expect(response.body.client_id).toMatch(/^[0-9a-f]{32}$/);
         expect(response.body.client_secret).toMatch(/^[0-9a-f]{64}$/);
-        expect(response.body).toMatchObject({ name: 'App', redirect_uris: ['https://app.test/cb'] });
+        expect(response.body).toMatchObject({ name: 'App', redirect_uris: ['https://app.test/cb'], members_only: false });
     });
 
     it('accepts a token request from a freshly registered client', async () => {

@@ -109,6 +109,7 @@ Grafana is then configured with these settings, here as the environment variable
 | `GF_AUTH_GENERIC_OAUTH_API_URL` | `<node>/names/oauth/userinfo` |
 | `GF_AUTH_GENERIC_OAUTH_USE_PKCE` | `true` |
 | `GF_AUTH_GENERIC_OAUTH_LOGIN_ATTRIBUTE_PATH` | `sub`, so that a user's Grafana login is their DID. |
+| `GF_AUTH_GENERIC_OAUTH_EMAIL_ATTRIBUTE_PATH` | `not_null(email, sub)`, so that a user without an email address is still signed in. |
 | `GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH` | `` contains(`["did:cid:…", "did:cid:…"]`, sub) && 'Viewer' ``, listing the DIDs allowed in. |
 | `GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_STRICT` | `true` |
 
@@ -116,7 +117,7 @@ Grafana is then configured with these settings, here as the environment variable
 
 A user who presses the button is sent to Herald's page, which shows a challenge as a QR code and a link to the wallet Herald is configured with (`ARCHON_HERALD_WALLET_URL`). Their wallet answers it, Herald's page sends the browser back to Grafana with a code, and Grafana exchanges the code for an ID token whose subject is the user's DID. Grafana takes the login from `sub`, as configured, and the display name from `name`, which is the user's Herald name, or their DID if they have none.
 
-Signing in proves which DID the user controls, not that they may use the app: without the last two settings, Grafana gives every DID that signs in its default role, so anyone with a wallet would be let in. The role expression gives `Viewer` to the DIDs listed and nothing to any other, and `ROLE_ATTRIBUTE_STRICT` refuses a sign-in that gets no role. A role can come from the expression too (`'Admin'` for some DIDs, `'Viewer'` for others), and to admit members of a group or holders of a credential instead of a fixed list, the app needs code of its own, as the community above has. The `email` in Herald's tokens is an address Herald makes up from the user's name or DID, not one the user gave, so do not configure Grafana to find users by email or send mail to it.
+Signing in proves which DID the user controls, not that they may use the app: without the last two settings, Grafana gives every DID that signs in its default role, so anyone with a wallet would be let in. The role expression gives `Viewer` to the DIDs listed and nothing to any other, and `ROLE_ATTRIBUTE_STRICT` refuses a sign-in that gets no role. A role can come from the expression too (`'Admin'` for some DIDs, `'Viewer'` for others), and to admit members of a group or holders of a credential instead of a fixed list, the app needs code of its own, as the community above has. Herald's tokens state an `email` only where Herald delivers mail to that address itself: `<name>@<domain>` for a user with a Herald name, while its email bridge is on. Grafana 10.4 refuses a sign-in that has no email address, so the email setting falls back to the DID, which Grafana then keeps as the user's email; do not configure Grafana to find users by email or send mail to it.
 
 
 ## A members-only vote

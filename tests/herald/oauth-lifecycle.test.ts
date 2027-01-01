@@ -12,6 +12,9 @@ beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'oauth-lifecycle-'));
     previousKeyPath = process.env.ARCHON_HERALD_JWT_KEY_PATH;
     process.env.ARCHON_HERALD_JWT_KEY_PATH = path.join(directory, 'key.json');
+    process.env.ARCHON_HERALD_OAUTH_CLIENT_ID = 'demo-client';
+    process.env.ARCHON_HERALD_OAUTH_CLIENT_SECRET = 'demo-secret';
+    process.env.ARCHON_HERALD_OAUTH_REDIRECT_URIS = 'http://localhost:3001/callback';
     jest.spyOn(console, 'log').mockImplementation(() => {});
     jest.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -19,6 +22,9 @@ afterEach(() => {
     jest.restoreAllMocks();
     if (previousKeyPath === undefined) delete process.env.ARCHON_HERALD_JWT_KEY_PATH;
     else process.env.ARCHON_HERALD_JWT_KEY_PATH = previousKeyPath;
+    delete process.env.ARCHON_HERALD_OAUTH_CLIENT_ID;
+    delete process.env.ARCHON_HERALD_OAUTH_CLIENT_SECRET;
+    delete process.env.ARCHON_HERALD_OAUTH_REDIRECT_URIS;
     fs.rmSync(directory, { recursive: true, force: true });
 });
 
@@ -91,4 +97,13 @@ test('expired authorization codes and access tokens are rejected and removed', a
     clock.mockReturnValue(now);
     const removed = await request(app).get('/oauth/userinfo').set('Authorization', `Bearer ${token.body.access_token}`).expect(401);
     expect(removed.body.error).toBe('invalid_token');
+});
+
+describe('the configured client', () => {
+    it('refuses a redirect address that is not http or https', async () => {
+        process.env.ARCHON_HERALD_OAUTH_REDIRECT_URIS = 'http://localhost:3001/callback, javascript:alert(1)';
+        jest.resetModules();
+        await expect(import('../../services/herald/server/src/oauth/index.ts'))
+            .rejects.toThrow('ARCHON_HERALD_OAUTH_REDIRECT_URIS: not an http or https address: javascript:alert(1)');
+    });
 });

@@ -97,16 +97,15 @@ curl https://your-domain.example/oauth/userinfo \
   -H "Authorization: Bearer <access-token>"
 ```
 
-## Registered Demo Client
+## Registering a client
 
-```json
-{
-  "client_id": "demo-client",
-  "client_secret": "demo-secret",
-  "name": "Demo Application",
-  "redirect_uris": [
-    "http://localhost:3001/callback",
-    "http://localhost:4000/callback"
-  ]
-}
+Herald registers no client of its own. The examples above use a client configured with:
+
 ```
+ARCHON_HERALD_OAUTH_CLIENT_ID=demo-client
+ARCHON_HERALD_OAUTH_CLIENT_SECRET=demo-secret
+ARCHON_HERALD_OAUTH_REDIRECT_URIS=http://localhost:4000/callback
+```
+
+Use a secret of your own (`openssl rand -hex 32`) anywhere other than your own machine, or
+register a client with `POST /oauth/clients` and the admin key.
