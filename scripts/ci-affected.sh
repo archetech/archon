@@ -37,7 +37,7 @@ classify() {
         everything
         return
     fi
-    code=$( { grep -vE '(\.md$|^deploy/)' <<<"$paths"; grep -E '^(docs/(scheme|plans/memeplex-reference-1436)\.md|docs/book/.*)$' <<<"$paths"; } || true)
+    code=$( { grep -vE '(\.md$|^deploy/)' <<<"$paths"; grep -E '^(docs/(scheme|plans/memeplex-reference-1436)\.md|docs/books/.*)$' <<<"$paths"; } || true)
     local unit=false images=false e2e=false
     [ -n "$code" ] && unit=true
     # Root-level files (package.json, lockfiles, tsconfig, compose files,
@@ -45,7 +45,7 @@ classify() {
     if grep -qE '^(docker/|packages/|services/|apps/|scripts/|rust/|python/|[^/]+$)' <<<"$code"; then
         images=true
         e2e=true
-    elif grep -qE '^(tests/(cli|cli-tests|cln|gatekeeper|fixtures|book)/|tests/convergence/vectors\.json$|docs/book/)' <<<"$code"; then
+    elif grep -qE '^(tests/(cli|cli-tests|cln|gatekeeper|fixtures|books)/|tests/convergence/vectors\.json$|docs/books/)' <<<"$code"; then
         e2e=true
     fi
     printf 'unit=%s\nimages=%s\ne2e=%s\n' "$unit" "$images" "$e2e"

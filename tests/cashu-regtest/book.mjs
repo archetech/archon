@@ -1,5 +1,5 @@
-// Runs the book's Lightning examples (docs/book/examples/09-payments) against this
-// stack. The book's own test stack cannot run them: it has no Lightning node, and its
+// Runs the book's Lightning examples
+// (docs/books/building-apps/source/examples/payments) against this stack. The book's own test stack cannot run them: it has no Lightning node, and its
 // Drawbridge does not charge for its API. Runs inside the cli container; see
 // scenarios.py.
 //
@@ -135,7 +135,7 @@ if (example === 'lightning') {
         await fund(keymaster, 2000);
         return result;
     };
-    const { default: run } = await import('./book/09-payments/lightning.ts');
+    const { default: run } = await import('./book/payments/lightning.ts');
     await run({ keymaster, newKeymaster, gatekeeper: node, log });
 }
 else {
@@ -150,6 +150,6 @@ else {
         await keymaster.payLightningInvoice(quote.request);
         await until(() => keymaster.claimCashuMintQuote(quote.quote), 30);
     }
-    const { default: run } = await import('./book/09-payments/l402.ts');
+    const { default: run } = await import('./book/payments/l402.ts');
     await run({ keymaster, newKeymaster, gatekeeper: node, log, stack: { drawbridge: paywall } });
 }

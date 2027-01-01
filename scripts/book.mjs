@@ -1,65 +1,51 @@
 #!/usr/bin/env node
-// Builds the book in docs/book into docs/book/built: each chapter with its
-// examples and their recorded output in place of the markers, the whole book
-// as one file, and llms.txt. With --check, it writes nothing and fails when
-// the committed outputs differ from what it would write.
+// Builds the books in docs/books. Each book is a folder, docs/books/<book>,
+// whose source is in <book>/source: book.json (its title and the order of its
+// chapters), README.md (its title page and contents), a Markdown file per
+// chapter, named by subject, and examples/<chapter>/. The build writes the
+// readable book into <book> itself: each chapter with its number and with its
+// examples and their recorded output in place of the markers, README.md, the
+// whole book as <book>.md, and llms.txt. With --check, it writes nothing and
+// fails when the committed outputs differ from what it would write. Given
+// book names, it builds only those.
 //
 // A marker is an HTML comment on a line of its own:
 //
-//     <!-- example: 03-identity/create-and-resolve.ts -->
+//     <!-- example: identity/create-and-resolve.ts -->
 //
-// It names a file under docs/book/examples. tests/book/examples.test.ts runs
-// the examples in-process, and tests/book/stack.test.ts those listed in
-// tests/book/stack.json against the test stack; each records the output of an
-// example beside it, as <file>.output. An example listed in
-// tests/book/not-run.json is shown with the reason instead.
+// It names a file under the book's source/examples. tests/books/examples.test.ts
+// runs the examples in-process, and tests/books/stack.test.ts those listed in
+// tests/books/<book>/stack.json against the test stack; each records the
+// output of an example beside it, as <file>.output. An example listed in
+// tests/books/<book>/not-run.json is shown with the reason instead.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const BOOK = path.join(ROOT, 'docs/book');
-export const EXAMPLES = path.join(BOOK, 'examples');
-export const BUILT = path.join(BOOK, 'built');
-export const NOT_RUN = path.join(ROOT, 'tests/book/not-run.json');
-export const STACK = path.join(ROOT, 'tests/book/stack.json');
-export const CHAIN = path.join(ROOT, 'tests/book/chain.json');
+export const BOOKS = path.join(ROOT, 'docs/books');
+// What the examples of every book share: book.ts and book.py.
+export const LIB = path.join(BOOKS, 'lib');
+const TESTS = path.join(ROOT, 'tests/books');
 
 const MARKER = /^<!-- example: (\S+) -->$/gm;
-const CHAPTER = /^\d\d-[a-z0-9-]+\.md$/;
 
-export function chapters() {
-    return readdirSync(BOOK).filter(name => CHAPTER.test(name)).sort();
+// The books: each folder of docs/books with a source/book.json.
+export function books() {
+    return readdirSync(BOOKS, { withFileTypes: true })
+        .filter(entry => entry.isDirectory() && existsSync(path.join(BOOKS, entry.name, 'source/book.json')))
+        .map(entry => entry.name)
+        .sort();
+}
+
+function readJson(file) {
+    return JSON.parse(readFileSync(file, 'utf-8'));
 }
 
 // The examples a chapter names, in order.
 export function examplesIn(markdown) {
     return [...markdown.matchAll(MARKER)].map(match => match[1]);
-}
-
-export function allExamples() {
-    return chapters().flatMap(name => examplesIn(readFileSync(path.join(BOOK, name), 'utf-8')));
-}
-
-export function notRun() {
-    return JSON.parse(readFileSync(NOT_RUN, 'utf-8'));
-}
-
-// The examples that run against the test stack rather than in-process.
-export function stackExamples() {
-    return JSON.parse(readFileSync(STACK, 'utf-8'));
-}
-
-// The Python examples in stack.json that anchor on BTC:mainnet, which the
-// test stack has no chain for. They run in the same suite, which has Python,
-// against the book's test node (tests/book/chain-node.ts) instead.
-export function chainExamples() {
-    return JSON.parse(readFileSync(CHAIN, 'utf-8'));
-}
-
-export function outputPath(example) {
-    return path.join(EXAMPLES, `${example}.output`);
 }
 
 // Replaces what changes on every run (DIDs, CIDs, times, keys and other long
@@ -85,7 +71,7 @@ export function placeholders(text) {
 }
 
 function version() {
-    return JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf-8')).version;
+    return readJson(path.join(ROOT, 'package.json')).version;
 }
 
 function fence(text, language) {
@@ -94,95 +80,150 @@ function fence(text, language) {
     return `${ticks}${language}\n${text.replace(/\n+$/, '')}\n${ticks}`;
 }
 
-function expand(markdown, skipped) {
-    return markdown.replace(MARKER, (_marker, example) => {
-        const code = readFileSync(path.join(EXAMPLES, example), 'utf-8');
-        const language = path.extname(example).slice(1);
-        const shown = `${fence(code, language)}\n\n*\`${example}\`*`;
-        if (skipped[example]) {
-            return `${shown}\n\nThis example is not run by the book's tests: ${skipped[example]}`;
-        }
-        const output = outputPath(example);
-        if (!existsSync(output)) {
-            throw new Error(`${example} has no recorded output; run the book's tests with BOOK_WRITE=1`);
-        }
-        return `${shown}\n\nOutput:\n\n${fence(readFileSync(output, 'utf-8'), 'text')}`;
-    });
-}
-
-// A link to a document outside the book is written relative to docs/book,
-// and the built chapters are one directory deeper.
+// The readable book is one folder above its source, so a link written
+// relative to the source is rewritten for it: a document elsewhere in docs
+// (`../../../`) is one level nearer, and an example is under source/.
 function relink(markdown) {
-    return markdown.replace(/\]\(\.\.\//g, '](../../');
+    return markdown
+        .replace(/\]\(\.\.\/\.\.\/\.\.\//g, '](../../')
+        .replace(/\]\(examples\//g, '](source/examples/');
 }
 
-// The table of contents is the list in README.md: `- [Title](file.md): what it covers`.
-function contents(readme) {
-    return [...readme.matchAll(/^- \[([^\]]+)\]\((\d\d-[a-z0-9-]+\.md)\): (.+)$/gm)]
-        .map(([, title, file, summary]) => ({ title, file, summary }));
-}
+// One book, by its folder name.
+export function book(name) {
+    const dir = path.join(BOOKS, name);
+    const source = path.join(dir, 'source');
+    const examples = path.join(source, 'examples');
+    const tests = path.join(TESTS, name);
+    const config = readJson(path.join(source, 'book.json'));
+    const listed = file => {
+        const list = path.join(tests, file);
+        return existsSync(list) ? readJson(list) : null;
+    };
 
-export function build() {
-    const skipped = notRun();
-    const checked = `*The examples in this book were checked against Archon ${version()}.*`;
-    const readme = readFileSync(path.join(BOOK, 'README.md'), 'utf-8');
-    const files = new Map();
+    const chapters = () => config.chapters;
+    const chapterText = chapter => readFileSync(path.join(source, `${chapter}.md`), 'utf-8');
 
-    const index = relink(readme.replace(/^(# .+\n)/, `$1\n${checked}\n`));
-    files.set('README.md', index);
+    return {
+        name,
+        title: config.title,
+        dir,
+        source,
+        examples,
+        chapters,
+        allExamples: () => chapters().flatMap(chapter => examplesIn(chapterText(chapter))),
+        notRun: () => listed('not-run.json') ?? {},
+        // The examples that run against the test stack rather than in-process.
+        stackExamples: () => listed('stack.json') ?? [],
+        // The Python examples in stack.json that anchor on BTC:mainnet, which
+        // the test stack has no chain for. They run in the same suite, which
+        // has Python, against the book's test node (tests/books/chain-node.ts).
+        chainExamples: () => listed('chain.json') ?? [],
+        outputPath: example => path.join(examples, `${example}.output`),
 
-    const whole = [index];
-    for (const name of chapters()) {
-        // Relinked before the examples go in, so the code and output shown are
-        // exactly what the test ran.
-        const chapter = expand(relink(readFileSync(path.join(BOOK, name), 'utf-8')), skipped);
-        files.set(name, chapter.replace(/^(# .+\n)/, `$1\n${checked}\n`));
-        whole.push(chapter);
-    }
-    files.set('archon-book.md', `${whole.join('\n\n')}\n`);
+        build() {
+            const skipped = this.notRun();
+            const checked = `*The examples in this book were checked against Archon ${version()}.*`;
+            const readme = readFileSync(path.join(source, 'README.md'), 'utf-8');
+            const title = readme.match(/^# (.+)$/m)[1];
+            if (title !== config.title) {
+                throw new Error(`${name}: README.md is titled "${title}", book.json "${config.title}"`);
+            }
 
-    const title = readme.match(/^# (.+)$/m)[1];
-    const summary = readme.match(/^> (.+)$/m)?.[1];
-    const lines = [`# ${title}`, ''];
-    if (summary) {
-        lines.push(`> ${summary}`, '');
-    }
-    lines.push(`The examples were checked against Archon ${version()}.`, '');
-    lines.push('## Chapters', '');
-    for (const entry of contents(readme)) {
-        lines.push(`- [${entry.title}](${entry.file}): ${entry.summary}`);
-    }
-    lines.push('', '## Optional', '', '- [The whole book in one file](archon-book.md)', '');
-    files.set('llms.txt', lines.join('\n'));
+            // The contents are the list in README.md, `- [Title](chapter.md): what it covers`,
+            // in the order of book.json; the built book numbers them.
+            const entries = [...readme.matchAll(/^- \[([^\]]+)\]\(([a-z0-9-]+)\.md\): (.+)$/gm)]
+                .map(([, heading, chapter, summary]) => ({ heading, chapter, summary }));
+            if (entries.map(entry => entry.chapter).join() !== chapters().join()) {
+                throw new Error(`${name}: the contents in README.md are not the chapters of book.json, in order`);
+            }
+            const number = new Map(chapters().map((chapter, index) => [chapter, index + 1]));
+            const numbered = readme.replace(/^- \[([^\]]+)\]\(([a-z0-9-]+)\.md\)/gm,
+                (line, heading, chapter) => `- [${number.get(chapter)}. ${heading}](${chapter}.md)`);
 
-    return files;
+            const expand = markdown => markdown.replace(MARKER, (_marker, example) => {
+                const code = readFileSync(path.join(examples, example), 'utf-8');
+                const language = path.extname(example).slice(1);
+                const shown = `${fence(code, language)}\n\n*\`${example}\`*`;
+                if (skipped[example]) {
+                    return `${shown}\n\nThis example is not run by the book's tests: ${skipped[example]}`;
+                }
+                const output = this.outputPath(example);
+                if (!existsSync(output)) {
+                    throw new Error(`${example} has no recorded output; run the book's tests with BOOK_WRITE=1`);
+                }
+                return `${shown}\n\nOutput:\n\n${fence(readFileSync(output, 'utf-8'), 'text')}`;
+            });
+
+            const files = new Map();
+            const index = relink(numbered.replace(/^(# .+\n)/, `$1\n${checked}\n`));
+            files.set('README.md', index);
+
+            const whole = [index];
+            for (const chapter of chapters()) {
+                // Relinked before the examples go in, so the code and output
+                // shown are exactly what the test ran.
+                const text = expand(relink(chapterText(chapter)))
+                    .replace(/^# (.+)\n/, (_line, heading) => `# ${number.get(chapter)}. ${heading}\n`);
+                files.set(`${chapter}.md`, text.replace(/^(# .+\n)/, `$1\n${checked}\n`));
+                whole.push(text);
+            }
+            files.set(`${name}.md`, `${whole.join('\n\n')}\n`);
+
+            const summary = readme.match(/^> (.+)$/m)?.[1];
+            const lines = [`# ${title}`, ''];
+            if (summary) {
+                lines.push(`> ${summary}`, '');
+            }
+            lines.push(`The examples were checked against Archon ${version()}.`, '');
+            lines.push('## Chapters', '');
+            for (const entry of entries) {
+                lines.push(`- [${number.get(entry.chapter)}. ${entry.heading}](${entry.chapter}.md): ${entry.summary}`);
+            }
+            lines.push('', '## Optional', '', `- [The whole book in one file](${name}.md)`, '');
+            files.set('llms.txt', lines.join('\n'));
+
+            return files;
+        },
+
+        // The files in the book's folder that the build writes: every file
+        // there but source/.
+        built: () => readdirSync(dir).filter(file => file !== 'source'),
+    };
 }
 
 function main() {
-    const check = process.argv.includes('--check');
-    const files = build();
+    const args = process.argv.slice(2);
+    const check = args.includes('--check');
+    const names = args.filter(arg => arg !== '--check');
+    const problems = [];
 
-    if (check) {
-        const problems = [];
-        for (const [name, content] of files) {
-            const file = path.join(BUILT, name);
-            if (!existsSync(file) || readFileSync(file, 'utf-8') !== content) {
-                problems.push(name);
+    for (const name of names.length ? names : books()) {
+        const target = book(name);
+        const files = target.build();
+
+        if (check) {
+            for (const [file, content] of files) {
+                const written = path.join(target.dir, file);
+                if (!existsSync(written) || readFileSync(written, 'utf-8') !== content) {
+                    problems.push(`${name}/${file}`);
+                }
             }
+            problems.push(...target.built().filter(file => !files.has(file)).map(file => `${name}/${file} (not written by the build)`));
+            continue;
         }
-        const extra = existsSync(BUILT) ? readdirSync(BUILT).filter(name => !files.has(name)) : [];
-        problems.push(...extra.map(name => `${name} (not written by the build)`));
-        if (problems.length) {
-            console.error(`docs/book/built is out of date: ${problems.join(', ')}. Run node scripts/book.mjs.`);
-            process.exit(1);
+
+        for (const file of target.built()) {
+            rmSync(path.join(target.dir, file), { recursive: true, force: true });
         }
-        return;
+        for (const [file, content] of files) {
+            writeFileSync(path.join(target.dir, file), content);
+        }
     }
 
-    rmSync(BUILT, { recursive: true, force: true });
-    mkdirSync(BUILT, { recursive: true });
-    for (const [name, content] of files) {
-        writeFileSync(path.join(BUILT, name), content);
+    if (problems.length) {
+        console.error(`docs/books is out of date: ${problems.join(', ')}. Run node scripts/book.mjs.`);
+        process.exit(1);
     }
 }
 

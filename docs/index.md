@@ -4,9 +4,9 @@ Archon is a decentralized identity protocol implementing the W3C-compliant `did:
 
 ## Building on Archon
 
-- [Building apps on Archon](book/built/README.md): a book that walks a developer from an empty project to a working app, with examples the book's tests run.
-- [The whole book in one file](book/built/archon-book.md)
-- [llms.txt](book/built/llms.txt): the chapters, for an AI agent that loads only what it needs.
+- [Building apps on Archon](books/building-apps/README.md): a book that walks a developer from an empty project to a working app, with examples the book's tests run.
+- [The whole book in one file](books/building-apps/building-apps.md)
+- [llms.txt](books/building-apps/llms.txt): the chapters, for an AI agent that loads only what it needs.
 
 ## Animated Walkthroughs
 

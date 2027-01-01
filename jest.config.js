@@ -129,7 +129,7 @@ const config = {
         "/client/",
         "/tests/cli/",
         // The book's examples against the test stack: jest.config.book-stack.js.
-        "/tests/book/stack\\.test\\.ts$",
+        "/tests/books/stack\\.test\\.ts$",
         // In-process HTTP e2e (boots the relay + makes real fetches) — excluded from
         // the unit run because it leaves undici sockets that trip Jest's "import after
         // teardown". It runs isolated via `npm run test:didcomm-e2e`

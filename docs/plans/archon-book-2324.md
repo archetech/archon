@@ -1,5 +1,7 @@
 # A book about building apps on Archon (#2324)
 
+> **Layout since #2421.** The book moved from `docs/book/` to `docs/books/building-apps/`, to leave room for more books. Its source (`book.json`, the README, the chapters and `examples/`) is in `source/`, with chapters and example folders named by subject instead of `NN-`; the built book (chapters, `README.md`, `building-apps.md` in place of `archon-book.md`, and `llms.txt`) is the folder itself, in place of `built/`. The shared harness is `docs/books/lib/book.ts` and `book.py`, the tests are in `tests/books/`, and the lists are in `tests/books/building-apps/`. The paths and chapter numbers below are those of the time they were written.
+
 ## Problem
 
 The documentation explains each part of Archon on its own: 14 animated walkthroughs, two white papers, the scheme, design documents, the Gatekeeper and Keymaster API references, and operations guides (`docs/index.md`). Nothing walks a developer from an empty project to a working app. Nothing says which parts an app needs, how to combine them, or how to choose between them: a Keymaster library in the app or a Keymaster service, which registry, what goes in a vault and what is published on Memeplex.
