@@ -369,7 +369,8 @@ back itself up. Operations:
   It fails, and leaves the wallet unchanged, with `Invalid parameter: no
   wallet backup found`, `Invalid parameter: not a wallet backup` or `Invalid
   parameter: wallet backup cannot be decrypted`; an error reading the node is
-  passed on. After restoring, each identity whose confirmed document names a
+  passed on. A failure to store the restored wallet's owned index is reported
+  after the wallet has been restored. After restoring, each identity whose confirmed document names a
   key derived at a later index, up to 100 past the stored one (a backup made
   before a key rotation), takes that index. Signing and `checkDID` look that
   far ahead too, and `checkDID` reports `operation-key-unavailable` for an
