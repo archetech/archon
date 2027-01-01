@@ -140,7 +140,7 @@ Response (`WalletPinResult`):
     "copies": [                   // one per provider that stored a copy
       { "providerId": "4", "dataSetId": "40", "pieceId": "7", "role": "primary", "retrievalUrl": "https://…" }
     ],
-    "failed": [                   // present only when complete is false
+    "failed": [                   // present when any copy attempt failed, even if complete is true
       { "providerId": "9", "role": "secondary", "error": "…" }
     ],
     "depositTx":     "0x…"        // present only if Filecoin Pay deposit was made this call

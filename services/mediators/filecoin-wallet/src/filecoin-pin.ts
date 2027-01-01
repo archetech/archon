@@ -27,10 +27,11 @@ export interface WalletPinResult {
         pieceCid: string;
         network: string;
         ipniValidated: boolean;
-        // False when fewer copies were stored than were requested; `failed`
-        // then lists the providers that did not store one.
+        // False when fewer copies were stored than were requested.
         complete: boolean;
         copies: StoredCopy[];
+        // Every copy attempt that failed, including ones filecoin-pin
+        // replaced with another provider when the upload is complete.
         failed?: FailedCopy[];
         depositTx?: string;
     };
