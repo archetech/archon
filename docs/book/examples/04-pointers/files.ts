@@ -46,7 +46,9 @@ export default async function files({ keymaster, gatekeeper, log }: Book) {
         // one of a few safe types; text/csv is not one of them, so it is sent
         // as bytes, and the browser saves it under the file name.
         const download = await client.streamData(cid, { type, filename });
-        log('Download:', download.status, download.headers['content-type'], download.headers['content-disposition'], (await read(download.body)).length, 'bytes');
+        // The file name, whether or not the header quotes it.
+        const saveAs = /filename="?([^";]+)"?/.exec(String(download.headers['content-disposition']))?.[1];
+        log('Download:', download.status, download.headers['content-type'], 'save as', saveAs, (await read(download.body)).length, 'bytes');
     }
     finally {
         await node.close();

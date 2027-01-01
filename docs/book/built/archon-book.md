@@ -1410,7 +1410,7 @@ A file asset is a DID whose data names a file: `{ file: { cid, filename, type, b
 
 - **A byte range.** `range: 'bytes=0-15'` (or `bytes=100-`, or `bytes=-100` for the last hundred) answers `206` with `Content-Range: bytes 0-15/<size>` and only those bytes, which is how a player seeks in a recording or a reader opens one page of a PDF. A range that starts at or past the end answers `416` with `Content-Range: bytes */<size>`. A malformed range, or several, is ignored and the whole file is sent. `method: 'HEAD'` returns the headers alone, with the size in `Content-Length`.
 - **A type.** The node sends a stored file with the `Content-Type` that `type` asks for only when it is one of a fixed list: `application/octet-stream`, `application/pdf`, `application/json`, `text/plain`, the common image types (PNG, JPEG, GIF, WebP and AVIF) and the common audio and video types. Anything else, such as `text/html`, `image/svg+xml` or `text/csv`, is sent as `application/octet-stream`. Anyone can store bytes on a node, so this keeps a stored file from acting as a page of the node's site. Every answer also has `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`.
-- **A download.** `filename` adds `Content-Disposition: attachment; filename="..."`, so a browser that follows the link saves the file under that name. A link to `<node>/api/v1/ipfs/stream/<cid>?filename=<name>` does the same from a page.
+- **A download.** `filename` adds a `Content-Disposition: attachment` header with that file name, so a browser that follows the link saves the file under that name. A link to `<node>/api/v1/ipfs/stream/<cid>?filename=<name>` does the same from a page.
 
 An app can link to the stream route directly, since it is public, or pass a read on through its own server; Drawbridge passes the range, the status and the headers on unchanged.
 
@@ -1463,7 +1463,9 @@ export default async function files({ keymaster, gatekeeper, log }: Book) {
         // one of a few safe types; text/csv is not one of them, so it is sent
         // as bytes, and the browser saves it under the file name.
         const download = await client.streamData(cid, { type, filename });
-        log('Download:', download.status, download.headers['content-type'], download.headers['content-disposition'], (await read(download.body)).length, 'bytes');
+        // The file name, whether or not the header quotes it.
+        const saveAs = /filename="?([^";]+)"?/.exec(String(download.headers['content-disposition']))?.[1];
+        log('Download:', download.status, download.headers['content-type'], 'save as', saveAs, (await read(download.body)).length, 'bytes');
     }
     finally {
         await node.close();
@@ -1505,7 +1507,7 @@ The file asset: {
 }
 Range 0-15: 206 bytes 0-15/6790 "0,0\n1,7\n2,14\n3,2"
 Past the end: 416 bytes */6790
-Download: 200 application/octet-stream attachment; filename="readings.csv" 6790 bytes
+Download: 200 application/octet-stream save as readings.csv 6790 bytes
 ```
 
 
