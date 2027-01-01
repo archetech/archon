@@ -1,6 +1,6 @@
 # 12. Running it in production
 
-*The examples in this book were checked against Archon 0.17.0.*
+*The examples in this book were checked against Archon 0.18.0.*
 
 **At the end of this chapter** you can decide between a public node and your own, put a node's Drawbridge in front of the internet with the right limits, choose the services a node runs, and keep it backed up, watched and up to date.
 

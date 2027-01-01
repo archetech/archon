@@ -1,6 +1,6 @@
 # Building apps on Archon
 
-*The examples in this book were checked against Archon 0.17.0.*
+*The examples in this book were checked against Archon 0.18.0.*
 
 > How to build decentralized apps on Archon: identities, sign-in, credentials, shared data, messaging, payments and publishing, for developers and for AI agents.
 

@@ -1,6 +1,6 @@
 # 2. Setup
 
-*The examples in this book were checked against Archon 0.17.0.*
+*The examples in this book were checked against Archon 0.18.0.*
 
 **At the end of this chapter** you have a Keymaster connected to a node, with a wallet, and an identity in it: either a Keymaster library in your app's own process, or a Keymaster service that your app calls, from TypeScript or Python. You can also test an app against a node that runs in the test's own process.
 

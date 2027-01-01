@@ -1,6 +1,6 @@
 # 11. Agents
 
-*The examples in this book were checked against Archon 0.17.0.*
+*The examples in this book were checked against Archon 0.18.0.*
 
 **At the end of this chapter** you can give an AI agent an identity of its own, show who stands behind it, and connect it to Archon through the MCP server, with the limits that keep it from doing what its user did not ask for.
 
