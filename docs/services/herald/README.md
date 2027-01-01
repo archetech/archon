@@ -214,7 +214,7 @@ which is the `nostrPubkey` it advertises.
 | `POST` | `/oauth/token` | Exchange an authorization `code` (plus `code_verifier` when the code was issued with a PKCE challenge) for an `access_token` + `id_token`. Only `grant_type=authorization_code` is supported; there are no refresh tokens. Form-encoded body. |
 | `GET` | `/oauth/userinfo` | Bearer-token-protected. Returns `{ sub, name, preferred_username, picture, updated_at }`, with `email` and `email_verified` only as described below. The `/oauth/.well-known/openid-configuration` discovery payload advertises `scopes_supported: ['openid','profile','email']` and `claims_supported: ['sub','name','preferred_username','picture','email','email_verified']`. |
 | `GET` | `/oauth/.well-known/jwks.json` | The Herald's ES256 public signing key. |
-| `POST` | `/oauth/clients` | Registers a client and returns its generated `client_id` and `client_secret`. Requires `X-Archon-Admin-Key`. Clients registered this way are kept in memory and are lost when Herald restarts. |
+| `POST` | `/oauth/clients` | Registers a client and returns its generated `client_id` and `client_secret`. Takes `name`, `redirect_uris` and optionally `members_only` (`true` admits only members). Requires `X-Archon-Admin-Key`. Clients registered this way are kept in memory and are lost when Herald restarts. |
 
 **Clients.** Herald registers no client of its own. An operator registers one with
 `POST /oauth/clients`, or configures one that survives a restart with

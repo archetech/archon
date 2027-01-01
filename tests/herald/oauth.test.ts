@@ -788,6 +788,22 @@ describe('client registration', () => {
         }
     });
 
+    it('registers a members-only client, and refuses members_only that is not a boolean', async () => {
+        const members = await request(app)
+            .post('/oauth/clients')
+            .set('X-Archon-Admin-Key', adminKey)
+            .send({ name: 'App', redirect_uris: ['https://app.test/cb'], members_only: true });
+        expect(members.status).toBe(200);
+        expect(members.body.members_only).toBe(true);
+
+        const bad = await request(app)
+            .post('/oauth/clients')
+            .set('X-Archon-Admin-Key', adminKey)
+            .send({ name: 'App', redirect_uris: ['https://app.test/cb'], members_only: 'yes' });
+        expect(bad.status).toBe(400);
+        expect(bad.body).toEqual({ error: 'members_only must be true or false' });
+    });
+
     it('issues credentials for a new client when authorized', async () => {
         const response = await request(app)
             .post('/oauth/clients')
@@ -797,7 +813,7 @@ describe('client registration', () => {
         expect(response.status).toBe(200);
         expect(response.body.client_id).toMatch(/^[0-9a-f]{32}$/);
         expect(response.body.client_secret).toMatch(/^[0-9a-f]{64}$/);
-        expect(response.body).toMatchObject({ name: 'App', redirect_uris: ['https://app.test/cb'] });
+        expect(response.body).toMatchObject({ name: 'App', redirect_uris: ['https://app.test/cb'], members_only: false });
     });
 
     it('accepts a token request from a freshly registered client', async () => {

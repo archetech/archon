@@ -794,9 +794,13 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
             return;
         }
 
-        const { name, redirect_uris } = req.body;
+        const { name, redirect_uris, members_only = false } = req.body;
         if (!Array.isArray(redirect_uris) || redirect_uris.length === 0 || !redirect_uris.every(isHttpUrl)) {
             res.status(400).json({ error: 'redirect_uris must be a non-empty list of http or https URLs' });
+            return;
+        }
+        if (typeof members_only !== 'boolean') {
+            res.status(400).json({ error: 'members_only must be true or false' });
             return;
         }
 
@@ -807,10 +811,11 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
             client_id,
             client_secret,
             name,
-            redirect_uris
+            redirect_uris,
+            members_only,
         });
-        
-        res.json({ client_id, client_secret, name, redirect_uris });
+
+        res.json({ client_id, client_secret, name, redirect_uris, members_only });
     });
 
     return router;
