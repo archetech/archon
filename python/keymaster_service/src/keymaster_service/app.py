@@ -1007,7 +1007,12 @@ async def update_notice(identifier: str, body: dict[str, Any]) -> dict[str, bool
 
 @protected_api.get("/dmail")
 async def list_dmail(request: Request) -> dict[str, Any]:
-    return {"dmail": await service.list_dmail(identity_query(request))}
+    options = identity_query(request)
+    # A repeated value is passed on, so that it is refused rather than ignored.
+    tags = request.query_params.getlist("tag")
+    if tags:
+        options["tag"] = tags[0] if len(tags) == 1 else tags
+    return {"dmail": await service.list_dmail(options)}
 
 
 @protected_api.post("/dmail")

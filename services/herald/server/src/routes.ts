@@ -1771,9 +1771,10 @@ export function createHeraldRoutes(ctx: HeraldContext): {
         try {
             await ctx.keymaster.refreshNotices({ identity: SERVICE_NAME });
 
-            const dmails = await ctx.keymaster.listDmail({ identity: SERVICE_NAME });
+            // Only unread Dmail is read from the node. Each message read here
+            // is filed to the inbox once handled, which clears its `unread`.
+            const dmails = await ctx.keymaster.listDmail({ identity: SERVICE_NAME, tag: 'unread' });
             for (const [dmailDid, item] of Object.entries(dmails)) {
-                if (!item.tags.includes('unread')) continue;
 
                 // Resolve sender info (shared by both paths)
                 const rawSender = typeof item.sender === 'string' ? item.sender : 'Unknown';
@@ -1835,6 +1836,10 @@ export function createHeraldRoutes(ctx: HeraldContext): {
                         continue;
                     }
                 }
+
+                // Neither a reply to a bridged email nor a new email: nothing
+                // to send, so it is filed and not looked at again.
+                await ctx.keymaster.fileDmail(dmailDid, ['inbox'], { identity: SERVICE_NAME });
             }
         } catch (error) {
             console.error('Dmail poll error:', error);

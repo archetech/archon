@@ -1711,14 +1711,14 @@ describe('dmail poll loop', () => {
         expect(m.ctx.keymaster.listDmail).not.toHaveBeenCalled();
     });
 
-    it('skips dmails that are not unread', async () => {
-        const keymaster = pollKeymaster({ 'did:cid:d1': dmailItem({ tags: ['inbox'] }) });
+    it('asks Keymaster for unread Dmail only', async () => {
+        const keymaster = pollKeymaster({});
         const m = mount({ keymaster });
         m.ctx.emailBridge = pollBridge();
 
         await runFirstPoll(m.startDmailPollLoop);
 
-        expect(m.ctx.emailBridge.sendEmail).not.toHaveBeenCalled();
+        expect(keymaster.listDmail).toHaveBeenCalledWith({ identity: 'name-service', tag: 'unread' });
     });
 
     it('forwards a reply to the bridged email address', async () => {
@@ -1744,7 +1744,7 @@ describe('dmail poll loop', () => {
         }));
         expect(keymaster.fileDmail).toHaveBeenCalledWith('did:cid:d1', ['inbox'], { identity: 'name-service' });
         expect(keymaster.refreshNotices).toHaveBeenCalledWith({ identity: 'name-service' });
-        expect(keymaster.listDmail).toHaveBeenCalledWith({ identity: 'name-service' });
+        expect(keymaster.listDmail).toHaveBeenCalledWith({ identity: 'name-service', tag: 'unread' });
         expect(keymaster.setCurrentId).not.toHaveBeenCalled();
     });
 
@@ -1793,7 +1793,7 @@ describe('dmail poll loop', () => {
         expect(senders).toContain('Unknown');
     });
 
-    it('leaves a reply alone when no email mapping exists', async () => {
+    it('files a reply with no email mapping without sending it', async () => {
         const keymaster = pollKeymaster({
             'did:cid:d1': dmailItem({ message: { subject: 'Re: hi', body: 'b', to: [], cc: [], reference: 'did:cid:orig' } }),
         });
@@ -1803,6 +1803,24 @@ describe('dmail poll loop', () => {
         await runFirstPoll(m.startDmailPollLoop);
 
         expect(m.ctx.emailBridge.sendEmail).not.toHaveBeenCalled();
+        expect(keymaster.fileDmail).toHaveBeenCalledWith('did:cid:d1', ['inbox'], { identity: 'name-service' });
+    });
+
+    it('leaves a Dmail unread when sending its email fails', async () => {
+        const keymaster = pollKeymaster({
+            'did:cid:d1': dmailItem({ message: { subject: 'Re: hi', body: 'b', to: [], cc: [], reference: 'did:cid:orig' } }),
+        });
+        const m = mount({ keymaster });
+        m.ctx.emailBridge = pollBridge({
+            lookupEmailMapping: jest.fn<any>().mockResolvedValue({ emailAddress: 'bob@ext.test', recipientDid: 'did:cid:bob' }),
+            sendEmail: jest.fn<any>().mockRejectedValue(new Error('smtp down')),
+        });
+        const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        await runFirstPoll(m.startDmailPollLoop);
+
+        expect(keymaster.fileDmail).not.toHaveBeenCalled();
+        error.mockRestore();
     });
 
     it('composes a new email from the "[email to addr]" subject convention', async () => {
@@ -1843,7 +1861,7 @@ describe('dmail poll loop', () => {
         }));
     });
 
-    it('ignores a dmail addressed to the service whose subject does not match', async () => {
+    it('files a dmail addressed to the service whose subject does not match, without sending it', async () => {
         const keymaster = pollKeymaster({
             'did:cid:d1': dmailItem({
                 message: { subject: 'just a normal subject', body: 'b', to: ['did:cid:service'], cc: [] },
@@ -1855,6 +1873,7 @@ describe('dmail poll loop', () => {
         await runFirstPoll(m.startDmailPollLoop);
 
         expect(m.ctx.emailBridge.sendEmail).not.toHaveBeenCalled();
+        expect(keymaster.fileDmail).toHaveBeenCalledWith('did:cid:d1', ['inbox'], { identity: 'name-service' });
     });
 
     it('ignores a composed email when the service DID is not a recipient', async () => {

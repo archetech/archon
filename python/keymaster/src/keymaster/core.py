@@ -4966,6 +4966,12 @@ class Keymaster:
 
     async def list_dmail(self, options: dict[str, Any] | None = None) -> dict[str, Any]:
         identity = self._named_identity((options or {}).get("identity"))
+        # Only the Dmail whose tags in the wallet include this tag; the others
+        # are not read from the node.
+        # A tag given as None is refused, as the TypeScript port refuses null.
+        if options and "tag" in options and options["tag"] is None:
+            raise KeymasterError("Invalid parameter: tag")
+        tag = self._named_identity((options or {}).get("tag"), "tag")
         wallet = await self._load_stored_wallet()
         id_info = await self.fetch_id_info(identity, wallet)
         dmail_map = id_info.get("dmail") or {}
@@ -4973,6 +4979,9 @@ class Keymaster:
         dmail_list: dict[str, Any] = {}
 
         for did, entry in dmail_map.items():
+            tags = entry.get("tags", []) if isinstance(entry, dict) else []
+            if tag is not None and tag not in tags:
+                continue
             try:
                 message = await self.get_dmail_message(did, None, identity)
                 if not message:
@@ -4985,7 +4994,7 @@ class Keymaster:
                     "message": message,
                     "to": [did_to_name.get(item, item) for item in message.get("to", [])],
                     "cc": [did_to_name.get(item, item) for item in message.get("cc", [])],
-                    "tags": entry.get("tags", []) if isinstance(entry, dict) else [],
+                    "tags": tags,
                     "sender": did_to_name.get(controller, controller),
                     "date": docs.get("didDocumentMetadata", {}).get("updated", ""),
                     "attachments": attachments,
