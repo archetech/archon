@@ -426,6 +426,7 @@ export default class Keymaster implements KeymasterInterface {
             loadStoredWallet: () => this.loadStoredWallet(),
             cipher: this.cipher,
             mutateWallet: mutator => this.mutateWallet(mutator),
+            deriveNostrKeyPair: account => this.deriveNostrKeyPair(account),
         });
     }
 
@@ -1728,6 +1729,15 @@ export default class Keymaster implements KeymasterInterface {
         }
 
         return idInfo;
+    }
+
+    // An identity's Nostr key, at the NIP-06 path with the identity's account,
+    // so that it is never the key that signs the identity's DID operations.
+    private async deriveNostrKeyPair(account: number): Promise<EcdsaJwkPair> {
+        const wallet = await this.loadStoredWallet();
+        const hdkey = await this.getHDKeyFromCacheOrMnemonic(wallet);
+        const nostrkey = hdkey.derive(`m/44'/1237'/${account}'/0/0`);
+        return this.cipher.generateJwk(nostrkey.privateKey!);
     }
 
     async hdKeyPair(): Promise<EcdsaJwkPair> {

@@ -423,10 +423,13 @@ describe('exportNsec', () => {
         expect(nsec.startsWith('nsec1')).toBe(true);
     });
 
-    it('should produce consistent nsec for the same ID', async () => {
+    it('should derive the same key each time for the same ID', async () => {
         await keymaster.createId('Bob');
 
+        await keymaster.addNostr();
         const nsec1 = await keymaster.exportNsec();
+        await keymaster.removeNostr();
+        await keymaster.addNostr();
         const nsec2 = await keymaster.exportNsec();
 
         expect(nsec1).toBe(nsec2);
@@ -434,20 +437,49 @@ describe('exportNsec', () => {
 
     it('should produce different nsec for different IDs', async () => {
         await keymaster.createId('Alice');
+        await keymaster.addNostr();
         const nsecAlice = await keymaster.exportNsec();
 
         await keymaster.createId('Bob');
+        await keymaster.addNostr();
         const nsecBob = await keymaster.exportNsec();
 
         expect(nsecAlice).not.toBe(nsecBob);
     });
 
-    it('should work without addNostr being called first', async () => {
+    it('should not be the identity\'s signing key', async () => {
         await keymaster.createId('Bob');
+        await keymaster.addNostr();
 
         const nsec = await keymaster.exportNsec();
+        const signing = await keymaster.fetchKeyPair();
 
-        expect(nsec.startsWith('nsec1')).toBe(true);
+        expect(nsec).not.toBe(cipher.jwkToNsec(signing!.privateJwk));
+    });
+
+    it('should throw when the ID has no Nostr key', async () => {
+        await keymaster.createId('Bob');
+
+        await expect(keymaster.exportNsec()).rejects.toThrow('Invalid parameter: no Nostr key');
+
+        await keymaster.addNostr();
+        await keymaster.removeNostr();
+
+        await expect(keymaster.exportNsec()).rejects.toThrow('Invalid parameter: no Nostr key');
+    });
+
+    it('should derive the NIP-06 key of the recovery phrase', async () => {
+        const vectors = JSON.parse(readFileSync('tests/fixtures/nostr-key-vectors.json', 'utf8')).vectors;
+
+        for (const vector of vectors) {
+            await keymaster.newWallet(vector.mnemonic, true);
+            await keymaster.createId('Bob');
+
+            const nostr = await keymaster.addNostr();
+
+            expect(await keymaster.exportNsec()).toBe(vector.nsec);
+            expect(nostr.pubkey).toBe(vector.pubkey);
+        }
     });
 
     it('should throw for unknown ID name', async () => {

@@ -8,8 +8,8 @@ export default async function nostr({ keymaster, newKeymaster, log }: Book) {
     const bobsWallet = await newKeymaster();
     const bob = await bobsWallet.createId('Bob');
 
-    // Each derives a Nostr key from its identity's key and publishes the
-    // public half on its DID.
+    // Each derives a Nostr key from its recovery phrase, apart from its
+    // identity's signing key, and publishes the public half on its DID.
     const alicesKeys = await keymaster.addNostr();
     const bobsKeys = await bobsWallet.addNostr();
     log('Alice on Nostr:', alicesKeys.npub);

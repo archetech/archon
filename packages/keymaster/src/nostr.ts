@@ -18,6 +18,7 @@ export interface NostrInternals {
     loadStoredWallet: () => Promise<WalletFile>;
     readonly cipher: Cipher;
     mutateWallet(mutator: (wallet: WalletFile) => void | Promise<void>): Promise<void>;
+    deriveNostrKeyPair(account: number): Promise<EcdsaJwkPair>;
 }
 
 export class Nostr {
@@ -56,14 +57,13 @@ export class Nostr {
         return keypair;
     }
 
+    // The Nostr key is derived apart from the identity's signing key, so that
+    // exporting it to a Nostr client gives that client no control of the DID.
     async addNostr(name?: string): Promise<NostrKeys> {
-        const keypair = await this.keymaster.fetchKeyPair(name);
-        if (!keypair) {
-            throw new InvalidParameterError('id');
-        }
+        const id = await this.keymaster.fetchIdInfo(name);
+        const keypair = await this.internals.deriveNostrKeyPair(id.account);
         const nostr = this.internals.cipher.jwkToNostr(keypair.publicJwk);
         const nsec = this.internals.cipher.jwkToNsec(keypair.privateJwk);
-        const id = await this.keymaster.fetchIdInfo(name);
         await this.keymaster.mergeData(id.did, { nostr });
         await this.storeNostrNsec(nsec, name);
         return nostr;
@@ -104,12 +104,9 @@ export class Nostr {
             return id.nostr.nsec;
         }
 
-        const keypair = await this.keymaster.fetchKeyPair(name);
-        if (!keypair) {
-            throw new InvalidParameterError('id');
-        }
-
-        return this.internals.cipher.jwkToNsec(keypair.privateJwk);
+        // Without a Nostr key there is nothing to export: the identity's own
+        // key would give whoever holds it control of the DID.
+        throw new InvalidParameterError('no Nostr key');
     }
 
     private async conversationKey(peer: string, name?: string): Promise<Uint8Array> {

@@ -64,6 +64,40 @@ def test_add_nostr_supports_named_ids_and_produces_distinct_keys(testbed):
     assert run(testbed.keymaster.resolve_did("Alice"))["didDocumentData"]["nostr"] == alice_nostr
 
 
+def test_nostr_key_is_not_the_signing_key_and_is_required_for_export(testbed):
+    run(testbed.keymaster.create_id("Bob"))
+
+    with pytest.raises(KeymasterError, match="Invalid parameter: no Nostr key"):
+        run(testbed.keymaster.export_nsec())
+
+    run(testbed.keymaster.add_nostr())
+    nsec = run(testbed.keymaster.export_nsec())
+    signing = run(testbed.keymaster.fetch_key_pair())
+    assert nsec != jwk_to_nsec(signing["privateJwk"])
+
+    run(testbed.keymaster.remove_nostr())
+    run(testbed.keymaster.add_nostr())
+    assert run(testbed.keymaster.export_nsec()) == nsec
+
+    run(testbed.keymaster.remove_nostr())
+    with pytest.raises(KeymasterError, match="Invalid parameter: no Nostr key"):
+        run(testbed.keymaster.export_nsec())
+
+
+def test_nostr_key_is_the_nip06_key_of_the_recovery_phrase(testbed):
+    path = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "nostr-key-vectors.json"
+    vectors = json.loads(path.read_text())["vectors"]
+
+    for vector in vectors:
+        run(testbed.keymaster.new_wallet(vector["mnemonic"], True))
+        run(testbed.keymaster.create_id("Bob"))
+
+        nostr = run(testbed.keymaster.add_nostr())
+
+        assert run(testbed.keymaster.export_nsec()) == vector["nsec"]
+        assert nostr["pubkey"] == vector["pubkey"]
+
+
 def test_add_nostr_requires_existing_identity(testbed):
     with pytest.raises(KeymasterError, match="No current ID"):
         run(testbed.keymaster.add_nostr())
