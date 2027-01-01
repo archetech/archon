@@ -436,6 +436,7 @@ describe('mcp server tools', () => {
         }
         expect(withheldTools.sort()).toStrictEqual([
             'archon_backup_wallet_file',
+            'archon_pack_didcomm',
             'archon_show_mnemonic',
             'archon_show_wallet',
             'archon_sign_file',

@@ -59,7 +59,7 @@ It reads these settings:
 | `ARCHON_WALLET_TYPE` | `json` (the default) or `sqlite`. |
 | `ARCHON_PASSPHRASE` | The wallet's passphrase. Without it, only the tools that report on the node work, `archon_get_version` and `archon_get_status`. |
 | `ARCHON_DEFAULT_REGISTRY` | The registry new DIDs are created on. |
-| `ARCHON_MCP_READ_ONLY` | `true` leaves out every tool that changes anything, and the tools that reveal the wallet's recovery phrase, return the wallet or decrypt data. |
+| `ARCHON_MCP_READ_ONLY` | `true` leaves out every tool that changes something, signs as the user, or returns key material such as the recovery phrase or the wallet. |
 
 Each Keymaster CLI command is a tool, named `archon_` followed by the command with its hyphens changed to underscores: `archon_create_id`, `archon_resolve_did`, `archon_memeplex_publish`. A tool returns its result as JSON in a text block, and as `structuredContent` too when the result is an object. The server also serves assets as resources, by their DIDs.
 
@@ -73,7 +73,7 @@ These arguments are sent by the model. They keep a model from doing such a thing
 
 <!-- example: agents/mcp.ts -->
 
-The example starts the server with `npx --no`, which runs the copy installed with the book's code rather than fetching one. Read-only mode removes every tool that changes something, signs as the user, or returns key material, such as the recovery phrase or the wallet. It keeps the tools that read what the wallet's identities can read, including mail, vault items, credentials and decrypted messages, since reading is what such an agent is usually for. No tool returns a Lightning wallet's admin key. Whatever a tool returns goes into the model's context, which the host may keep, so an agent that never needs a tool should be denied it in the host's settings. The operator backs up the agent's recovery phrase with the CLI (`show-mnemonic`), not through the agent.
+The example starts the server with `npx --no`, which runs the copy installed with the book's code rather than fetching one. Read-only mode removes every tool that changes something, signs as the user, or returns key material, such as the recovery phrase or the wallet. It keeps the tools that read what the wallet's identities can read, including mail, vault items, credentials and decrypted messages, since reading is what such an agent is usually for. `archon_add_lightning` does not return the new Lightning wallet's admin key, which can spend from it; outside read-only mode, `archon_show_wallet` still returns the whole wallet, that key included. Whatever a tool returns goes into the model's context, which the host may keep, so an agent that never needs a tool should be denied it in the host's settings. The operator backs up the agent's recovery phrase with the CLI (`show-mnemonic`), not through the agent.
 
 ## What an agent should not do
 
