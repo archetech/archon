@@ -98,3 +98,12 @@ test('expired authorization codes and access tokens are rejected and removed', a
     const removed = await request(app).get('/oauth/userinfo').set('Authorization', `Bearer ${token.body.access_token}`).expect(401);
     expect(removed.body.error).toBe('invalid_token');
 });
+
+describe('the configured client', () => {
+    it('refuses a redirect address that is not http or https', async () => {
+        process.env.ARCHON_HERALD_OAUTH_REDIRECT_URIS = 'http://localhost:3001/callback, javascript:alert(1)';
+        jest.resetModules();
+        await expect(import('../../services/herald/server/src/oauth/index.ts'))
+            .rejects.toThrow('ARCHON_HERALD_OAUTH_REDIRECT_URIS: not an http or https address: javascript:alert(1)');
+    });
+});

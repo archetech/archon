@@ -128,6 +128,20 @@ interface AccessToken {
     expires_at: number;
 }
 
+// A redirect URI is navigated to by the consent page, so it must be a web
+// address: a javascript: URI would run on Herald's origin.
+function isHttpUrl(value: unknown): boolean {
+    if (typeof value !== 'string') {
+        return false;
+    }
+    try {
+        const { protocol } = new URL(value);
+        return protocol === 'http:' || protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
+
 // One client the operator can configure, so that it survives a restart. No
 // client is registered unless its ID, secret and redirect addresses are all set.
 function configuredClient(): OAuthClient | null {
@@ -137,6 +151,10 @@ function configuredClient(): OAuthClient | null {
         .split(',').map(uri => uri.trim()).filter(Boolean);
     if (!client_id || !client_secret || redirect_uris.length === 0) {
         return null;
+    }
+    const bad = redirect_uris.find(uri => !isHttpUrl(uri));
+    if (bad) {
+        throw new Error(`ARCHON_HERALD_OAUTH_REDIRECT_URIS: not an http or https address: ${bad}`);
     }
     return {
         client_id,
@@ -771,20 +789,6 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
      * POST /oauth/clients (admin only - for future)
      * Register a new OAuth client
      */
-    // A redirect URI is navigated to by the consent page, so it must be a web
-    // address: a javascript: URI would run on Herald's origin.
-    function isHttpUrl(value: unknown): boolean {
-        if (typeof value !== 'string') {
-            return false;
-        }
-        try {
-            const { protocol } = new URL(value);
-            return protocol === 'http:' || protocol === 'https:';
-        } catch {
-            return false;
-        }
-    }
-
     router.post('/clients', (req: Request, res: Response) => {
         if (!requireAdminKey(req, res)) {
             return;
