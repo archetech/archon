@@ -14,7 +14,7 @@ A dmail is a vault (chapter 7) whose members are its recipients and which holds 
 - `addDmailAttachment(did, name, bytes)`, `removeDmailAttachment(did, name)`, `listDmailAttachments(did)` and `getDmailAttachment(did, name)` manage attachments. The name `dmail` is reserved for the message.
 - `updateDmail(did, message)` replaces the message, and adds any new recipients. A dmail is a vault the sender controls, so the sender can still change it after sending it; a recipient reads its latest version.
 - `sendDmail(did)` creates a notice for the recipients and files the dmail as `sent`.
-- `listDmail()` returns every dmail filed in the current identity's wallet, each with its message, sender, date, tags and attachments. `getDmailMessage(did)` reads one message.
+- `listDmail()` returns every dmail filed in the current identity's wallet, each with its message, sender, date, tags and attachments. The sender is the identity that created the dmail, and only while that identity has controlled every version of it: the owner of an asset can transfer it to any identity without that identity's consent, so the current controller need not have written it. A dmail whose controller has ever been anyone other than its creator is not listed. `getDmailMessage(did)` reads one message.
 - `fileDmail(did, tags)` replaces the dmail's tags in the wallet; Keymaster uses `draft`, `sent`, `inbox`, `unread`, `archived` and `deleted`, and an app can add its own. `removeDmail(did)` takes it out of the wallet and leaves the vault on the node.
 
 ### Notices
@@ -28,7 +28,7 @@ A notice reaches the recipient only if the recipient's node has it. A notice on 
 ### What stays private
 
 - The subject, body, attachments, and the list of recipients are encrypted to the vault's key, which only the sender and the recipients hold. Every recipient sees every other recipient, `cc` included; there is no blind copy.
-- What is public: the dmail's DID and its controller, which is the sender; when each version was made; how many identities hold the key; the notice, which names the recipients and the dmail. So anyone who can read the node can see who wrote to whom, and when.
+- What is public: the dmail's DID and its controller, which for a dmail `listDmail` shows is its sender; when each version was made; how many identities hold the key; the notice, which names the recipients and the dmail. So anyone who can read the node can see who wrote to whom, and when.
 
 <!-- example: messaging/dmail.ts -->
 

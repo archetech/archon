@@ -311,6 +311,25 @@ class _RootCache(NamedTuple):
     id: str | None
 
 
+
+def _sender_of(versions: list[dict[str, Any]]) -> str | None:
+    """A dmail's sender is whoever created its asset: the controller of its
+    first version. Its current controller is not, because an asset's owner can
+    transfer it to any identity without that identity's consent. Gatekeeper
+    accepts each update only when the previous version's controller signs it,
+    so when every version has the creator as its controller, the creator wrote
+    every version. A dmail whose controller has ever been anyone else is from
+    no one."""
+    if not versions:
+        return None
+    creator = (versions[0].get("didDocument") or {}).get("controller")
+    if not isinstance(creator, str) or creator == "":
+        return None
+    if all((version.get("didDocument") or {}).get("controller") == creator for version in versions):
+        return creator
+    return None
+
+
 class Keymaster:
     def __init__(
         self,
@@ -4978,17 +4997,24 @@ class Keymaster:
         did_to_name = self.build_did_name_map(wallet)
         dmail_list: dict[str, Any] = {}
 
-        for did, entry in dmail_map.items():
-            tags = entry.get("tags", []) if isinstance(entry, dict) else []
-            if tag is not None and tag not in tags:
+        selected = [
+            (did, entry.get("tags", []) if isinstance(entry, dict) else [])
+            for did, entry in dmail_map.items()
+        ]
+        selected = [(did, tags) for did, tags in selected if tag is None or tag in tags]
+        histories = await self.gatekeeper.resolve_versions([did for did, _ in selected]) if selected else []
+
+        for index, (did, tags) in enumerate(selected):
+            versions = histories[index] if index < len(histories) else []
+            controller = _sender_of(versions)
+            if controller is None:
                 continue
             try:
                 message = await self.get_dmail_message(did, None, identity)
                 if not message:
                     continue
 
-                docs = await self.resolve_did(did)
-                controller = docs.get("didDocument", {}).get("controller") or ""
+                docs = versions[-1]
                 attachments = await self.list_dmail_attachments(did, None, identity)
                 dmail_list[did] = {
                     "message": message,

@@ -228,6 +228,9 @@ class FakeGatekeeper:
         self._record(did)
         return True
 
+    async def resolve_versions(self, dids: list[str]) -> list[list[dict[str, Any]]]:
+        return [deepcopy(self.history.get(did, [])) for did in dids]
+
     async def list_controlled_assets(
         self, controller: str, after: str | None = None, limit: int | None = None,
     ) -> dict[str, Any]:
