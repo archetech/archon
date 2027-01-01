@@ -242,7 +242,7 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
 @media (min-width: 64rem) {
     main:has(article.post.long) { max-width: 46rem; }
     .post.long .markdown.article, .post.long .presentation { font-size: 1.125rem; }
-    .post.long .markdown.article :is(.katex-display, pre, table, p.embed:has(> .viewable)):not(.card *) {
+    .post.long :is(.markdown.article, .presentation > .markdown) :is(.katex-display, pre, table, p.embed:has(> .viewable)):not(.card *) {
         box-sizing: border-box; width: max-content; min-width: 100%; max-width: min(var(--wide), 100vw - 4rem);
         margin-left: 50%; transform: translateX(-50%);
         /* The article's own ground, where one reaches past it. */
