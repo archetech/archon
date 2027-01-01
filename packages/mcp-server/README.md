@@ -38,7 +38,7 @@ Example MCP client config:
 | `ARCHON_WALLET_PATH` | `~/.archon/wallet.json` (`wallet.db` for sqlite), or `./wallet.json` if one is already there | Wallet file path. The default is the same one the CLI uses, so both see one identity |
 | `ARCHON_PASSPHRASE` | unset | Required for wallet-backed tools; node health tools work without it |
 | `ARCHON_DEFAULT_REGISTRY` | Keymaster default | Default registry for new DIDs |
-| `ARCHON_MCP_READ_ONLY` | `false` | Set to `true` to omit mutating tools from `tools/list` |
+| `ARCHON_MCP_READ_ONLY` | `false` | Set to `true` to omit mutating tools, and the tools that reveal the wallet's secrets or decrypt data, from `tools/list` |
 | `ARCHON_MCP_INLINE_LIMIT` | `16384` | Bytes at or below which `archon_get_asset_file` inlines a file rather than linking it |
 
 ## Tools
@@ -75,7 +75,7 @@ Use `archon_create_grant` with `{ "request": "did:cid:…" }` to let a client ap
 
 Use `archon_memeplex_publish` to publish a Memeplex post, paper, reply, rating, tag, feed or collection as the current identity: with `{ "object": { "kind": "post", "text": "…" }, "registry": "BTC:mainnet" }` under its own key, as the author, or with `"grant": "did:cid:…"` for a user who granted it. A user grants it by opening, in a wallet, the link that `archon_memeplex_request_grant` returns. A reply, rating or tag names a `target`; Keymaster adds the target's latest version as `targetVersion` when none is given. `body` is the Markdown text of a post or paper, or the JSON document of a feed or collection, which is stored on the node; a paper's `pdf` and `source`, as base64, are stored too. Keymaster refuses an object that is not valid, a registry Memeplex does not permit, and a grant that is not to the current identity, is revoked, is not anchored or does not allow the kind. `archon_memeplex_edit`, `archon_memeplex_hand_over` and `archon_memeplex_withdraw` (with `"confirm": true`) act on an object the current identity holds. Each of these tools except `archon_memeplex_status` takes `identity`, the name or DID of another identity of the wallet to act as, which leaves the current identity unchanged. `archon_memeplex_continue` continues a publication the current identity does not hold: it creates a new object, under `grant` or the current identity's own key as the author, that continues the object given at its latest version or at `versionId`, with `changes` applied; it continues the object it is given, so pass the publication's `head`, which `archon_memeplex_status` reports. Whether an object counts is the verifier's to say: `archon_memeplex_status` returns what the node's Memeplex indexer reports, or `null` until the indexer has an attributed version of the object.
 
-Set `ARCHON_MCP_READ_ONLY=true` to omit mutating tools from the advertised MCP tool list.
+Set `ARCHON_MCP_READ_ONLY=true` to omit mutating tools from the advertised MCP tool list. It also omits the tools that return the wallet's secrets or decrypt data for the caller: `archon_show_mnemonic`, `archon_show_wallet`, `archon_backup_wallet_file`, `archon_decrypt_did` and `archon_decrypt_json`. Back up the recovery phrase with the CLI (`show-mnemonic`) or a wallet instead.
 
 ### Structured inputs
 

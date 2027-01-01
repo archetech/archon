@@ -4500,7 +4500,7 @@ It reads these settings:
 | `ARCHON_WALLET_TYPE` | `json` (the default) or `sqlite`. |
 | `ARCHON_PASSPHRASE` | The wallet's passphrase. Without it, only the tools that report on the node work, `archon_get_version` and `archon_get_status`. |
 | `ARCHON_DEFAULT_REGISTRY` | The registry new DIDs are created on. |
-| `ARCHON_MCP_READ_ONLY` | `true` leaves out every tool that changes anything. |
+| `ARCHON_MCP_READ_ONLY` | `true` leaves out every tool that changes anything, and the tools that reveal the wallet's recovery phrase, return the wallet or decrypt data. |
 
 Each Keymaster CLI command is a tool, named `archon_` followed by the command with its hyphens changed to underscores: `archon_create_id`, `archon_resolve_did`, `archon_memeplex_publish`. A tool returns its result as JSON in a text block, and as `structuredContent` too when the result is an object. The server also serves assets as resources, by their DIDs.
 
@@ -4561,7 +4561,8 @@ export default async function mcp({ stack, log }: Book) {
 
     try {
         const agent = await start(false);
-        log('Offers:', await offers(agent, ['archon_create_id', 'archon_resolve_id', 'archon_remove_id']));
+        const shown = ['archon_create_id', 'archon_resolve_id', 'archon_remove_id', 'archon_show_mnemonic'];
+        log('Offers:', await offers(agent, shown));
 
         const did = await call(agent, 'archon_create_id', { name: 'Research agent' });
         log('Created:', did);
@@ -4572,9 +4573,10 @@ export default async function mcp({ stack, log }: Book) {
         log('Removing without confirm:', await call(agent, 'archon_remove_id', { name: 'Research agent' }));
         await agent.close();
 
-        // Read-only, the server offers no tool that changes anything.
+        // Read-only, the server offers no tool that changes anything, and none
+        // that reveals the wallet's recovery phrase or decrypts data.
         const reader = await start(true);
-        log('Read-only offers:', await offers(reader, ['archon_create_id', 'archon_resolve_id', 'archon_remove_id']));
+        log('Read-only offers:', await offers(reader, shown));
         const document = await call(reader, 'archon_resolve_id');
         log('Resolved its own DID:', document.didDocument.id === did);
     }
@@ -4593,7 +4595,8 @@ Output:
 Offers: {
   "archon_create_id": true,
   "archon_resolve_id": true,
-  "archon_remove_id": true
+  "archon_remove_id": true,
+  "archon_show_mnemonic": true
 }
 Created: did:cid:…1
 Identities: [
@@ -4603,12 +4606,13 @@ Removing without confirm: refused: MCP error -32602: Input validation error: Inv
 Read-only offers: {
   "archon_create_id": false,
   "archon_resolve_id": true,
-  "archon_remove_id": false
+  "archon_remove_id": false,
+  "archon_show_mnemonic": false
 }
 Resolved its own DID: true
 ```
 
-The example starts the server with `npx --no`, which runs the copy installed with the book's code rather than fetching one. Read-only mode removes the tools that change anything, but not those that only read, and some of those read secrets: `archon_show_mnemonic`, `archon_show_wallet`, `archon_backup_wallet_file`, `archon_decrypt_did` and `archon_decrypt_json` are still offered. Whatever a tool returns goes into the model's context, which the host may keep. An agent that never needs them should be denied them in the host's settings.
+The example starts the server with `npx --no`, which runs the copy installed with the book's code rather than fetching one. Read-only mode removes the tools that change anything, and also the tools that read secrets: `archon_show_mnemonic`, `archon_show_wallet`, `archon_backup_wallet_file`, `archon_decrypt_did` and `archon_decrypt_json`. Whatever a tool returns goes into the model's context, which the host may keep, so outside read-only mode an agent that never needs them should be denied them in the host's settings. The operator backs up the agent's recovery phrase with the CLI (`show-mnemonic`), not through the agent.
 
 ## What an agent should not do
 
@@ -7702,5 +7706,5 @@ Match: false | Responder: none
 
 ### Agents
 
-- **Keep secrets out of an agent's reach.** An agent has its own identity and wallet, holds no user's keys, pays only from what its user is willing to let it spend, and has each payment and each tool that reveals a secret approved by its host. `ARCHON_MCP_READ_ONLY` leaves out the tools that change things, not the ones that read secrets (chapter 11).
+- **Keep secrets out of an agent's reach.** An agent has its own identity and wallet, holds no user's keys, pays only from what its user is willing to let it spend, and has each payment and each tool that reveals a secret approved by its host. `ARCHON_MCP_READ_ONLY` leaves out the tools that change things and the ones that reveal the wallet's secrets or decrypt data (chapter 11).
 
