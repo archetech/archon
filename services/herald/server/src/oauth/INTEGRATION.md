@@ -14,17 +14,12 @@ import { createOAuthRoutes } from './oauth/index.js';
 
 ### 2. Create helper function to get member by DID
 
+`db` is Herald's database (`DatabaseInterface`: JSON, SQLite or Redis).
+
 ```typescript
 async function getMemberByDID(did: string): Promise<any> {
-    const currentDb = db.loadDb();
-    if (currentDb.users && currentDb.users[did]) {
-        return {
-            ...currentDb.users[did],
-            did,
-            handle: currentDb.users[did].name
-        };
-    }
-    return null;
+    const user = await db.getUser(did);
+    return user ? { ...user, did, handle: user.name } : null;
 }
 ```
 
@@ -33,8 +28,9 @@ async function getMemberByDID(did: string): Promise<any> {
 After setting up other routes (after the CORS setup), add:
 
 ```typescript
-// OAuth routes
-const oauthRouter = createOAuthRoutes(keymaster, getMemberByDID);
+// OAuth routes. The third argument stores the clients registered through
+// POST /oauth/clients; Herald's database does, so they survive a restart.
+const oauthRouter = createOAuthRoutes(() => keymaster, getMemberByDID, db);
 app.use('/oauth', oauthRouter);
 
 // OIDC discovery (must be at root)
