@@ -18,7 +18,7 @@ The examples were checked against Archon 0.17.0.
 - [10. Publishing](publishing.md): Memeplex objects, grants, kinds and reading them back.
 - [11. Agents](agents.md): an AI agent's own identity, the MCP server and what an agent should not do.
 - [12. Running it in production](production.md): nodes, Drawbridge, Compose profiles, backups, monitoring and upgrades.
-- [13. Worked examples](worked-examples.md): a credential-gated community, a paid API and a publishing site.
+- [13. Worked examples](worked-examples.md): ten complete apps, among them a credential-gated community, a paid API, a publishing site, a notary and an exchange with an age check, and signing in to an existing app through Herald.
 - [14. Security](security.md): what anyone can do on a node, and what an app must get right.
 
 ## Optional

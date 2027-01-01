@@ -4,6 +4,7 @@ Bob signs in: true member: false
 Alice reads: Seed swap on Saturday at ten.
 Bob reads: refused (members only)
 Bob reads the vault directly: refused (No access to vault)
+A stranger submits her answer: not an answer to a challenge of this community
 The same answer again: not an answer to a challenge of this community
 Alice received: [
   "Seed swap"

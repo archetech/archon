@@ -27,15 +27,19 @@ class Community:
         self.schema = schema
         self.members = members
         self.vault_did = vault_did
-        # Challenges not answered yet, each with when it expires; the expired
-        # ones are dropped whenever a challenge is added.
-        self.asked: dict[str, float] = {}
+        # Challenges not answered yet, each with when it expires and the
+        # secret given to whoever asked for it; the expired ones are dropped
+        # whenever a challenge is added.
+        self.asked: dict[str, dict[str, Any]] = {}
         # Who each session token belongs to, until it expires. A request
         # carries only the token; the community looks up who it is.
         self.sessions: dict[str, dict[str, Any]] = {}
         # The credential issued to each member, which ending the membership
         # revokes.
         self.credentials: dict[str, str] = {}
+        # Members whose expulsion is unfinished. Until it succeeds, a removed
+        # member may still read what is shared, so sharing waits for it.
+        self.leaving: set[str] = set()
         # Admitting, sharing and expelling take turns: each reads the vault
         # and writes a new version of it, and one must not write over
         # another's.
@@ -61,45 +65,58 @@ class Community:
             return await work()
 
     # Admits a user: issues them a membership credential, which their wallet
-    # accepts, adds them to the list and lets them read the vault.
+    # accepts, adds them to the list and lets them read the vault. Each step
+    # checks that the node accepted it. After a failure, calling admit again
+    # continues from where it stopped, with the same credential.
     async def admit(self, user: str) -> str:
         async def work() -> str:
+            if user in self.leaving:
+                raise ValueError("an expulsion is unfinished: call expel again first")
             # One credential per member, so revoking it ends the membership.
-            if await self.keymaster.test_group(self.members, user):
-                raise ValueError("already a member")
-            credential = await self.keymaster.issue_credential(
-                await self.keymaster.bind_credential(user, {"schema": self.schema, "claims": {"member": self.name}, "identity": self.name}),
-                {"controller": self.name},
-            )
-            await self.keymaster.add_group_member(self.members, user)
-            await self.keymaster.add_vault_member(self.vault_did, user, self.name)
-            self.credentials[user] = credential
+            credential = self.credentials.get(user)
+            if not credential:
+                credential = await self.keymaster.issue_credential(
+                    await self.keymaster.bind_credential(user, {"schema": self.schema, "claims": {"member": self.name}, "identity": self.name}),
+                    {"controller": self.name},
+                )
+                self.credentials[user] = credential
+            if not await self.keymaster.add_group_member(self.members, user):
+                raise RuntimeError("could not add them to the list")
+            if not await self.keymaster.add_vault_member(self.vault_did, user, self.name):
+                raise RuntimeError("could not add them to the vault")
             return credential
         return await self.in_turn(work)
 
     # A challenge that asks for the community's membership credential. A
-    # wallet answers it with or without one.
-    async def challenge(self) -> str:
+    # wallet answers it with or without one. It comes with a secret for
+    # whoever asked for it, which a web app keeps in the browser as a cookie:
+    # the response is an asset on the node, so anyone can read its DID, and
+    # only the secret shows that the one signing in is the one who asked.
+    async def challenge(self) -> dict[str, str]:
         expires = datetime.now(timezone.utc) + timedelta(hours=1)
         challenge = await self.keymaster.create_challenge(
             {"credentials": [{"schema": self.schema, "issuers": [self.did]}]},
             {"controller": self.name, "validUntil": expires.isoformat().replace("+00:00", "Z")},
         )
         now = time.time()
-        for pending, until in list(self.asked.items()):
-            if until <= now:
+        for pending, asked in list(self.asked.items()):
+            if asked["expires"] <= now:
                 del self.asked[pending]
-        self.asked[challenge] = expires.timestamp()
-        return challenge
+        secret = secrets.token_urlsafe(32)
+        self.asked[challenge] = {"expires": expires.timestamp(), "secret": secret}
+        return {"challenge": challenge, "secret": secret}
 
-    # Signs in whoever answered a challenge of the community's, once, and
-    # returns a session token for them. A member is someone who presented
-    # the credential and is still on the list; reads check the list again.
-    async def sign_in(self, response: str) -> dict[str, Any]:
+    # Signs in whoever answered a challenge of the community's, once, if the
+    # request carries the secret given with it, and returns a session token
+    # for them. A member is someone who presented the credential and is
+    # still on the list; reads check the list again.
+    async def sign_in(self, response: str, secret: str) -> dict[str, Any]:
         verified = await self.keymaster.verify_response(response, {"identity": self.name, "retries": 10})
         responder = verified.get("responder")
-        if not responder or self.asked.pop(verified["challenge"], 0) <= time.time():
+        pending = self.asked.get(verified["challenge"])
+        if not responder or not pending or pending["expires"] <= time.time() or not secrets.compare_digest(pending["secret"], secret):
             raise ValueError("not an answer to a challenge of this community")
+        del self.asked[verified["challenge"]]
         member = bool(verified["match"]) and await self.keymaster.test_group(self.members, responder)
         now = time.time()
         for token, session in list(self.sessions.items()):
@@ -110,7 +127,12 @@ class Community:
         return {"token": token, "did": responder, "member": member}
 
     async def share(self, name: str, text: str) -> None:
-        await self.in_turn(lambda: self.keymaster.add_vault_item(self.vault_did, name, text.encode(), self.name))
+        async def work() -> None:
+            if self.leaving:
+                raise ValueError("an expulsion is unfinished: call expel again first")
+            if not await self.keymaster.add_vault_item(self.vault_did, name, text.encode(), self.name):
+                raise RuntimeError("could not share it")
+        await self.in_turn(work)
 
     # What a signed-in user may read. The community checks the list at each
     # read, so ending a membership also ends the sessions already signed in;
@@ -122,26 +144,39 @@ class Community:
         item = await self.keymaster.get_vault_item(self.vault_did, name, None, self.name)
         return item.decode() if item else "no such item"
 
-    # Sends a dmail to every member on the list.
+    # Sends a dmail to every member on the list. It reads the list in turn,
+    # so it does not send to someone being expelled.
     async def announce(self, subject: str, body: str) -> None:
-        members = (await self.keymaster.get_group(self.members))["members"]
-        dmail = await self.keymaster.create_dmail({"to": members, "subject": subject, "body": body}, {"controller": self.name})
-        await self.keymaster.send_dmail(dmail, {"identity": self.name})
+        async def work() -> None:
+            members = (await self.keymaster.get_group(self.members))["members"]
+            to = [member for member in members if member not in self.leaving]
+            dmail = await self.keymaster.create_dmail({"to": to, "subject": subject, "body": body}, {"controller": self.name})
+            await self.keymaster.send_dmail(dmail, {"identity": self.name})
+        await self.in_turn(work)
 
     # Ends a membership. The community removes the member from the vault and
     # gives the vault a new key, which the member does not get, so they
     # cannot read what is shared afterwards. Then it takes them off the list
-    # and revokes their credential.
+    # and revokes their credential. Each step checks that the node accepted
+    # it; after a failure the expulsion is unfinished, sharing refuses, and
+    # calling expel again repeats the steps, which are safe to repeat. The
+    # credential is forgotten last, so a retry can still revoke it.
     async def expel(self, user: str) -> None:
         async def work() -> None:
             credential = self.credentials.get(user)
             if not credential:
                 raise ValueError("not a member")
-            await self.keymaster.remove_vault_member(self.vault_did, user)
-            await self.keymaster.rotate_vault_key(self.vault_did)
-            await self.keymaster.remove_group_member(self.members, user)
-            await self.keymaster.revoke_credential(credential)
+            self.leaving.add(user)
+            if not await self.keymaster.remove_vault_member(self.vault_did, user):
+                raise RuntimeError("could not remove them from the vault")
+            if not await self.keymaster.rotate_vault_key(self.vault_did):
+                raise RuntimeError("could not rotate the vault key")
+            if not await self.keymaster.remove_group_member(self.members, user):
+                raise RuntimeError("could not take them off the list")
+            if not await self.keymaster.revoke_credential(credential):
+                raise RuntimeError("could not revoke the credential")
             del self.credentials[user]
+            self.leaving.discard(user)
         await self.in_turn(work)
 
 
@@ -169,7 +204,8 @@ async def community(book: Book) -> None:
 
     # Each signs in by answering a challenge from their own wallet.
     async def sign_in(wallet: Keymaster) -> dict[str, Any]:
-        return await club.sign_in(await wallet.create_response(await club.challenge()))
+        asked = await club.challenge()
+        return await club.sign_in(await wallet.create_response(asked["challenge"]), asked["secret"])
 
     alice_in = await sign_in(alices_wallet)
     bob_in = await sign_in(bobs_wallet)
@@ -188,15 +224,22 @@ async def community(book: Book) -> None:
     # Bob cannot get round the app by reading the vault from the node either.
     log("Bob reads the vault directly:", await refused(bobs_wallet.get_vault_item(club.vault_did, "schedule.txt")))
 
-    # An answer is used once.
-    response = await alices_wallet.create_response(await club.challenge())
-    await club.sign_in(response)
-    try:
-        await club.sign_in(response)
-        again = "signed in"
-    except Exception as error:
-        again = str(error)
-    log("The same answer again:", again)
+    # An answer is used once, and only with the secret given to whoever
+    # asked for the challenge. Its DID is public on the node, so a stranger
+    # who finds it can submit it, but not the secret.
+    asked = await club.challenge()
+    response = await alices_wallet.create_response(asked["challenge"])
+
+    async def attempt(secret: str) -> str:
+        try:
+            await club.sign_in(response, secret)
+            return "signed in"
+        except Exception as error:
+            return str(error)
+
+    log("A stranger submits her answer:", await attempt("guessed"))
+    await club.sign_in(response, asked["secret"])
+    log("The same answer again:", await attempt(asked["secret"]))
 
     # Announcements go to the members by dmail.
     await club.announce("Seed swap", "Bring your spare seeds on Saturday.")

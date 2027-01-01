@@ -36,7 +36,10 @@ export interface Step {
     writtenBy: string;
     // The controller after this version: a transfer changes it.
     heldBy: string;
-    added?: Record;
+    // The records this version added after those already there.
+    added?: Record[];
+    // Whether this version changed or removed records written before it.
+    rewritten?: boolean;
 }
 
 // Reads an item's whole history from its DID alone, on the checker's own node.
@@ -50,7 +53,7 @@ export async function history(gatekeeper: GatekeeperInterface, did: string): Pro
 
     const [versions] = await gatekeeper.resolveVersions([did]);
     const steps: Step[] = [];
-    let seen = 0;
+    let before: Record[] = [];
     let previous: string | undefined;
 
     for (const version of versions) {
@@ -60,13 +63,18 @@ export async function history(gatekeeper: GatekeeperInterface, did: string): Pro
         }
         const records = (version.didDocumentData as Item | undefined)?.provenance?.records;
         const list = Array.isArray(records) ? records as Record[] : [];
+        // The records before this version must still be there, unchanged and
+        // in order, for what follows them to count as added.
+        const kept = before.length <= list.length && before.every((entry, i) => JSON.stringify(entry) === JSON.stringify(list[i]));
+        const added = kept ? list.slice(before.length) : [];
         steps.push({
             version: Number(version.didDocumentMetadata?.versionSequence),
             writtenBy: previous ?? heldBy,
             heldBy,
-            added: list.length > seen ? list[list.length - 1] : undefined,
+            ...(added.length > 0 && { added }),
+            ...(!kept && { rewritten: true }),
         });
-        seen = list.length;
+        before = list;
         previous = heldBy;
     }
 
@@ -99,9 +107,15 @@ export default async function provenance({ keymaster, newKeymaster, gatekeeper, 
         version: step.version,
         writtenBy: names.get(step.writtenBy),
         heldBy: names.get(step.heldBy),
-        ...(step.added && { added: step.added.step }),
+        ...(step.added && { added: step.added.map(entry => entry.step) }),
+        ...(step.rewritten && { rewritten: true }),
     }));
     log('History:', show(await history(gatekeeper, jar)));
+
+    // A holder can rewrite the records before theirs, since each version
+    // replaces the whole list, but the history shows which version did.
+    await seller.mergeData(jar, { provenance: { item: 'Jar of honey, batch 17', records: [{ step: 'made', note: 'Harvested in June' }, { step: 'received' }] } });
+    log('After the seller drops the shipper\'s record:', show(await history(gatekeeper, jar))?.at(-1));
 
     // The seller sells it: the buyer holds it now, and can add records or
     // hand it on in turn. Nobody can add a step under someone else's name.

@@ -35,13 +35,18 @@ export class SharedFolder {
             if (this.unfinished) {
                 throw new Error('a removal is unfinished: call unshare again first');
             }
-            await this.keymaster.addVaultItem(this.did, name, bytes, this.owner);
+            if (!await this.keymaster.addVaultItem(this.did, name, bytes, this.owner)) {
+                throw new Error(`could not store ${name}`);
+            }
         });
     }
 
     share(member: string): Promise<void> {
         return this.inTurn(async () => {
-            await this.keymaster.addVaultMember(this.did, member, this.owner);
+            // False for a change the node did not accept, and for the owner.
+            if (!await this.keymaster.addVaultMember(this.did, member, this.owner)) {
+                throw new Error(`could not share with ${member}`);
+            }
         });
     }
 
