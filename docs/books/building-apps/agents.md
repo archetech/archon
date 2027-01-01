@@ -304,12 +304,12 @@ Read-only offers: {
 Resolved its own DID: true
 ```
 
-The example starts the server with `npx --no`, which runs the copy installed with the book's code rather than fetching one. Read-only mode removes the tools that change anything, and also the tools that read secrets: `archon_show_mnemonic`, `archon_show_wallet`, `archon_backup_wallet_file`, `archon_decrypt_did` and `archon_decrypt_json`. Whatever a tool returns goes into the model's context, which the host may keep, so outside read-only mode an agent that never needs them should be denied them in the host's settings. The operator backs up the agent's recovery phrase with the CLI (`show-mnemonic`), not through the agent.
+The example starts the server with `npx --no`, which runs the copy installed with the book's code rather than fetching one. Read-only mode removes every tool that changes something, signs as the user, or returns key material, such as the recovery phrase or the wallet. It keeps the tools that read what the wallet's identities can read, including mail, vault items, credentials and decrypted messages, since reading is what such an agent is usually for. No tool returns a Lightning wallet's admin key. Whatever a tool returns goes into the model's context, which the host may keep, so an agent that never needs a tool should be denied it in the host's settings. The operator backs up the agent's recovery phrase with the CLI (`show-mnemonic`), not through the agent.
 
 ## What an agent should not do
 
 - **Hold a user's keys.** Not the user's wallet file, passphrase or recovery phrase, and not a copy of the wallet in the agent's context. The user grants what the agent needs instead.
-- **Pay without a limit the user set.** The MCP server sets no budget: only `archon_cashu_pay_request` takes a `max`, and a zap pays whatever invoice the recipient's endpoint returns (chapter 9). Keep in the agent's Lightning and Cashu wallets only what the user is willing to let it spend, and have the host ask before each payment.
+- **Pay without a limit the user set.** The MCP server sets no budget: only `archon_cashu_pay_request` takes a `max`, and a zap pays for the amount asked, which the node's Lightning mediator checks against the invoice the recipient's endpoint returns (chapter 9), but sets no limit on that amount. Keep in the agent's Lightning and Cashu wallets only what the user is willing to let it spend, and have the host ask before each payment.
 - **Share a Keymaster service's current identity.** A Keymaster service has one current identity for everyone who uses it, and changing it and putting it back is not one step. An agent uses a wallet of its own, as the MCP server does, or names its identity in each call where the command takes one.
 
 ## Loading this book

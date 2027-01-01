@@ -24,7 +24,8 @@ const baseConfig: McpServerConfig = {
 
 const mutatingTools = ARCHON_MCP_TOOL_DEFINITIONS.filter(definition => definition.mutates).map(definition => definition.name);
 const revealingTools = ARCHON_MCP_TOOL_DEFINITIONS.filter(definition => definition.reveals).map(definition => definition.name);
-const readTools = ARCHON_MCP_TOOL_DEFINITIONS.filter(definition => !definition.mutates && !definition.reveals).map(definition => definition.name);
+const withheldTools = ARCHON_MCP_TOOL_DEFINITIONS.filter(definition => definition.revealsKeys || definition.signsAsUser).map(definition => definition.name);
+const readTools = ARCHON_MCP_TOOL_DEFINITIONS.filter(definition => !definition.mutates && !definition.revealsKeys && !definition.signsAsUser).map(definition => definition.name);
 const inlineFile = {
     name: 'hello.txt',
     mimeType: 'text/plain',
@@ -424,16 +425,34 @@ describe('mcp server tools', () => {
         expect(JSON.parse(toJsonResponse.content[0].text)).toBe('did:cid:credential');
     });
 
-    it('does not advertise mutating or secret-revealing tools in read-only mode', () => {
+    it('leaves out tools that change something, sign as the user or reveal keys in read-only mode', () => {
         const server = new FakeServer();
         const runtime = mockRuntime();
         registerArchonTools(server, runtime as any, { ...baseConfig, readOnly: true });
 
         expect([...server.tools.keys()].sort()).toStrictEqual(readTools.sort());
-        for (const tool of [...mutatingTools, ...revealingTools]) {
+        for (const tool of [...mutatingTools, ...withheldTools]) {
             expect(server.tools.has(tool)).toBe(false);
         }
+        expect(withheldTools.sort()).toStrictEqual([
+            'archon_backup_wallet_file',
+            'archon_show_mnemonic',
+            'archon_show_wallet',
+            'archon_sign_file',
+        ]);
+        for (const tool of ['archon_decrypt_did', 'archon_decrypt_json', 'archon_list_dmail', 'archon_get_vault_item']) {
+            expect(server.tools.has(tool)).toBe(true);
+        }
         expect(runtime.keymaster.createId).not.toHaveBeenCalled();
+    });
+
+    it('never returns the admin key of a Lightning wallet', async () => {
+        const server = new FakeServer();
+        const runtime = mockRuntime({ addLightning: jest.fn<any>().mockResolvedValue({ walletId: 'w1', adminKey: 'admin', invoiceKey: 'invoice' }) });
+        registerArchonTools(server, runtime as any, baseConfig);
+
+        const result = expectOk(await server.tools.get('archon_add_lightning')!.handler({}));
+        expect(result).toStrictEqual({ walletId: 'w1', invoiceKey: 'invoice' });
     });
 
     it('marks every tool that takes reveal: true and changes nothing as revealing', () => {
