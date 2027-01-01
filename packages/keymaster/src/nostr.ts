@@ -59,8 +59,13 @@ export class Nostr {
 
     // The Nostr key is derived apart from the identity's signing key, so that
     // exporting it to a Nostr client gives that client no control of the DID.
+    // An identity that already holds a Nostr key keeps it, so that adding again
+    // does not change its Nostr identity.
     async addNostr(name?: string): Promise<NostrKeys> {
         const id = await this.keymaster.fetchIdInfo(name);
+        if (typeof id.nostr?.nsec === 'string' && id.nostr.nsec) {
+            return this.internals.cipher.jwkToNostr(this.internals.cipher.nsecToJwk(id.nostr.nsec).publicJwk);
+        }
         const keypair = await this.internals.deriveNostrKeyPair(id.account);
         const nostr = this.internals.cipher.jwkToNostr(keypair.publicJwk);
         const nsec = this.internals.cipher.jwkToNsec(keypair.privateJwk);

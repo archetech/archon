@@ -21,6 +21,8 @@ import { bech32 } from 'bech32';
 // passing and proves nothing.
 import { schnorr } from '@noble/secp256k1';
 
+const NIP06_NSEC: string = JSON.parse(readFileSync('tests/fixtures/nostr-key-vectors.json', 'utf8')).vectors[0].nsec;
+
 let ipfs: MemoryClient;
 let gatekeeper: Gatekeeper;
 let wallet: WalletJsonMemory;
@@ -95,6 +97,14 @@ describe('addNostr', () => {
         const nostr2 = await keymaster.addNostr();
 
         expect(nostr1).toStrictEqual(nostr2);
+    });
+
+    it('keeps an imported Nostr key when addNostr is called again', async () => {
+        await keymaster.createId('Bob');
+        const imported = await keymaster.importNostr(NIP06_NSEC);
+
+        expect(await keymaster.addNostr()).toStrictEqual(imported);
+        expect(await keymaster.exportNsec()).toBe(NIP06_NSEC);
     });
 
     it('should produce different keys for different IDs', async () => {

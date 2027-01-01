@@ -20,6 +20,8 @@ from keymaster.crypto import (
 
 from .helpers import run
 
+NIP06_NSEC = json.loads((Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "nostr-key-vectors.json").read_text())["vectors"][0]["nsec"]
+
 
 def test_nostr_crypto_helpers_round_trip_and_signing():
     keypair = generate_jwk_pair()
@@ -62,6 +64,14 @@ def test_add_nostr_supports_named_ids_and_produces_distinct_keys(testbed):
     assert alice_nostr["pubkey"] != bob_nostr["pubkey"]
     assert run(testbed.keymaster.export_nsec("Alice")).startswith("nsec1")
     assert run(testbed.keymaster.resolve_did("Alice"))["didDocumentData"]["nostr"] == alice_nostr
+
+
+def test_add_nostr_keeps_an_existing_nostr_key(testbed):
+    run(testbed.keymaster.create_id("Bob"))
+    imported = run(testbed.keymaster.import_nostr(NIP06_NSEC))
+
+    assert run(testbed.keymaster.add_nostr()) == imported
+    assert run(testbed.keymaster.export_nsec()) == NIP06_NSEC
 
 
 def test_nostr_key_is_not_the_signing_key_and_is_required_for_export(testbed):
