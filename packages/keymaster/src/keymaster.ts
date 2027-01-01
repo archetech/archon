@@ -201,14 +201,13 @@ const REMOTE_NAME_LOOKUP_TIMEOUT_MS = 2000;
 const KEY_SEARCH_AHEAD = 100;
 
 // The indexes at which an identity's keys are looked for: its stored index and
-// the ones before it, then up to KEY_SEARCH_AHEAD after it, for a wallet
-// restored from a backup older than the identity's latest key rotation.
-function keyIndexes(stored: number): number[] {
+// the ones before it, then those after it up to `last`.
+function keyIndexes(stored: number, last = stored): number[] {
     const indexes: number[] = [];
     for (let index = stored; index >= 0; index--) {
         indexes.push(index);
     }
-    for (let index = stored + 1; index <= stored + KEY_SEARCH_AHEAD; index++) {
+    for (let index = stored + 1; index <= last; index++) {
         indexes.push(index);
     }
     return indexes;
@@ -344,6 +343,12 @@ function senderOf(versions: DidCidDocument[]): string | undefined {
 export default class Keymaster implements KeymasterInterface {
     private passphrase: string;
     private gatekeeper: GatekeeperInterface;
+    // For an identity whose document names a key past its stored index (a
+    // wallet restored from a backup older than its latest rotation), the
+    // index of that key, once findKey has found it. Decryption looks that
+    // far and no further, so a message the identity cannot decrypt costs no
+    // more than before.
+    private readonly keysAhead = new Map<string, number>();
     private db: WalletBase;
     private cipher: Cipher;
     private readonly defaultRegistry: string;
@@ -1568,9 +1573,12 @@ export default class Keymaster implements KeymasterInterface {
             return keypair.publicJwk.x === publicJwk.x && keypair.publicJwk.y === publicJwk.y ? keypair : null;
         };
 
-        for (const index of keyIndexes(id.index)) {
+        for (const index of keyIndexes(id.index, id.index + KEY_SEARCH_AHEAD)) {
             const keypair = at(index);
             if (keypair) {
+                if (index > id.index) {
+                    this.keysAhead.set(id.did, index);
+                }
                 return { index, keypair };
             }
         }
@@ -2212,7 +2220,7 @@ export default class Keymaster implements KeymasterInterface {
     private async decryptWithDerivedKeys(wallet: WalletFile, id: IDInfo, senderPublicJwk: EcdsaJwkPublic, ciphertext: string): Promise<string> {
         const hdkey = await this.getHDKeyFromCacheOrMnemonic(wallet);
 
-        for (const index of keyIndexes(id.index)) {
+        for (const index of keyIndexes(id.index, this.keysAhead.get(id.did))) {
             const didkey = hdkey.derive(`m/44'/0'/${id.account}'/0/${index}`);
             const receiverKeypair = this.cipher.generateJwk(didkey.privateKey!);
             try {
@@ -3949,7 +3957,7 @@ export default class Keymaster implements KeymasterInterface {
         // the same key.
         const xOnly = (key: string) => key.toLowerCase().slice(-64);
         const wanted = new Set(publicKeys.map(xOnly));
-        for (const i of keyIndexes(id.index)) {
+        for (const i of keyIndexes(id.index, this.keysAhead.get(id.did))) {
             const didkey = hdkey.derive(`m/44'/0'/${id.account}'/0/${i}`);
             if (wanted.has(xOnly(Buffer.from(didkey.publicKey!).toString('hex')))) {
                 return Buffer.from(didkey.privateKey!).toString('hex');

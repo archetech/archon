@@ -134,12 +134,10 @@ MAX_SAFE_INTEGER = 2**53 - 1
 KEY_SEARCH_AHEAD = 100
 
 
-def _key_indexes(stored: int) -> list[int]:
+def _key_indexes(stored: int, last: int | None = None) -> list[int]:
     """The indexes at which an identity's keys are looked for: its stored
-    index and the ones before it, then up to KEY_SEARCH_AHEAD after it, for a
-    wallet restored from a backup older than the identity's latest key
-    rotation."""
-    return [*range(stored, -1, -1), *range(stored + 1, stored + KEY_SEARCH_AHEAD + 1)]
+    index and the ones before it, then those after it up to `last`."""
+    return [*range(stored, -1, -1), *range(stored + 1, (stored if last is None else last) + 1)]
 
 # What Keymaster says of a grant request it cannot read, by why.
 _REQUEST_REFUSALS = {
@@ -396,6 +394,12 @@ class Keymaster:
         self._wallet_cache: dict[str, Any] | None = None
         self._root_cache: _RootCache | None = None
         self._lock = _WalletLock()
+        # For an identity whose document names a key past its stored index (a
+        # wallet restored from a backup older than its latest rotation), the
+        # index of that key, once _find_key has found it. Decryption looks that
+        # far and no further, so a message the identity cannot decrypt costs no
+        # more than before.
+        self._keys_ahead: dict[str, int] = {}
         # The owned-store keys of the current seed, and whether a rebuild of
         # an incomplete store waits for the end of the turn that found it.
         self._owned_keys_cache: tuple[bytes, OwnedKeys] | None = None
@@ -1275,7 +1279,7 @@ class Keymaster:
         # NUT-11 and BIP-340 work on the x-coordinate, so either parity prefix names
         # the same key.
         wanted = {key.lower()[-64:] for key in public_keys}
-        for index in _key_indexes(id_info.get("index", 0)):
+        for index in _key_indexes(id_info.get("index", 0), self._keys_ahead.get(id_info["did"])):
             keypair = await self.derive_key_pair(id_info["account"], index, wallet)
             if self._compressed_key_hex(keypair["publicJwk"])[-64:] in wanted:
                 d = keypair["privateJwk"]["d"]
@@ -1978,10 +1982,12 @@ class Keymaster:
         then up to KEY_SEARCH_AHEAD indexes after it, for a wallet restored from
         a backup older than the identity's latest key rotation."""
         stored = id_info.get("index", 0)
-        for index in _key_indexes(stored):
+        for index in _key_indexes(stored, stored + KEY_SEARCH_AHEAD):
             keypair = await self.derive_key_pair(id_info["account"], index, wallet)
             if (keypair["publicJwk"].get("x") == public_key.get("x")
                     and keypair["publicJwk"].get("y") == public_key.get("y")):
+                if index > stored:
+                    self._keys_ahead[id_info["did"]] = index
                 return index, keypair
         return None
 
@@ -2019,7 +2025,7 @@ class Keymaster:
         ciphertext: str,
     ) -> str:
         root = await self._root_node(wallet)
-        for index in _key_indexes(id_info.get("index", 0)):
+        for index in _key_indexes(id_info.get("index", 0), self._keys_ahead.get(id_info["did"])):
             path = f"m/44'/0'/{id_info['account']}'/0/{index}"
             keypair = private_key_to_jwk_pair(derive_private_key_bytes(root, path))
             try:
@@ -4406,7 +4412,7 @@ class Keymaster:
         if not isinstance(ciphertext, str) or not ciphertext:
             raise KeymasterError("Encrypted payload is missing ciphertext")
         root = await self._root_node(wallet)
-        for index in _key_indexes(id_info.get("index", 0)):
+        for index in _key_indexes(id_info.get("index", 0), self._keys_ahead.get(id_info["did"])):
             path = f"m/44'/0'/{id_info['account']}'/0/{index}"
             keypair = private_key_to_jwk_pair(derive_private_key_bytes(root, path))
             try:
