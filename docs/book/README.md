@@ -2,23 +2,24 @@
 
 > How to build decentralized apps on Archon: identities, sign-in, credentials, shared data, messaging, payments and publishing, for developers and for AI agents.
 
-This book walks a developer from an empty project to a working app on Archon. Each chapter covers one part of what an app needs, with examples that the book's tests run, so the code shown works with the version of Archon the book was built for. Chapter 10 is written for AI agents, and `llms.txt` lists every chapter for an agent that loads only what it needs.
+This book walks a developer from an empty project to a working app on Archon. Each chapter covers one part of what an app needs, with examples that the book's tests run, so the code shown works with the version of Archon the book was built for. Chapter 11 is written for AI agents, and `llms.txt` lists every chapter for an agent that loads only what it needs.
 
 ## Chapters
 
 - [1. What a decentralized app is on Archon](01-decentralized-apps.md): DIDs as accounts the user owns, nodes and registries, agents and assets, and what an app keeps.
 - [2. Setup](02-setup.md): choosing a node and a Keymaster, wallet storage and the packages.
 - [3. Identity](03-identity.md): creating and resolving identities, names in a wallet, public data, keys, backups and repair.
-- [4. Sign-in](04-sign-in.md): challenges and responses, getting a challenge to a wallet, Herald and sessions.
-- [5. Credentials](05-credentials.md): schemas, issuing, holding, asking for, revoking and verifying credentials.
-- [6. Shared data](06-shared-data.md): groups, vaults, encryption for one DID, polls, files and images.
-- [7. Messaging](07-messaging.md): dmail and DIDComm, and when to use each.
-- [8. Payments](08-payments.md): Lightning, L402 and Cashu.
-- [9. Publishing](09-publishing.md): Memeplex objects, grants, kinds and reading them back.
-- [10. Agents](10-agents.md): an AI agent's own identity, the MCP server and what an agent should not do.
-- [11. Running it in production](11-production.md): nodes, Drawbridge, Compose profiles, backups, monitoring and upgrades.
-- [12. Worked examples](12-worked-examples.md): a credential-gated community, a paid API and a publishing site.
-- [13. Security](13-security.md): what anyone can do on a node, and what an app must get right.
+- [4. Data](04-pointers.md): a DID as a pointer to data that only its controller can change, and storing, reading, streaming and downloading content by CID.
+- [5. Sign-in](05-sign-in.md): challenges and responses, getting a challenge to a wallet, Herald and sessions.
+- [6. Credentials](06-credentials.md): schemas, issuing, holding, asking for, revoking and verifying credentials.
+- [7. Shared data](07-shared-data.md): groups, vaults, encryption for one DID, polls, files and images.
+- [8. Messaging](08-messaging.md): dmail and DIDComm, and when to use each.
+- [9. Payments](09-payments.md): Lightning, L402 and Cashu.
+- [10. Publishing](10-publishing.md): Memeplex objects, grants, kinds and reading them back.
+- [11. Agents](11-agents.md): an AI agent's own identity, the MCP server and what an agent should not do.
+- [12. Running it in production](12-production.md): nodes, Drawbridge, Compose profiles, backups, monitoring and upgrades.
+- [13. Worked examples](13-worked-examples.md): a credential-gated community, a paid API and a publishing site.
+- [14. Security](14-security.md): what anyone can do on a node, and what an app must get right.
 
 ## Reading the examples
 
@@ -27,7 +28,7 @@ An example is a TypeScript module whose default export is an async function. The
 To run the examples from a checkout of the repository, after `npm ci` and `npm run build`:
 
 - An example that runs in process, against an in-memory node: `NODE_OPTIONS=--experimental-vm-modules npx jest tests/book/examples.test.ts -t "03-identity/aliases.ts"`, naming the example's file under `examples/`. Without `-t` it runs them all.
-- An example listed in `tests/book/stack.json`, which needs running services. **Do this in a separate clone, on a machine where no node is running:** `generate_test_env.sh` replaces `.env`, `start-node-ci` stops whatever Compose stack the checkout runs, and the test stack replaces the Keymaster service's wallet. Start the test stack with `(cd tests/cli-tests && ./generate_test_env.sh)`, `./start-node-ci cli typescript typescript` and `tests/book/start-stack.sh typescript typescript`, then run `npm run test:book-stack -- -t "08-payments/cashu.ts"`. The Python examples in that list need the two Python packages installed for the interpreter that runs them, `python3` or the one named in `BOOK_PYTHON`: `python3 -m pip install ./python/keymaster ./python/keymaster_sdk`, as CI does. The stack uses Docker and this machine's ports, as CI runs it.
+- An example listed in `tests/book/stack.json`, which needs running services. **Do this in a separate clone, on a machine where no node is running:** `generate_test_env.sh` replaces `.env`, `start-node-ci` stops whatever Compose stack the checkout runs, and the test stack replaces the Keymaster service's wallet. Start the test stack with `(cd tests/cli-tests && ./generate_test_env.sh)`, `./start-node-ci cli typescript typescript` and `tests/book/start-stack.sh typescript typescript`, then run `npm run test:book-stack -- -t "09-payments/cashu.ts"`. The Python examples in that list need the two Python packages installed for the interpreter that runs them, `python3` or the one named in `BOOK_PYTHON`: `python3 -m pip install ./python/keymaster ./python/keymaster_sdk`, as CI does. The stack uses Docker and this machine's ports, as CI runs it.
 
 ## License
 

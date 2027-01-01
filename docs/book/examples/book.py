@@ -7,7 +7,7 @@ The node is the one at ARCHON_GATEKEEPER_URL, and identities are created on
 ARCHON_DEFAULT_REGISTRY (`hyperswarm` unless set; the test stack sets
 `local`, its only registry).
 
-An example that anchors on BTC:mainnet, as chapter 9's do, runs against the
+An example that anchors on BTC:mainnet, as chapter 10's do, runs against the
 book's test node (tests/book/chain-node.ts) instead of the test stack, which
 has no chain, and calls anchor().
 """
@@ -58,7 +58,7 @@ class Book:
 async def anchor(gatekeeper: GatekeeperClient) -> None:
     """Puts every operation waiting for BTC:mainnet into a new block, as a
     node's chain mediator does when it finds its batch on the chain, and as
-    09-publishing/node.ts does for the TypeScript examples. The book's test
+    10-publishing/node.ts does for the TypeScript examples. The book's test
     node does this on request; on a real node an app waits for the mediator."""
     async with httpx.AsyncClient() as client:
         response = await client.post(f"{gatekeeper.url}/book/anchor")

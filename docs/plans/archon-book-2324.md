@@ -78,6 +78,8 @@ It keeps the DIDs it published in `docs/book/published.json`, so a later run edi
 
 ## Chapters
 
+A chapter on the DID as a pointer and on storing content by CID was added later as chapter 4 (#2384), so chapters 4 to 13 below are chapters 5 to 14 of the book, and their example folders are numbered to match.
+
 Each chapter below lists what it covers, in order, and its examples. An example is marked **in-process**, **stack** or **not run**, as described under Examples. The Keymaster methods named are those of `KeymasterInterface` in `packages/clients/src/keymaster-types.ts`, which the library, `KeymasterClient` and the Python SDK all provide.
 
 ### 1. What a decentralized app is on Archon

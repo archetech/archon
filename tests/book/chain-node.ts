@@ -8,14 +8,14 @@ import { Sync } from '../../services/memeplex-indexer/src/sync.ts';
 import { createIndexerApp } from '../../services/memeplex-indexer/src/api.ts';
 import { createGatekeeperApp } from '../../services/gatekeeper/server/src/gatekeeper-api.ts';
 import config from '../../services/gatekeeper/server/src/config.js';
-import { anchor } from '../../docs/book/examples/09-publishing/node.ts';
+import { anchor } from '../../docs/book/examples/10-publishing/node.ts';
 import { newBookNode } from './book-node.ts';
 
 // A node for the Python examples that anchor on BTC:mainnet, which the test
 // stack does not support. It is the in-process node of the TypeScript
 // examples, served over HTTP: the Gatekeeper's API, a Memeplex indexer at
 // /memeplex, as Drawbridge serves one, and POST /book/anchor, which anchors
-// everything waiting for BTC:mainnet in a new block, as 09-publishing/node.ts
+// everything waiting for BTC:mainnet in a new block, as 10-publishing/node.ts
 // does for the TypeScript examples and a chain mediator does on a node.
 export interface ChainNode {
     url: string;
