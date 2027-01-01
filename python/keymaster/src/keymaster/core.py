@@ -4565,6 +4565,11 @@ class Keymaster:
             if item_name in {PollItems.POLL, PollItems.RESULTS}:
                 continue
 
+            # Only the ballots of current voters count: a voter who was removed
+            # no longer counts as eligible, so neither does their ballot.
+            if item_name not in key_to_member:
+                continue
+
             ballot_buffer = await self.get_vault_item(poll_id, item_name)
             if not ballot_buffer:
                 continue
@@ -4582,7 +4587,7 @@ class Keymaster:
 
             results["ballots"].append(
                 {
-                    "voter": key_to_member.get(item_name, item_name),
+                    "voter": key_to_member[item_name],
                     "vote": vote,
                     "option": option_name,
                     "received": received,

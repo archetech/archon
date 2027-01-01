@@ -65,7 +65,7 @@ class ClubVote:
 
     # A member who leaves the club before the vote closes. remove_poll_voter
     # also gives the poll a new key, so they cannot read ballots or results
-    # added afterwards.
+    # added afterwards, and a ballot they cast no longer counts.
     async def leave(self, member: str) -> bool:
         async with self.turn:
             return await self.keymaster.remove_poll_voter(self.poll, member)

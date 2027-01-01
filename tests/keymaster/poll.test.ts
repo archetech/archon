@@ -324,6 +324,32 @@ describe('removePollVoter', () => {
         await expect(voter.viewPoll(pollDid)).rejects.toThrow('Invalid parameter: pollId');
     });
 
+    it('should not count the ballot of a removed voter', async () => {
+        await owner.createId('Bob');
+        const aliceDid = await voter.createId('Alice');
+        const carolDid = await outsider.createId('Carol');
+        const template = await owner.pollTemplate();
+        const pollDid = await owner.createPoll(template);
+
+        await owner.addPollVoter(pollDid, aliceDid);
+        await owner.addPollVoter(pollDid, carolDid);
+        await owner.updatePoll(await voter.votePoll(pollDid, 1));
+        await owner.updatePoll(await outsider.votePoll(pollDid, 2));
+        await owner.removePollVoter(pollDid, aliceDid);
+
+        const before = (await owner.viewPoll(pollDid)).results!;
+        expect(before.votes).toStrictEqual({ eligible: 2, received: 1, pending: 1 });
+        expect(before.final).toBe(false);
+        expect(before.tally[1].count).toBe(0);
+        expect(before.ballots!.map(b => b.voter)).toStrictEqual([carolDid]);
+
+        await owner.updatePoll(await owner.votePoll(pollDid, 3));
+
+        const after = (await owner.viewPoll(pollDid)).results!;
+        expect(after.votes).toStrictEqual({ eligible: 2, received: 2, pending: 0 });
+        expect(after.final).toBe(true);
+    });
+
     it('should throw on invalid poll id', async () => {
         const bobDid = await owner.createId('Bob');
 

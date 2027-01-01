@@ -6385,7 +6385,7 @@ Signing in proves which DID the user controls, not that they may use the app: wi
 
 A poll (chapter 7) lets a club vote without a server of its own: the members vote from their own wallets, and the club's organiser counts. Here the club keeps its members in a group, and a vote's voters are the members when the vote opens. The organiser is a member who runs the vote on a wallet of their own, because creating a poll, changing its voters, counting and publishing act as the wallet's current identity. Recording a ballot names the organiser, and the poll's changes take turns, since each reads the poll's vault and writes a new version of it.
 
-A member votes with `votePoll`, which makes the ballot an asset of the member's, encrypted to the organiser and the member, and `sendBallot`, which sends the organiser a notice naming it. The organiser records it with `updatePoll`. The example passes each ballot straight to the organiser; a running organiser finds them in its notices instead, since `refreshNotices({ identity })` records every ballot it finds (chapter 8). Anyone who is not a voter is refused twice: their wallet cannot decrypt the poll, so `votePoll` fails before a ballot exists, and `updatePoll` refuses a ballot whose author, the identity that created it, is not a voter, and a ballot that was ever controlled by anyone else, since an asset can be transferred to any identity. A member who votes again replaces their ballot, because the poll files ballots by voter. A member who leaves the club is taken off the poll with `removePollVoter`, which also gives the poll a new key, so they cannot read ballots or results added later; a member who joins after the vote opened is not a voter unless the organiser adds them.
+A member votes with `votePoll`, which makes the ballot an asset of the member's, encrypted to the organiser and the member, and `sendBallot`, which sends the organiser a notice naming it. The organiser records it with `updatePoll`. The example passes each ballot straight to the organiser; a running organiser finds them in its notices instead, since `refreshNotices({ identity })` records every ballot it finds (chapter 8). Anyone who is not a voter is refused twice: their wallet cannot decrypt the poll, so `votePoll` fails before a ballot exists, and `updatePoll` refuses a ballot whose author, the identity that created it, is not a voter, and a ballot that was ever controlled by anyone else, since an asset can be transferred to any identity. A member who votes again replaces their ballot, because the poll files ballots by voter. A member who leaves the club is taken off the poll with `removePollVoter`, which also gives the poll a new key, so they cannot read ballots or results added later, and a ballot they cast no longer counts, since the count covers only current voters; a member who joins after the vote opened is not a voter unless the organiser adds them.
 
 ```ts
 import type Keymaster from '@didcid/keymaster';
@@ -6463,7 +6463,7 @@ export class ClubVote {
 
     // A member who leaves the club before the vote closes. removePollVoter
     // also gives the poll a new key, so they cannot read ballots or results
-    // added afterwards.
+    // added afterwards, and a ballot they cast no longer counts.
     leave(member: string): Promise<boolean> {
         return this.inTurn(() => this.keymaster.removePollVoter(this.poll, member));
     }
@@ -6628,7 +6628,7 @@ class ClubVote:
 
     # A member who leaves the club before the vote closes. remove_poll_voter
     # also gives the poll a new key, so they cannot read ballots or results
-    # added afterwards.
+    # added afterwards, and a ballot they cast no longer counts.
     async def leave(self, member: str) -> bool:
         async with self.turn:
             return await self.keymaster.remove_poll_voter(self.poll, member)

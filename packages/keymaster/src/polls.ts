@@ -297,6 +297,12 @@ export class Polls {
                 continue;
             }
 
+            // Only the ballots of current voters count: a voter who was
+            // removed no longer counts as eligible, so neither does their ballot.
+            if (!keyToMember[itemName]) {
+                continue;
+            }
+
             const ballotBuffer = await this.keymaster.getVaultItem(pollId, itemName);
             if (!ballotBuffer) {
                 continue;
@@ -313,7 +319,7 @@ export class Polls {
                 // A ballot that can no longer be read is not counted.
                 continue;
             }
-            const voterDID = keyToMember[itemName] || itemName;
+            const voterDID = keyToMember[itemName];
 
             if (results.ballots) {
                 results.ballots.push({
