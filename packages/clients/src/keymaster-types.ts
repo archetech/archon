@@ -218,6 +218,12 @@ export interface IdentityOptions {
     identity?: string;
 }
 
+export interface ListDmailOptions extends IdentityOptions {
+    // Only the Dmail whose tags in the wallet include this tag. The others
+    // are not read from the node at all.
+    tag?: string;
+}
+
 export interface BindCredentialOptions extends IdentityOptions {
     schema?: string;
     validFrom?: string;
@@ -1178,7 +1184,7 @@ export interface KeymasterInterface {
     removeDmail(did: string): Promise<boolean>;
     importDmail(did: string): Promise<boolean>;
     getDmailMessage(did: string, options?: ResolveDIDOptions): Promise<DmailMessage | null>;
-    listDmail(options?: IdentityOptions): Promise<Record<string, DmailItem>>;
+    listDmail(options?: ListDmailOptions): Promise<Record<string, DmailItem>>;
     sendDmail(did: string, options?: IdentityOptions): Promise<string | null>;
     addDmailAttachment(did: string, name: string, buffer: Buffer, options?: IdentityOptions): Promise<boolean>;
     removeDmailAttachment(did: string, name: string): Promise<boolean>;

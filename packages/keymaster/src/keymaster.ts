@@ -94,6 +94,7 @@ import {
     ImageFileAsset,
     IssueCredentialsOptions,
     IdentityOptions,
+    ListDmailOptions,
     BindCredentialOptions,
     KeymasterInterface,
     KeymasterOptions,
@@ -5135,8 +5136,9 @@ export default class Keymaster implements KeymasterInterface {
         return Buffer.from(bytes);
     }
 
-    async listDmail(options: IdentityOptions = {}): Promise<Record<string, DmailItem>> {
+    async listDmail(options: ListDmailOptions = {}): Promise<Record<string, DmailItem>> {
         const identity = this.namedIdentity(options.identity);
+        const tag = this.namedIdentity(options.tag, 'tag');
         const wallet = await this.loadStoredWallet();
         const id = await this.fetchIdInfo(identity, wallet);
         const list = id.dmail || {};
@@ -5148,13 +5150,18 @@ export default class Keymaster implements KeymasterInterface {
         }, {} as Record<string, string>);
 
         for (const did of Object.keys(list)) {
+            const tags = list[did].tags ?? [];
+            // Selected by the tags in the wallet before anything is read.
+            if (tag !== undefined && !tags.includes(tag)) {
+                continue;
+            }
+
             const message = await this.getDmailMessage(did, undefined, identity);
 
             if (!message) {
                 continue; // Skip if no dmail found for this DID
             }
 
-            const tags = list[did].tags ?? [];
             const docs = await this.resolveDID(did);
             const controller = docs.didDocument?.controller ?? '';
             const sender = didToName[controller] ?? controller;

@@ -447,6 +447,35 @@ describe('listDmail', () => {
         expect(dmails[did].attachments[mockName].type).toBe('text/plain');
     });
 
+    it('lists only the Dmail with a tag, without reading the others', async () => {
+        const alice = await keymaster.createId('Alice');
+        const unread = await keymaster.createDmail({ to: [alice], subject: 'New', body: 'Unread.' });
+        const filed = await keymaster.createDmail({ to: [alice], subject: 'Old', body: 'Filed.' });
+        await keymaster.fileDmail(unread, [DmailTags.INBOX, DmailTags.UNREAD]);
+        await keymaster.fileDmail(filed, [DmailTags.INBOX]);
+
+        const resolved: string[] = [];
+        const resolveDID = gatekeeper.resolveDID.bind(gatekeeper);
+        jest.spyOn(gatekeeper, 'resolveDID').mockImplementation(async (did, options) => {
+            resolved.push(did ?? '');
+            return resolveDID(did, options);
+        });
+
+        const dmails = await keymaster.listDmail({ tag: DmailTags.UNREAD });
+
+        expect(Object.keys(dmails)).toStrictEqual([unread]);
+        expect(dmails[unread].tags).toStrictEqual([DmailTags.INBOX, DmailTags.UNREAD]);
+        expect(resolved).not.toContain(filed);
+        expect(Object.keys(await keymaster.listDmail())).toEqual(expect.arrayContaining([unread, filed]));
+    });
+
+    it('refuses a tag that is not a non-empty string', async () => {
+        await keymaster.createId('Alice');
+
+        await expect(keymaster.listDmail({ tag: '' })).rejects.toThrow('Invalid parameter: tag');
+        await expect(keymaster.listDmail({ tag: 5 as unknown as string })).rejects.toThrow('Invalid parameter: tag');
+    });
+
     it('should retrieve an empty set when no dmails', async () => {
         await keymaster.createId('Alice');
         const dmails = await keymaster.listDmail();

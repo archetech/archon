@@ -150,6 +150,35 @@ def test_list_dmail_preserves_unknown_dids_after_import(testbed):
     assert dmail[did]["tags"] == [DmailTags.INBOX, DmailTags.UNREAD]
 
 
+def test_list_dmail_by_tag_reads_only_the_dmail_with_it(testbed, monkeypatch: pytest.MonkeyPatch):
+    keymaster = testbed.keymaster
+    alice = run(keymaster.create_id("Alice"))
+    unread = run(keymaster.create_dmail({"to": [alice], "cc": [], "subject": "New", "body": "Unread."}))
+    filed = run(keymaster.create_dmail({"to": [alice], "cc": [], "subject": "Old", "body": "Filed."}))
+    assert run(keymaster.file_dmail(unread, [DmailTags.INBOX, DmailTags.UNREAD])) is True
+    assert run(keymaster.file_dmail(filed, [DmailTags.INBOX])) is True
+
+    resolved: list[str] = []
+    resolve_did = keymaster.resolve_did
+
+    async def recording_resolve(did, options=None):
+        resolved.append(did)
+        return await resolve_did(did, options)
+
+    monkeypatch.setattr(keymaster, "resolve_did", recording_resolve)
+
+    dmail = run(keymaster.list_dmail({"tag": DmailTags.UNREAD}))
+    assert list(dmail) == [unread]
+    assert dmail[unread]["tags"] == [DmailTags.INBOX, DmailTags.UNREAD]
+    assert filed not in resolved
+    assert set(run(keymaster.list_dmail())) >= {unread, filed}
+
+    with pytest.raises(KeymasterError, match="Invalid parameter: tag"):
+        run(keymaster.list_dmail({"tag": ""}))
+    with pytest.raises(KeymasterError, match="Invalid parameter: tag"):
+        run(keymaster.list_dmail({"tag": 5}))
+
+
 def test_dmail_message_and_attachment_helpers(testbed):
     keymaster = testbed.keymaster
     alice = run(keymaster.create_id("Alice"))

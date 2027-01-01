@@ -1416,6 +1416,11 @@ def test_notice_handlers(stub_service: StubService):
     ]
 
 
+def test_list_dmail_passes_a_tag_on(stub_service: StubService):
+    run(app_module.list_dmail(app_module.Request(query_params={"identity": "Herald", "tag": "unread"})))
+    assert stub_service.calls == [("list_dmail", {"identity": "Herald", "tag": "unread"})]
+
+
 def test_dmail_handlers(stub_service: StubService):
     upload_request = app_module.Request(headers={"x-options": '{"name":"doc.txt","identity":"Herald"}'}, body=b"abc")
     version_request = app_module.Request(query_params={"confirm": "true"})

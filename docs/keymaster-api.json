@@ -10940,6 +10940,15 @@
               "type": "string"
             },
             "description": "The name or DID of the identity in the wallet to act as. Defaults to the current identity, and naming one does not change it.\n"
+          },
+          {
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only the Dmail whose tags in the wallet include this tag, such as `unread`. The others are not read from the node.\n"
           }
         ],
         "responses": {

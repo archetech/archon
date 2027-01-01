@@ -60,6 +60,7 @@ import {
     ImageFileAsset,
     IssueCredentialsOptions,
     IdentityOptions,
+    ListDmailOptions,
     BindCredentialOptions,
     KeymasterClientOptions,
     KeymasterInterface,
@@ -2294,9 +2295,9 @@ export default class KeymasterClient implements KeymasterInterface {
         }
     }
 
-    async listDmail(options: IdentityOptions = {}): Promise<Record<string, DmailItem>> {
+    async listDmail(options: ListDmailOptions = {}): Promise<Record<string, DmailItem>> {
         try {
-            const response = await this.axios.get(`${this.API}/dmail`, { params: { identity: options.identity } });
+            const response = await this.axios.get(`${this.API}/dmail`, { params: { identity: options.identity, tag: options.tag } });
             return response.data.dmail;
         } catch (error) {
             throwError(error);

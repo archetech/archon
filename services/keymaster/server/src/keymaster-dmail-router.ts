@@ -21,6 +21,14 @@ export function createDmailRouter(options: CreateKeymasterRouterOptions): expres
      *         description: >
      *           The name or DID of the identity in the wallet to act as. Defaults to the current identity, and naming
      *           one does not change it.
+     *       - in: query
+     *         name: tag
+     *         required: false
+     *         schema:
+     *           type: string
+     *         description: >
+     *           Only the Dmail whose tags in the wallet include this tag, such as `unread`. The others are not read
+     *           from the node.
      *     responses:
      *       200:
      *         description: A mapping of Dmail DIDs to Dmail item objects.
@@ -43,9 +51,12 @@ export function createDmailRouter(options: CreateKeymasterRouterOptions): expres
      */
     router.get('/dmail', async (req, res) => {
         try {
-            const { identity } = req.query;
+            const { identity, tag } = req.query;
             // A repeated value is passed on, so that it is refused rather than ignored.
-            const dmail = await getKeymaster().listDmail(identity === undefined ? {} : { identity: identity as string });
+            const dmail = await getKeymaster().listDmail({
+                ...(identity !== undefined && { identity: identity as string }),
+                ...(tag !== undefined && { tag: tag as string }),
+            });
             res.json({ dmail });
         } catch (error: any) {
             sendError(res, error);

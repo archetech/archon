@@ -1142,6 +1142,7 @@ describe('keymaster routes for an identity named in place of the current one', (
         ['sendDmail', () => client.sendDmail('did:cid:dmail'), ['did:cid:dmail', {}]],
         ['listDmail', () => client.listDmail({ identity: 'Herald' }), [{ identity: 'Herald' }]],
         ['listDmail', () => client.listDmail(), [{}]],
+        ['listDmail', () => client.listDmail({ identity: 'Herald', tag: 'unread' }), [{ identity: 'Herald', tag: 'unread' }]],
         ['fileDmail', () => client.fileDmail('did:cid:dmail', ['inbox'], { identity: 'Herald' }), ['did:cid:dmail', ['inbox'], { identity: 'Herald' }]],
         ['fileDmail', () => client.fileDmail('did:cid:dmail', ['inbox']), ['did:cid:dmail', ['inbox'], {}]],
         ['refreshNotices', () => client.refreshNotices({ identity: 'Herald' }), [{ identity: 'Herald' }]],
@@ -1156,6 +1157,8 @@ describe('keymaster routes for an identity named in place of the current one', (
         const { app, keymaster: km } = mount();
         await request(app).get('/dmail?identity=a&identity=b').expect(200);
         expect(km.listDmail).toHaveBeenCalledWith({ identity: ['a', 'b'] });
+        await request(app).get('/dmail?tag=a&tag=b').expect(200);
+        expect(km.listDmail).toHaveBeenCalledWith({ tag: ['a', 'b'] });
         await request(app).get('/credentials/held/did:cid:cred?identity=a&identity=b').expect(200);
         expect(km.getCredential).toHaveBeenCalledWith('did:cid:cred', { identity: ['a', 'b'] });
     });

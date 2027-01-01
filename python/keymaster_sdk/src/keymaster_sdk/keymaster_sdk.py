@@ -772,7 +772,11 @@ def revoke_did(did):
 
 
 def list_dmail(options=None):
-    response = proxy_request("GET", f"{_keymaster_api}/dmail", params=_identity(options))
+    params = _identity(options)
+    tag = (options or {}).get("tag")
+    if tag is not None:
+        params["tag"] = tag
+    response = proxy_request("GET", f"{_keymaster_api}/dmail", params=params)
     return response["dmail"]
 
 

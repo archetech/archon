@@ -665,3 +665,21 @@ def test_nip44_passes_peer_message_and_optional_identity(monkeypatch):
         ("POST", "http://unit.test/api/v1/nostr/nip44/encrypt", {"peer": "b", "plaintext": "text", "id": "alice"}),
         ("POST", "http://unit.test/api/v1/nostr/nip44/decrypt", {"peer": "a", "ciphertext": "payload", "id": None}),
     ]
+
+
+def test_list_dmail_sends_the_identity_and_tag(monkeypatch):
+    calls: list[tuple[str, str, dict]] = []
+
+    def fake_proxy_request(method, url, **kwargs):
+        calls.append((method, url, kwargs))
+        return {"dmail": {}}
+
+    monkeypatch.setattr(sdk, "proxy_request", fake_proxy_request)
+    monkeypatch.setattr(sdk, "_keymaster_api", "http://unit.test/api/v1")
+
+    assert sdk.list_dmail() == {}
+    assert sdk.list_dmail({"identity": "Herald", "tag": "unread"}) == {}
+    assert calls == [
+        ("GET", "http://unit.test/api/v1/dmail", {"params": {}}),
+        ("GET", "http://unit.test/api/v1/dmail", {"params": {"identity": "Herald", "tag": "unread"}}),
+    ]
