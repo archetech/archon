@@ -798,6 +798,84 @@ describe('verifyResponse credential binding', () => {
     });
 });
 
+describe('verifyResponse credential subject', () => {
+    // Alice issues a credential to Carol. Victor is an app Carol answers, and
+    // Mallory tries to pass Carol's credential off as her own to Walter.
+    async function issued() {
+        const alice = await keymaster.createId('Alice');
+        const carol = await keymaster.createId('Carol');
+        await keymaster.createId('Victor');
+        const mallory = await keymaster.createId('Mallory');
+        const walter = await keymaster.createId('Walter');
+        await keymaster.setCurrentId('Alice');
+        const schema = await keymaster.createSchema(mockSchema);
+        const vc = await keymaster.issueCredential(await keymaster.bindCredential(carol, { schema }));
+        await keymaster.setCurrentId('Carol');
+        await keymaster.acceptCredential(vc);
+        return { alice, carol, mallory, walter, schema, vc };
+    }
+
+    async function presentAs(name: string, verifier: string, challenge: string, vc: string, plaintext: string) {
+        await keymaster.setCurrentId(name);
+        const vp = await keymaster.encryptMessage(plaintext, verifier, { includeHash: true });
+        const response = { challenge, credentials: [{ vc, vp }], requested: 1, fulfilled: 1, match: true };
+        return keymaster.encryptJSON({ response }, verifier);
+    }
+
+    it('counts a credential its subject presents', async () => {
+        const { alice, carol, schema } = await issued();
+        await keymaster.setCurrentId('Victor');
+        const challenge = await keymaster.createChallenge({ credentials: [{ schema, issuers: [alice] }] });
+        await keymaster.setCurrentId('Carol');
+        const responseDid = await keymaster.createResponse(challenge);
+        await keymaster.setCurrentId('Victor');
+        const verified = await keymaster.verifyResponse(responseDid);
+        expect(verified).toMatchObject({ match: true, responder: carol });
+        expect((verified.vps as { credentialSubject?: { id?: string } }[]).map(vp => vp.credentialSubject?.id)).toEqual([carol]);
+    });
+
+    it('does not count a credential that an app it was presented to presents again', async () => {
+        const { alice, mallory, walter, schema, vc } = await issued();
+
+        // Carol answers Mallory, who can then decrypt the presentation.
+        await keymaster.setCurrentId('Mallory');
+        const first = await keymaster.createChallenge({ credentials: [{ schema, issuers: [alice] }] });
+        await keymaster.setCurrentId('Carol');
+        const answer = await keymaster.createResponse(first);
+        await keymaster.setCurrentId('Mallory');
+        const { response } = await keymaster.decryptJSON(answer) as { response: ChallengeResponse };
+        const plaintext = await keymaster.decryptMessage(response.credentials[0].vp);
+
+        await keymaster.setCurrentId('Walter');
+        const challenge = await keymaster.createChallenge({ credentials: [{ schema, issuers: [alice] }] });
+        const responseDid = await presentAs('Mallory', walter, challenge, vc, plaintext);
+        await keymaster.setCurrentId('Walter');
+        const verified = await keymaster.verifyResponse(responseDid);
+        expect(verified).toMatchObject({ match: false, responder: mallory });
+        expect(verified.vps).toEqual([]);
+    });
+
+    it('does not count a credential its subject published, presented by someone else', async () => {
+        const { alice, carol, walter, schema, vc } = await issued();
+        await keymaster.setCurrentId('Carol');
+        await keymaster.publishCredential(vc, { reveal: true });
+
+        const manifest = ((await keymaster.resolveDID(carol)).didDocumentData as any).manifest;
+        const plaintext = JSON.stringify(manifest[vc]);
+        // The published copy is the credential as issued, so only the subject
+        // check can refuse it.
+        expect(cipher.hashMessage(plaintext)).toBe(((await keymaster.resolveDID(vc)).didDocumentData as any).encrypted.cipher_hash);
+
+        await keymaster.setCurrentId('Walter');
+        const challenge = await keymaster.createChallenge({ credentials: [{ schema, issuers: [alice] }] });
+        const responseDid = await presentAs('Mallory', walter, challenge, vc, plaintext);
+        await keymaster.setCurrentId('Walter');
+        const verified = await keymaster.verifyResponse(responseDid);
+        expect(verified.match).toBe(false);
+        expect(verified.vps).toEqual([]);
+    });
+});
+
 describe('response credential assignment', () => {
     // Alice and Bob issue, Carol holds, Victor challenges.
     async function setup() {

@@ -814,3 +814,83 @@ def test_verify_response_does_not_match_after_the_challenge_expired(testbed, mon
 
     # A verification as of a time before the expiry still matches.
     assert run(km.verify_response(response_did, {"versionTime": _at(2)}))["match"] is True
+
+
+def _subject_parties(km):
+    """Alice issues a credential to Carol; Mallory tries to present it to Walter."""
+    alice = run(km.create_id("Alice"))
+    carol = run(km.create_id("Carol"))
+    mallory = run(km.create_id("Mallory"))
+    walter = run(km.create_id("Walter"))
+    run(km.set_current_id("Alice"))
+    schema_did = run(km.create_schema(MOCK_SCHEMA))
+    vc_did = run(km.issue_credential(run(km.bind_credential(carol, {"schema": schema_did}))))
+    run(km.set_current_id("Carol"))
+    run(km.accept_credential(vc_did))
+    return alice, carol, mallory, walter, schema_did, vc_did
+
+
+def _present_as(km, name, verifier, challenge_did, vc_did, plaintext):
+    run(km.set_current_id(name))
+    vp_did = run(km.encrypt_message(plaintext, verifier, {"includeHash": True}))
+    response = {"challenge": challenge_did, "credentials": [{"vc": vc_did, "vp": vp_did}],
+                "requested": 1, "fulfilled": 1, "match": True}
+    return run(km.encrypt_json({"response": response}, verifier))
+
+
+def test_verify_response_counts_a_credential_its_subject_presents(testbed):
+    km = testbed.keymaster
+    alice, carol, _, _, schema_did, _ = _subject_parties(km)
+    run(km.set_current_id("Walter"))
+    challenge_did = run(km.create_challenge({"credentials": [{"schema": schema_did, "issuers": [alice]}]}))
+    run(km.set_current_id("Carol"))
+    response_did = run(km.create_response(challenge_did))
+    run(km.set_current_id("Walter"))
+    verified = run(km.verify_response(response_did))
+    assert verified["match"] is True
+    assert verified["responder"] == carol
+    assert [vp["credentialSubject"]["id"] for vp in verified["vps"]] == [carol]
+
+
+def test_verify_response_does_not_count_a_credential_presented_again_by_an_app_it_was_shown_to(testbed):
+    km = testbed.keymaster
+    alice, _, mallory, walter, schema_did, vc_did = _subject_parties(km)
+
+    # Carol answers Mallory, who can then decrypt the presentation.
+    run(km.set_current_id("Mallory"))
+    first = run(km.create_challenge({"credentials": [{"schema": schema_did, "issuers": [alice]}]}))
+    run(km.set_current_id("Carol"))
+    answer = run(km.create_response(first))
+    run(km.set_current_id("Mallory"))
+    response = run(km.decrypt_json(answer))["response"]
+    plaintext = run(km.decrypt_message(response["credentials"][0]["vp"]))
+
+    run(km.set_current_id("Walter"))
+    challenge_did = run(km.create_challenge({"credentials": [{"schema": schema_did, "issuers": [alice]}]}))
+    response_did = _present_as(km, "Mallory", walter, challenge_did, vc_did, plaintext)
+    run(km.set_current_id("Walter"))
+    verified = run(km.verify_response(response_did))
+    assert verified["match"] is False
+    assert verified["responder"] == mallory
+    assert verified["vps"] == []
+
+
+def test_verify_response_does_not_count_a_published_credential_presented_by_someone_else(testbed):
+    km = testbed.keymaster
+    alice, carol, _, walter, schema_did, vc_did = _subject_parties(km)
+    run(km.set_current_id("Carol"))
+    run(km.publish_credential(vc_did, {"reveal": True}))
+
+    manifest = run(km.resolve_did(carol))["didDocumentData"]["manifest"]
+    plaintext = json.dumps(manifest[vc_did], separators=(",", ":"))
+    # The published copy is the credential as issued, so only the subject
+    # check can refuse it.
+    assert hash_message(plaintext) == run(km.resolve_did(vc_did))["didDocumentData"]["encrypted"]["cipher_hash"]
+
+    run(km.set_current_id("Walter"))
+    challenge_did = run(km.create_challenge({"credentials": [{"schema": schema_did, "issuers": [alice]}]}))
+    response_did = _present_as(km, "Mallory", walter, challenge_did, vc_did, plaintext)
+    run(km.set_current_id("Walter"))
+    verified = run(km.verify_response(response_did))
+    assert verified["match"] is False
+    assert verified["vps"] == []
