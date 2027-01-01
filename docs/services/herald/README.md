@@ -212,9 +212,21 @@ which is the `nostrPubkey` it advertises.
 | `POST` | `/oauth/callback` | Internal — completes the authorization code exchange started by `/oauth/authorize`. |
 | `GET` | `/oauth/poll` | Polling endpoint for desktop / native flows. |
 | `POST` | `/oauth/token` | Exchange an authorization `code` (plus `code_verifier` when the code was issued with a PKCE challenge) for an `access_token` + `id_token`. Only `grant_type=authorization_code` is supported; there are no refresh tokens. Form-encoded body. |
-| `GET` | `/oauth/userinfo` | Bearer-token-protected. Returns `{ sub, name, preferred_username, picture, email, email_verified, updated_at }`. The `/oauth/.well-known/openid-configuration` discovery payload advertises `scopes_supported: ['openid','profile','email']` and `claims_supported: ['sub','name','preferred_username','picture','email','email_verified']`. |
+| `GET` | `/oauth/userinfo` | Bearer-token-protected. Returns `{ sub, name, preferred_username, picture, updated_at }`, with `email` and `email_verified` only as described below. The `/oauth/.well-known/openid-configuration` discovery payload advertises `scopes_supported: ['openid','profile','email']` and `claims_supported: ['sub','name','preferred_username','picture','email','email_verified']`. |
 | `GET` | `/oauth/.well-known/jwks.json` | The Herald's ES256 public signing key. |
-| `POST` | `/oauth/clients` | Internal client registration — present in the reference but locked down by deployment policy. |
+| `POST` | `/oauth/clients` | Registers a client and returns its generated `client_id` and `client_secret`. Requires `X-Archon-Admin-Key`. Clients registered this way are kept in memory and are lost when Herald restarts. |
+
+**Clients.** Herald registers no client of its own. An operator registers one with
+`POST /oauth/clients`, or configures one that survives a restart with
+`ARCHON_HERALD_OAUTH_CLIENT_ID`, `ARCHON_HERALD_OAUTH_CLIENT_SECRET` and
+`ARCHON_HERALD_OAUTH_REDIRECT_URIS` (§8.2); the configured client is registered only when all
+three are set. With `ARCHON_HERALD_OAUTH_MEMBERS_ONLY=true`, that client signs in only users who
+hold a Herald name with a membership credential.
+
+**Email.** An ID token and the userinfo answer state `email` (with `email_verified: true`) only
+for a user who holds a Herald name, and only while the email bridge is on
+(`ARCHON_HERALD_SENDGRID_API_KEY` is set). The address is `<name>@<ARCHON_HERALD_DOMAIN>`, which
+Herald itself delivers to the user's DID as Dmail. Otherwise neither claim is present.
 
 **PKCE ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)).** Both discovery documents advertise
 `code_challenge_methods_supported: ['S256']`. A client that sends `code_challenge` must also send
@@ -609,6 +621,11 @@ gateway at `ipns://<key-id>/`.
 | `ARCHON_HERALD_LIGHTNING_URL` | `http://lightning-mediator:4235` when `ARCHON_COMPOSE_PROFILES` lists `lightning`, otherwise empty | The node's Lightning mediator, for Nostr zaps (§2.6a). Compose passes `COMPOSE_PROFILES` as `ARCHON_COMPOSE_PROFILES`. |
 | `ARCHON_LIGHTNING_INVOICE_API_KEY` | empty | The key the mediator's internal routes take, shared with the mediator. Zaps are offered only when it and the mediator address are set. |
 | `ARCHON_HERALD_JWT_KEY_PATH` | `${DATA_DIR}/oauth-signing-key.json` | Persisted ES256 OAuth signing key. |
+| `ARCHON_HERALD_OAUTH_CLIENT_ID` | empty | ID of the OpenID Connect client the operator configures (§2.8). |
+| `ARCHON_HERALD_OAUTH_CLIENT_SECRET` | empty | That client's secret. No client is configured without it. |
+| `ARCHON_HERALD_OAUTH_CLIENT_NAME` | the client ID | Name shown on Herald's sign-in page. |
+| `ARCHON_HERALD_OAUTH_REDIRECT_URIS` | empty | Comma-separated redirect addresses the client may use. |
+| `ARCHON_HERALD_OAUTH_MEMBERS_ONLY` | `false` | `true` signs in only users with a Herald name and membership credential. |
 | `ARCHON_GATEKEEPER_URL` | `http://localhost:4224` | Used in standalone mode. |
 | `ARCHON_DRAWBRIDGE_PORT` | `4222` | Used to compute `PUBLIC_URL`. |
 | `ARCHON_DRAWBRIDGE_PUBLIC_HOST` | `http://localhost:${DRAWBRIDGE_PORT}` | External canonical URL of the Drawbridge that fronts this Herald; used to build `PUBLIC_URL = <host>/names`. |

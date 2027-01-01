@@ -85,6 +85,12 @@ describe('the worked examples chapter: Grafana through Herald', () => {
         expect(discovery.claims_supported).toEqual(expect.arrayContaining(['sub', 'name', 'email']));
     });
 
+    it('signs in a user without an email address', () => {
+        // Grafana 10.4 refuses a sign-in that gives no email, and Herald
+        // states one only for some users.
+        expect(value('GF_AUTH_GENERIC_OAUTH_EMAIL_ATTRIBUTE_PATH')).toMatch(/^`not_null\(email, sub\)`/);
+    });
+
     it('admits only listed DIDs', () => {
         // Without both settings, every DID that signs in gets Grafana's
         // default role.

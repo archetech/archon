@@ -7,11 +7,18 @@ let oldHost: string | undefined;
 beforeEach(() => {
     oldHost = process.env.ARCHON_DRAWBRIDGE_PUBLIC_HOST;
     process.env.ARCHON_DRAWBRIDGE_PUBLIC_HOST = 'https://herald.example';
+    process.env.ARCHON_HERALD_OAUTH_CLIENT_ID = 'dashboard';
+    process.env.ARCHON_HERALD_OAUTH_CLIENT_SECRET = 'dashboard-secret';
+    process.env.ARCHON_HERALD_OAUTH_REDIRECT_URIS = 'http://localhost:4180/oauth2/callback';
+    process.env.ARCHON_HERALD_OAUTH_MEMBERS_ONLY = 'true';
     jest.spyOn(console, 'log').mockImplementation(() => {});
     jest.spyOn(console, 'error').mockImplementation(() => {});
 });
 afterEach(() => {
     jest.restoreAllMocks();
+    for (const key of ['CLIENT_ID', 'CLIENT_SECRET', 'REDIRECT_URIS', 'MEMBERS_ONLY']) {
+        delete process.env[`ARCHON_HERALD_OAUTH_${key}`];
+    }
     if (oldHost === undefined) delete process.env.ARCHON_DRAWBRIDGE_PUBLIC_HOST;
     else process.env.ARCHON_DRAWBRIDGE_PUBLIC_HOST = oldHost;
 });
@@ -52,7 +59,7 @@ test('root discovery points to the mounted OAuth endpoints', async () => {
 test.each([null, { name: 'alice' }, { name: 'alice', credentialDid: 'did:cid:membership' }])(
     'the mounted OAuth membership check uses Herald storage (%j)', async member => {
         const { app, db } = await mount(member);
-        await request(app).get('/oauth/authorize').query({ client_id: 'grafana-dashboard',
+        await request(app).get('/oauth/authorize').query({ client_id: 'dashboard',
             redirect_uri: 'http://localhost:4180/oauth2/callback', response_type: 'code' })
             .set('Accept', 'application/json').expect(200);
         const callback = await request(app).post('/oauth/callback').send({ response: 'did:cid:response' });

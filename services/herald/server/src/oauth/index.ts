@@ -105,6 +105,8 @@ interface OAuthClient {
     client_secret: string;
     name: string;
     redirect_uris: string[];
+    // Sign in only users who hold a Herald name with a membership credential.
+    members_only?: boolean;
 }
 
 interface AuthCode {
@@ -126,29 +128,41 @@ interface AccessToken {
     expires_at: number;
 }
 
-// Initialize with a demo client
-clients.set('demo-client', {
-    client_id: 'demo-client',
-    client_secret: 'demo-secret',
-    name: 'Demo Application',
-    redirect_uris: [
-        'http://localhost:3001/callback',
-        'http://localhost:4000/callback',
-        'http://megaflax.local:4000/callback',
-        'http://megaflax.local:3001/callback'
-    ]
-});
+// One client the operator can configure, so that it survives a restart. No
+// client is registered unless its ID, secret and redirect addresses are all set.
+function configuredClient(): OAuthClient | null {
+    const client_id = process.env.ARCHON_HERALD_OAUTH_CLIENT_ID || '';
+    const client_secret = process.env.ARCHON_HERALD_OAUTH_CLIENT_SECRET || '';
+    const redirect_uris = (process.env.ARCHON_HERALD_OAUTH_REDIRECT_URIS || '')
+        .split(',').map(uri => uri.trim()).filter(Boolean);
+    if (!client_id || !client_secret || redirect_uris.length === 0) {
+        return null;
+    }
+    return {
+        client_id,
+        client_secret,
+        name: process.env.ARCHON_HERALD_OAUTH_CLIENT_NAME || client_id,
+        redirect_uris,
+        members_only: process.env.ARCHON_HERALD_OAUTH_MEMBERS_ONLY === 'true',
+    };
+}
 
-// Grafana dashboard - requires membership VC
-clients.set('grafana-dashboard', {
-    client_id: 'grafana-dashboard',
-    client_secret: process.env.GRAFANA_OAUTH_SECRET || 'grafana-secret-change-me',
-    name: 'Archon Grafana Dashboard',
-    redirect_uris: [
-        'https://grafana.archon.technology/oauth2/callback',
-        'http://localhost:4180/oauth2/callback'
-    ]
-});
+const configured = configuredClient();
+if (configured) {
+    clients.set(configured.client_id, configured);
+}
+
+// The email address a token may state for a user: `<name>@<domain>`, for a
+// user who holds a Herald name, and only while the email bridge is on. Herald
+// then delivers mail sent to that address to the user's DID itself, so the
+// address is the user's. Otherwise a token states no email address.
+function emailOf(handle: string | undefined): string | undefined {
+    const domain = process.env.ARCHON_HERALD_DOMAIN || '';
+    if (!handle || !domain || !process.env.ARCHON_HERALD_SENDGRID_API_KEY) {
+        return undefined;
+    }
+    return `${handle}@${domain}`;
+}
 
 // Helper functions
 function generateCode(): string {
@@ -470,13 +484,12 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
                 return res.status(400).json({ error: 'unknown_challenge' });
             }
 
-            // Check if client requires membership (grafana-dashboard)
-            if (pending.client_id === 'grafana-dashboard') {
+            if (clients.get(pending.client_id)?.members_only) {
                 const member = await getMemberByDID(userDID);
                 if (!member || !member.credentialDid) {
                     return res.status(403).json({ 
                         error: 'access_denied',
-                        error_description: 'You must be a registered member of archon.social to access this resource'
+                        error_description: 'Only members of this name service can sign in to this application'
                     });
                 }
             }
@@ -650,17 +663,12 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
             const signingKey = await getJWTSigningKey();
 
             // Create and sign id_token
-            // Synthesize email from handle or DID (oauth2-proxy requires email)
-            const email = member?.handle 
-                ? `${member.handle}@archon.social`
-                : `${authCode.did.split(':').pop()?.substring(0, 16)}@archon.social`;
-            
+            const email = emailOf(member?.handle);
             const id_token = await new SignJWT({
                 name: member?.name || authCode.did,
                 preferred_username: member?.handle,
                 picture: member?.avatar,
-                email,
-                email_verified: true,
+                ...(email && { email, email_verified: true }),
                 did: authCode.did  // Include DID as custom claim
             })
                 .setProtectedHeader({ alg: 'ES256', typ: 'JWT', kid: JWT_KEY_ID })
@@ -710,18 +718,13 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
             // Get member info
             const member = await getMemberByDID(tokenData.did);
             
-            // Synthesize email from handle or DID
-            const email = member?.handle 
-                ? `${member.handle}@archon.social`
-                : `${tokenData.did.split(':').pop()?.substring(0, 16)}@archon.social`;
-
+            const email = emailOf(member?.handle);
             res.json({
                 sub: tokenData.did,
                 name: member?.name || tokenData.did,
                 preferred_username: member?.handle,
                 picture: member?.avatar,
-                email,
-                email_verified: true,
+                ...(email && { email, email_verified: true }),
                 updated_at: Math.floor(Date.now() / 1000)
             });
         } catch (error: any) {
