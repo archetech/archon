@@ -231,6 +231,30 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
 .markdown hr { border: 0; border-top: 1px solid var(--line); margin: 0.9rem 0; }
 .markdown input[type="checkbox"] { display: inline; width: auto; margin: 0 0.35rem 0 0; }
 .post .article { border-top: 1px solid var(--line); padding-top: 0.75rem; }
+/* An open article, paper or collection on a large screen: the page's column
+   and the text widen together, which keeps lines at about 75 characters, and
+   display math, tables, code and images in the body may be wider than the
+   text, up to the window. Each of those is at least as wide as the block
+   that holds it, and centred on that block when wider; those in a card
+   embedded in the body keep the card's width. The transform makes each a
+   containing block for fixed descendants, which none has: the image viewer
+   is rendered elsewhere in the page. Posts, lists and other pages keep the column. */
+@media (min-width: 64rem) {
+    main:has(article.post.long) { max-width: 46rem; }
+    .post.long .markdown.article, .post.long .presentation { font-size: 1.125rem; }
+    .post.long .markdown.article :is(.katex-display, pre, table, p.embed:has(> .viewable)):not(.card *) {
+        box-sizing: border-box; width: max-content; min-width: 100%; max-width: min(var(--wide), 100vw - 4rem);
+        margin-left: 50%; transform: translateX(-50%);
+        /* The article's own ground, where one reaches past it. */
+        background: var(--paper); border-radius: 6px;
+    }
+    .post.long { --wide: 62rem; }
+}
+@media (min-width: 90rem) {
+    main:has(article.post.long) { max-width: 52rem; }
+    .post.long .markdown.article, .post.long .presentation { font-size: 1.25rem; }
+    .post.long { --wide: 76rem; }
+}
 .draft .adding { margin: 0.25rem 0 0; font-size: 0.9rem; }
 /* Math is written by authors, and KaTeX limits only positive sizes: a negative
    \kern, \hspace or \rule, or a box lowered or raised inside \smash, \rlap
