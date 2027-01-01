@@ -16,6 +16,19 @@ const OTHER_MNEMONIC = 'legal winner thank year wave sausage worth useful legal 
 const ROOT_CID = 'bafyreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy';
 const CAR = Buffer.from('a CAR file of the operation');
 
+// What executeUpload returns: the SDK's copies carry bigint IDs.
+const copy = (providerId: bigint, role: string) => ({
+    providerId, dataSetId: providerId * 10n, pieceId: 7n, role, retrievalUrl: `https://sp${providerId}.test/piece/bafkzcibpiece`, isNewDataSet: false,
+});
+const stored = (providerId: bigint, role: string) => ({
+    providerId: String(providerId), dataSetId: String(providerId * 10n), pieceId: '7', role, retrievalUrl: `https://sp${providerId}.test/piece/bafkzcibpiece`,
+});
+const uploadResult = (extra: Record<string, unknown> = {}) => ({
+    pieceCid: 'bafkzcibpiece', network: 'calibration', ipniValidated: true,
+    complete: true, copies: [copy(4n, 'primary'), copy(9n, 'secondary')], failedAttempts: [], ...extra,
+});
+const bothCopies = [stored(4n, 'primary'), stored(9n, 'secondary')];
+
 // The Filecoin SDK is not a root dependency, so it is replaced as a whole: the
 // wallet's own code runs against these stand-ins for Synapse and its helpers.
 const mainnet = { id: 314, name: 'mainnet' };
@@ -116,7 +129,7 @@ beforeEach(() => {
     answer = exportCar;
     initializeSynapse.mockReset();
     checkUploadReadiness.mockReset().mockResolvedValue({ status: 'ready', validation: {} });
-    executeUpload.mockReset().mockResolvedValue({ pieceCid: 'bafkzcibpiece', network: 'calibration', ipniValidated: true });
+    executeUpload.mockReset().mockResolvedValue(uploadResult());
     getPaymentStatus.mockReset();
 });
 
@@ -237,7 +250,7 @@ describe('filecoin wallet pinning', () => {
             for await (const chunk of stream as unknown as AsyncIterable<Uint8Array>) {
                 uploaded = Buffer.concat([uploaded, Buffer.from(chunk)]);
             }
-            return { pieceCid: 'bafkzcibpiece', network: 'calibration', ipniValidated: true };
+            return uploadResult();
         });
 
         const result = await wallet.pinCid(ROOT_CID, 'fingerprint-1', 'pin');
@@ -260,7 +273,7 @@ describe('filecoin wallet pinning', () => {
             cid: ROOT_CID,
             fingerprint: 'fingerprint-1',
             registry: 'pin',
-            filecoin: { pieceCid: 'bafkzcibpiece', network: 'calibration', ipniValidated: true },
+            filecoin: { pieceCid: 'bafkzcibpiece', network: 'calibration', ipniValidated: true, complete: true, copies: bothCopies },
         });
         expect(result.requestid).toBe(requestid);
         expect(written).toBe(true);
@@ -269,14 +282,36 @@ describe('filecoin wallet pinning', () => {
 
     it('leaves the fingerprint and registry out of the piece metadata when there are none', async () => {
         const { wallet } = await configured();
-        executeUpload.mockResolvedValue({ pieceCid: 'bafkzcibpiece', network: 'calibration' });
+        executeUpload.mockResolvedValue(uploadResult({ ipniValidated: undefined }));
 
         const result = await wallet.pinCid(ROOT_CID);
 
         expect(executeUpload.mock.calls[0][3].pieceMetadata).toEqual({ archonCid: ROOT_CID });
-        expect(result.filecoin).toEqual({ pieceCid: 'bafkzcibpiece', network: 'calibration', ipniValidated: false });
+        expect(result.filecoin).toEqual({ pieceCid: 'bafkzcibpiece', network: 'calibration', ipniValidated: false, complete: true, copies: bothCopies });
         expect(result.fingerprint).toBeUndefined();
         expect(result.registry).toBeUndefined();
+    });
+
+    it('reports an upload that stored fewer copies than requested, with the copies that failed', async () => {
+        const { wallet } = await configured();
+        executeUpload.mockResolvedValue(uploadResult({
+            complete: false,
+            copies: [copy(4n, 'primary')],
+            failedAttempts: [{ providerId: 9n, role: 'secondary', error: 'commit timed out', explicit: false }],
+        }));
+
+        const result = await wallet.pinCid(ROOT_CID, 'fingerprint-2');
+
+        expect(result.status).toBe('pinned');
+        expect(result.filecoin).toEqual({
+            pieceCid: 'bafkzcibpiece',
+            network: 'calibration',
+            ipniValidated: true,
+            complete: false,
+            copies: [stored(4n, 'primary')],
+            failed: [{ providerId: '9', role: 'secondary', error: 'commit timed out' }],
+        });
+        expect(JSON.parse(JSON.stringify(result))).toEqual(result);
     });
 
     it('funds Filecoin Pay first when the upload needs a deposit, and reports the submitted transaction', async () => {
