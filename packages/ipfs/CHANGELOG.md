@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [0.8.0](https://github.com/archetech/archon/compare/@didcid/ipfs@0.7.0...@didcid/ipfs@0.8.0) (2027-01-01)
+
+
+### Bug Fixes
+
+* **gatekeeper:** abort a stream of unknown size that sends nothing within 10 seconds ([#2254](https://github.com/archetech/archon/issues/2254)) ([a20f52d](https://github.com/archetech/archon/commit/a20f52d8f9ca6ea144636429d0f80ef56743ff13))
+* **hyperswarm:** bound the import queue, seen batches, connections and announced peers ([#2248](https://github.com/archetech/archon/issues/2248)) ([f7fa4c6](https://github.com/archetech/archon/commit/f7fa4c6c6b8ff13aabe019bf79a981b1cb8c823d))
+
+
+
+
+
 # [0.7.0](https://github.com/archetech/archon/compare/@didcid/ipfs@0.6.0...@didcid/ipfs@0.7.0) (2026-12-18)
 
 

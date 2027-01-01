@@ -3,6 +3,28 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [0.11.0](https://github.com/archetech/archon/compare/@didcid/gatekeeper@0.10.0...@didcid/gatekeeper@0.11.0) (2027-01-01)
+
+
+### Bug Fixes
+
+* **gatekeeper:** abort a stream of unknown size that sends nothing within 10 seconds ([#2254](https://github.com/archetech/archon/issues/2254)) ([a20f52d](https://github.com/archetech/archon/commit/a20f52d8f9ca6ea144636429d0f80ef56743ff13))
+
+
+### Features
+
+* **gatekeeper:** index assets by controller ([#2323](https://github.com/archetech/archon/issues/2323)) ([a3d8e1b](https://github.com/archetech/archon/commit/a3d8e1b868d8de749024f37be0f727d443c6977f))
+
+
+### Performance Improvements
+
+* **gatekeeper:** remember recent signature verification results ([#2285](https://github.com/archetech/archon/issues/2285)) ([5ab797f](https://github.com/archetech/archon/commit/5ab797fc3ed422e5e784d325c74b2e937614a4b5)), closes [#1651](https://github.com/archetech/archon/issues/1651)
+* **gatekeeper:** skip dependent replay for an unanchored creation receipt ([#2246](https://github.com/archetech/archon/issues/2246)) ([4bc48d3](https://github.com/archetech/archon/commit/4bc48d36317ca98eda7d8150a05ea930b60addbf)), closes [#1652](https://github.com/archetech/archon/issues/1652)
+
+
+
+
+
 # [0.10.0](https://github.com/archetech/archon/compare/@didcid/gatekeeper@0.9.0...@didcid/gatekeeper@0.10.0) (2026-12-18)
 
 

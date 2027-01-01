@@ -3,6 +3,33 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [0.6.0](https://github.com/archetech/archon/compare/@didcid/clients@0.5.0...@didcid/clients@0.6.0) (2027-01-01)
+
+
+### Bug Fixes
+
+* **herald:** act as Herald without changing the Keymaster's current identity ([#2378](https://github.com/archetech/archon/issues/2378)) ([2764c6d](https://github.com/archetech/archon/commit/2764c6da5ea9e93d5f8fc68e618f65fe7154d3a2))
+* **herald:** create and verify sign-in challenges as Herald ([#2364](https://github.com/archetech/archon/issues/2364)) ([9113436](https://github.com/archetech/archon/commit/9113436463b1f05baadc39f860c70df9fc5711e1))
+* **herald:** read only unread Dmail in the email poll ([#2424](https://github.com/archetech/archon/issues/2424)) ([12e020a](https://github.com/archetech/archon/commit/12e020a3f5c6bbbd5b7f4f92eac21a19b243bd30)), closes [#2408](https://github.com/archetech/archon/issues/2408)
+* **keymaster:** add rotateVaultKey so a removed vault member cannot read later items ([#2370](https://github.com/archetech/archon/issues/2370)) ([ff2be87](https://github.com/archetech/archon/commit/ff2be87d9b5ebc5e348b6feadf7165c5ccd9cfac)), closes [#2361](https://github.com/archetech/archon/issues/2361)
+* **keymaster:** keep wallet entries that do not resolve in fixWallet ([#2308](https://github.com/archetech/archon/issues/2308)) ([9cee4a5](https://github.com/archetech/archon/commit/9cee4a520c81a01872c886fae3e34f25248b6fc2)), closes [#2307](https://github.com/archetech/archon/issues/2307)
+* **keymaster:** report owned assets the wallet is missing, and offer Fix for them ([#2330](https://github.com/archetech/archon/issues/2330)) ([4ccdd05](https://github.com/archetech/archon/commit/4ccdd05083f4d532a15699a53c8d5fe8d3e3d903)), closes [#2329](https://github.com/archetech/archon/issues/2329)
+* **keymaster:** send the node mint the upstream key and bound what an added mint can charge and send ([#2255](https://github.com/archetech/archon/issues/2255)) ([b2bed06](https://github.com/archetech/archon/commit/b2bed06c87388e2431345ab047008a514f5586c3))
+
+
+### Features
+
+* **gatekeeper:** index assets by controller ([#2323](https://github.com/archetech/archon/issues/2323)) ([a3d8e1b](https://github.com/archetech/archon/commit/a3d8e1b868d8de749024f37be0f727d443c6977f))
+* **keymaster:** add NIP-44 v2 encryption and decryption for Nostr identities ([#2341](https://github.com/archetech/archon/issues/2341)) ([e07e346](https://github.com/archetech/archon/commit/e07e346a874147617a73314099695ab00dbadd74)), closes [#239](https://github.com/archetech/archon/issues/239)
+* **keymaster:** back up wallets without owned lists, and rebuild them on recovery ([#2325](https://github.com/archetech/archon/issues/2325)) ([0be7806](https://github.com/archetech/archon/commit/0be78061105cc5a63f005dbd727e5633ec67e96f)), closes [#2304](https://github.com/archetech/archon/issues/2304)
+* **keymaster:** keep owned assets in a store of their own ([#2326](https://github.com/archetech/archon/issues/2326)) ([7c2037f](https://github.com/archetech/archon/commit/7c2037f116785b18a541b253476279400cfe407c)), closes [#2304](https://github.com/archetech/archon/issues/2304) [#2304](https://github.com/archetech/archon/issues/2304) [#2304](https://github.com/archetech/archon/issues/2304)
+* **keymaster:** store a Memeplex paper's PDF and source ([#2353](https://github.com/archetech/archon/issues/2353)) ([9413042](https://github.com/archetech/archon/commit/94130420ff91595ac9f685f88c4abcf2ce905eca)), closes [#2351](https://github.com/archetech/archon/issues/2351)
+* **memepool:** pass the pages' indexer and node reads through the service ([#2343](https://github.com/archetech/archon/issues/2343)) ([ddd569d](https://github.com/archetech/archon/commit/ddd569d1b76e4d520f275d5fcfa8f953ae9908d9)), closes [#2305](https://github.com/archetech/archon/issues/2305)
+
+
+
+
+
 # [0.5.0](https://github.com/archetech/archon/compare/@didcid/clients@0.4.0...@didcid/clients@0.5.0) (2026-12-18)
 
 
