@@ -133,6 +133,14 @@ MAX_SAFE_INTEGER = 2**53 - 1
 # one, so this covers a backup made up to that many rotations ago.
 KEY_SEARCH_AHEAD = 100
 
+
+def _key_indexes(stored: int) -> list[int]:
+    """The indexes at which an identity's keys are looked for: its stored
+    index and the ones before it, then up to KEY_SEARCH_AHEAD after it, for a
+    wallet restored from a backup older than the identity's latest key
+    rotation."""
+    return [*range(stored, -1, -1), *range(stored + 1, stored + KEY_SEARCH_AHEAD + 1)]
+
 # What Keymaster says of a grant request it cannot read, by why.
 _REQUEST_REFUSALS = {
     "deleted": "deleted",
@@ -1207,7 +1215,7 @@ class Keymaster:
         # NUT-11 and BIP-340 work on the x-coordinate, so either parity prefix names
         # the same key.
         wanted = {key.lower()[-64:] for key in public_keys}
-        for index in range(id_info.get("index", 0), -1, -1):
+        for index in _key_indexes(id_info.get("index", 0)):
             keypair = await self.derive_key_pair(id_info["account"], index, wallet)
             if self._compressed_key_hex(keypair["publicJwk"])[-64:] in wanted:
                 d = keypair["privateJwk"]["d"]
@@ -1910,7 +1918,7 @@ class Keymaster:
         then up to KEY_SEARCH_AHEAD indexes after it, for a wallet restored from
         a backup older than the identity's latest key rotation."""
         stored = id_info.get("index", 0)
-        for index in [*range(stored, -1, -1), *range(stored + 1, stored + KEY_SEARCH_AHEAD + 1)]:
+        for index in _key_indexes(stored):
             keypair = await self.derive_key_pair(id_info["account"], index, wallet)
             if (keypair["publicJwk"].get("x") == public_key.get("x")
                     and keypair["publicJwk"].get("y") == public_key.get("y")):
@@ -1951,15 +1959,13 @@ class Keymaster:
         ciphertext: str,
     ) -> str:
         root = await self._root_node(wallet)
-        index = id_info.get("index", 0)
-
-        while index >= 0:
+        for index in _key_indexes(id_info.get("index", 0)):
             path = f"m/44'/0'/{id_info['account']}'/0/{index}"
             keypair = private_key_to_jwk_pair(derive_private_key_bytes(root, path))
             try:
                 return decrypt_message(keypair["privateJwk"], ciphertext)
             except Exception:
-                index -= 1
+                continue
 
         raise KeymasterError("ID can't decrypt ciphertext")
 
@@ -4335,15 +4341,14 @@ class Keymaster:
         if not isinstance(ciphertext, str) or not ciphertext:
             raise KeymasterError("Encrypted payload is missing ciphertext")
         root = await self._root_node(wallet)
-        index = id_info.get("index", 0)
-        while index >= 0:
+        for index in _key_indexes(id_info.get("index", 0)):
             path = f"m/44'/0'/{id_info['account']}'/0/{index}"
             keypair = private_key_to_jwk_pair(derive_private_key_bytes(root, path))
             try:
                 _ = sender_public_jwk
                 return decrypt_message(keypair["privateJwk"], ciphertext)
             except Exception:
-                index -= 1
+                continue
         raise KeymasterError("ID can't decrypt ciphertext")
 
     async def encrypt_json(self, value: Any, receiver: str, options: dict[str, Any] | None = None) -> str:

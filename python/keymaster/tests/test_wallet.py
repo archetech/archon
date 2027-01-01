@@ -318,6 +318,17 @@ def test_signing_finds_a_rotated_key_past_the_stored_index(testbed):
     assert run(km.verify_proof(signed))
 
 
+def test_decryption_finds_a_rotated_key_past_the_stored_index(testbed):
+    km = testbed.keymaster
+    did = run(km.create_id("Bob"))
+    before = run(km.load_wallet())
+    assert run(km.rotate_keys())
+    run(km.save_wallet(before, overwrite=True))
+
+    message = run(km.encrypt_message("hello", did))
+    assert run(km.decrypt_message(message)) == "hello"
+
+
 def test_check_did_reports_a_key_the_wallet_cannot_derive(testbed):
     km = testbed.keymaster
     did = run(km.create_id("Bob"))

@@ -200,6 +200,20 @@ const REMOTE_NAME_LOOKUP_TIMEOUT_MS = 2000;
 // one, so this covers a backup made up to that many rotations ago.
 const KEY_SEARCH_AHEAD = 100;
 
+// The indexes at which an identity's keys are looked for: its stored index and
+// the ones before it, then up to KEY_SEARCH_AHEAD after it, for a wallet
+// restored from a backup older than the identity's latest key rotation.
+function keyIndexes(stored: number): number[] {
+    const indexes: number[] = [];
+    for (let index = stored; index >= 0; index--) {
+        indexes.push(index);
+    }
+    for (let index = stored + 1; index <= stored + KEY_SEARCH_AHEAD; index++) {
+        indexes.push(index);
+    }
+    return indexes;
+}
+
 type HDKeyLike = { derive(path: string): { privateKey?: Uint8Array | null } };
 // Registries with no chain to anchor an operation: what a node accepts on one
 // of them is in effect at once.
@@ -1534,13 +1548,7 @@ export default class Keymaster implements KeymasterInterface {
             return keypair.publicJwk.x === publicJwk.x && keypair.publicJwk.y === publicJwk.y ? keypair : null;
         };
 
-        for (let index = id.index; index >= 0; index--) {
-            const keypair = at(index);
-            if (keypair) {
-                return { index, keypair };
-            }
-        }
-        for (let index = id.index + 1; index <= id.index + KEY_SEARCH_AHEAD; index++) {
+        for (const index of keyIndexes(id.index)) {
             const keypair = at(index);
             if (keypair) {
                 return { index, keypair };
@@ -2175,17 +2183,14 @@ export default class Keymaster implements KeymasterInterface {
     private async decryptWithDerivedKeys(wallet: WalletFile, id: IDInfo, senderPublicJwk: EcdsaJwkPublic, ciphertext: string): Promise<string> {
         const hdkey = await this.getHDKeyFromCacheOrMnemonic(wallet);
 
-        // Try all private keys for this ID, starting with the most recent and working backward
-        let index = id.index;
-        while (index >= 0) {
-            const path = `m/44'/0'/${id.account}'/0/${index}`;
-            const didkey = hdkey.derive(path);
+        for (const index of keyIndexes(id.index)) {
+            const didkey = hdkey.derive(`m/44'/0'/${id.account}'/0/${index}`);
             const receiverKeypair = this.cipher.generateJwk(didkey.privateKey!);
             try {
                 return this.cipher.decryptMessage(receiverKeypair.privateJwk, ciphertext, senderPublicJwk);
             }
-            catch (error) {
-                index -= 1;
+            catch {
+                // Not this key; try the next.
             }
         }
 
@@ -3906,7 +3911,7 @@ export default class Keymaster implements KeymasterInterface {
         // the same key.
         const xOnly = (key: string) => key.toLowerCase().slice(-64);
         const wanted = new Set(publicKeys.map(xOnly));
-        for (let i = id.index; i >= 0; i--) {
+        for (const i of keyIndexes(id.index)) {
             const didkey = hdkey.derive(`m/44'/0'/${id.account}'/0/${i}`);
             if (wanted.has(xOnly(Buffer.from(didkey.publicKey!).toString('hex')))) {
                 return Buffer.from(didkey.privateKey!).toString('hex');

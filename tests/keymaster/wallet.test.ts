@@ -868,6 +868,16 @@ describe('recoverWallet', () => {
         expect(await keymaster.verifyProof(signed)).toBe(true);
     });
 
+    it('decrypts with a rotated key in a wallet restored without catching up its index', async () => {
+        const did = await keymaster.createId('Bob', { registry: 'local' });
+        const before = await keymaster.loadWallet();
+        await keymaster.rotateKeys();
+        await keymaster.saveWallet(before, true);
+
+        const message = await keymaster.encryptMessage('hello', did, { registry: 'local' });
+        expect(await keymaster.decryptMessage(message)).toBe('hello');
+    });
+
     it('reports an identity whose current key the wallet cannot derive', async () => {
         const did = await keymaster.createId('Bob');
         const wallet = await keymaster.loadWallet();
