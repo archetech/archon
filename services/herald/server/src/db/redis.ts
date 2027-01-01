@@ -1,5 +1,5 @@
 import { Redis } from 'ioredis';
-import { DatabaseInterface, User, ReplyToken, EmailMapping } from './interfaces.js';
+import { DatabaseInterface, User, ReplyToken, EmailMapping, OAuthClientRecord } from './interfaces.js';
 
 const REDIS_NOT_STARTED_ERROR = 'Redis not started. Call init() first.';
 
@@ -27,6 +27,10 @@ export class DbRedis implements DatabaseInterface {
 
     private get emailMappingsKey(): string {
         return `${this.namespace}:emailMappings`;
+    }
+
+    private get oauthClientsKey(): string {
+        return `${this.namespace}:oauthClients`;
     }
 
     async init(): Promise<void> {
@@ -151,5 +155,27 @@ export class DbRedis implements DatabaseInterface {
         if (!this.redis) throw new Error(REDIS_NOT_STARTED_ERROR);
         const payload = await this.redis.hget(this.emailMappingsKey, dmailDid);
         return payload ? JSON.parse(payload) as EmailMapping : null;
+    }
+
+    async setOAuthClient(client: OAuthClientRecord): Promise<void> {
+        if (!this.redis) throw new Error(REDIS_NOT_STARTED_ERROR);
+        await this.redis.hset(this.oauthClientsKey, client.client_id, JSON.stringify(client));
+    }
+
+    async getOAuthClient(clientId: string): Promise<OAuthClientRecord | null> {
+        if (!this.redis) throw new Error(REDIS_NOT_STARTED_ERROR);
+        const payload = await this.redis.hget(this.oauthClientsKey, clientId);
+        return payload ? JSON.parse(payload) as OAuthClientRecord : null;
+    }
+
+    async deleteOAuthClient(clientId: string): Promise<boolean> {
+        if (!this.redis) throw new Error(REDIS_NOT_STARTED_ERROR);
+        return (await this.redis.hdel(this.oauthClientsKey, clientId)) > 0;
+    }
+
+    async listOAuthClients(): Promise<OAuthClientRecord[]> {
+        if (!this.redis) throw new Error(REDIS_NOT_STARTED_ERROR);
+        const records = await this.redis.hgetall(this.oauthClientsKey);
+        return Object.values(records).map(payload => JSON.parse(payload) as OAuthClientRecord);
     }
 }

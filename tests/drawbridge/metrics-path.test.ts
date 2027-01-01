@@ -14,6 +14,7 @@ describe('metrics route labels', () => {
         ['/names/poppy/api/members/alice', '/names/poppy/api/members/:name'],
         ['/names/poppy/api/dids/did:cid:bagaaiera', '/names/poppy/api/dids/:did'],
         ['/names/api/poppy/connections/agt_xyz', '/names/api/poppy/connections/:id'],
+        ['/names/oauth/clients/0f3a9c', '/names/oauth/clients/:id'],
         ['/names/poppy/token', '/names/poppy/token'],
         ['/api/v1/did/did:cid:bagaaiera', '/api/v1/did/:did'],
         ['/cashu/v1/info', '/cashu/v1/info'],

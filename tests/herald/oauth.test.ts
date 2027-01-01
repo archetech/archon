@@ -6,6 +6,8 @@ import path from 'path';
 import crypto from 'crypto';
 import request from 'supertest';
 
+import { DbJson } from '../../services/herald/server/src/db/json.ts';
+
 // The module reads ARCHON_HERALD_JWT_KEY_PATH at evaluation time and defaults it
 // to /app/server/data, so the env has to be set before the dynamic import below.
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'herald-oauth-'));
@@ -20,6 +22,11 @@ process.env.ARCHON_HERALD_DOMAIN = 'archon.test';
 delete process.env.ARCHON_HERALD_SENDGRID_API_KEY;
 
 const adminKey = 'test-admin-key';
+
+// Registered clients are kept in a real JSON database, which a test can open
+// again as Herald does after a restart.
+const dbPath = path.join(tmpDir, 'db.json');
+const store = new DbJson(dbPath);
 
 let app: express.Express;
 let logSpy: any;
@@ -37,6 +44,7 @@ beforeAll(async () => {
     const router = createOAuthRoutes(
         () => keymasterImpl,
         (did: string) => memberImpl(did),
+        store,
     );
 
     app = express();
@@ -401,7 +409,7 @@ describe('registered clients', () => {
         const { createOAuthRoutes } = await import('../../services/herald/server/src/oauth/index.ts');
         process.env = saved;
         const fresh = express();
-        fresh.use('/oauth', createOAuthRoutes(() => ({ createChallenge: async () => 'did:cid:c' }), () => null));
+        fresh.use('/oauth', createOAuthRoutes(() => ({ createChallenge: async () => 'did:cid:c' }), () => null, store));
         return fresh;
     }
 
@@ -441,7 +449,7 @@ describe('a members-only client', () => {
         process.env = saved;
         membersApp = express();
         membersApp.use(express.json());
-        membersApp.use('/oauth', createOAuthRoutes(() => keymasterImpl, (did: string) => memberImpl(did)));
+        membersApp.use('/oauth', createOAuthRoutes(() => keymasterImpl, (did: string) => memberImpl(did), store));
     });
 
     async function authorizeThenCallback(member: any) {
@@ -834,6 +842,135 @@ describe('client registration', () => {
         // Past client auth (would be 401 otherwise), failing on the code instead.
         expect(response.status).toBe(400);
         expect(response.body).toMatchObject({ error: 'invalid_grant' });
+    });
+
+    it('keeps only a hash of the secret, and refuses a wrong secret', async () => {
+        const registered = await request(app)
+            .post('/oauth/clients')
+            .set('X-Archon-Admin-Key', adminKey)
+            .send({ name: 'Hashed', redirect_uris: ['https://hashed.test/cb'] });
+
+        const stored = await store.getOAuthClient(registered.body.client_id);
+        expect(stored).toMatchObject({ client_id: registered.body.client_id, name: 'Hashed', members_only: false });
+        expect(stored!.secret_hash).toBe(crypto.createHash('sha256').update(registered.body.client_secret).digest('hex'));
+        expect(fs.readFileSync(dbPath, 'utf8')).not.toContain(registered.body.client_secret);
+
+        const response = await request(app)
+            .post('/oauth/token')
+            .send({
+                grant_type: 'authorization_code',
+                code: 'no-such-code',
+                client_id: registered.body.client_id,
+                client_secret: 'f'.repeat(64),
+            });
+        expect(response.status).toBe(401);
+        expect(response.body).toEqual({ error: 'invalid_client' });
+    });
+
+    it('lists the clients without their secrets, the configured one first', async () => {
+        const registered = await request(app)
+            .post('/oauth/clients')
+            .set('X-Archon-Admin-Key', adminKey)
+            .send({ name: 'Listed', redirect_uris: ['https://listed.test/cb'], members_only: true });
+
+        expect((await request(app).get('/oauth/clients')).status).toBe(401);
+        const response = await request(app).get('/oauth/clients').set('X-Archon-Admin-Key', adminKey);
+        expect(response.status).toBe(200);
+        expect(response.body.clients[0]).toEqual({
+            client_id: 'demo-client',
+            name: 'Demo Application',
+            redirect_uris: ['http://localhost:3001/callback', 'http://localhost:4000/callback'],
+            members_only: false,
+            configured: true,
+        });
+        expect(response.body.clients).toContainEqual({
+            client_id: registered.body.client_id,
+            name: 'Listed',
+            redirect_uris: ['https://listed.test/cb'],
+            members_only: true,
+            created_at: expect.any(String),
+        });
+        expect(JSON.stringify(response.body)).not.toMatch(/secret/);
+    });
+
+    it('removes a registered client, and not the configured one', async () => {
+        const registered = await request(app)
+            .post('/oauth/clients')
+            .set('X-Archon-Admin-Key', adminKey)
+            .send({ name: 'Removed', redirect_uris: ['https://removed.test/cb'] });
+        const id = registered.body.client_id;
+
+        expect((await request(app).delete(`/oauth/clients/${id}`)).status).toBe(401);
+        const removed = await request(app).delete(`/oauth/clients/${id}`).set('X-Archon-Admin-Key', adminKey);
+        expect(removed.status).toBe(200);
+        expect(removed.body).toEqual({ ok: true });
+        expect(await store.getOAuthClient(id)).toBeNull();
+
+        const again = await request(app).delete(`/oauth/clients/${id}`).set('X-Archon-Admin-Key', adminKey);
+        expect(again.status).toBe(404);
+
+        const authorize = await request(app)
+            .get(`/oauth/authorize?client_id=${id}&redirect_uri=https://removed.test/cb&response_type=code`)
+            .set('Accept', 'application/json');
+        expect(authorize.status).toBe(400);
+        expect(authorize.body.error).toBe('invalid_client');
+
+        const configured = await request(app).delete('/oauth/clients/demo-client').set('X-Archon-Admin-Key', adminKey);
+        expect(configured.status).toBe(409);
+    });
+
+    it('gives no code when the client was removed after the authorization started', async () => {
+        const registered = await request(app)
+            .post('/oauth/clients')
+            .set('X-Archon-Admin-Key', adminKey)
+            .send({ name: 'Gone', redirect_uris: ['https://gone.test/cb'] });
+        keymasterImpl = {
+            createChallenge: jest.fn<any>().mockResolvedValue('did:cid:gone-challenge'),
+            verifyResponse: jest.fn<any>().mockResolvedValue({ match: true, challenge: 'did:cid:gone-challenge', responder: 'did:cid:alice' }),
+        };
+        await request(app)
+            .get(`/oauth/authorize?client_id=${registered.body.client_id}&redirect_uri=https://gone.test/cb&response_type=code`)
+            .set('Accept', 'application/json')
+            .expect(200);
+        await request(app).delete(`/oauth/clients/${registered.body.client_id}`).set('X-Archon-Admin-Key', adminKey).expect(200);
+
+        const callback = await request(app).post('/oauth/callback').send({ response: 'did:cid:gone-response' });
+        expect(callback.status).toBe(400);
+        expect(callback.body).toEqual({ error: 'invalid_client' });
+    });
+
+    it('knows a registered client after a restart with the same database', async () => {
+        const registered = await request(app)
+            .post('/oauth/clients')
+            .set('X-Archon-Admin-Key', adminKey)
+            .send({ name: 'Survivor', redirect_uris: ['https://survivor.test/cb'] });
+
+        jest.resetModules();
+        const { createOAuthRoutes } = await import('../../services/herald/server/src/oauth/index.ts');
+        const { DbJson: ReopenedDb } = await import('../../services/herald/server/src/db/json.ts');
+        const restarted = express();
+        restarted.use(express.json());
+        restarted.use('/oauth', createOAuthRoutes(
+            () => ({ createChallenge: async () => 'did:cid:restart-challenge' }),
+            () => null,
+            new ReopenedDb(dbPath),
+        ));
+
+        const authorize = await request(restarted)
+            .get(`/oauth/authorize?client_id=${registered.body.client_id}&redirect_uri=https://survivor.test/cb&response_type=code`)
+            .set('Accept', 'application/json');
+        expect(authorize.status).toBe(200);
+
+        const token = await request(restarted)
+            .post('/oauth/token')
+            .send({
+                grant_type: 'authorization_code',
+                code: 'no-such-code',
+                client_id: registered.body.client_id,
+                client_secret: registered.body.client_secret,
+            });
+        expect(token.status).toBe(400);
+        expect(token.body).toMatchObject({ error: 'invalid_grant' });
     });
 });
 
