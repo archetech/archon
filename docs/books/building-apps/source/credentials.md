@@ -45,7 +45,8 @@ A verifier asks with a challenge that lists what it wants: `createChallenge({ cr
 1. the credential's DID and the presentation both resolve and hold encrypted data, so a revoked credential, whose DID was deleted, is dropped;
 2. the presentation holds the same content as the credential's DID holds now, by its hash, so a credential the issuer has since changed is dropped;
 3. its proof is a valid signature by the issuer it names, with the key the issuer had when it signed;
-4. it names the DID it was presented under as its `id`.
+4. it names the DID it was presented under as its `id`;
+5. its subject is the `responder`. A credential vouches only for its subject, and anyone it has been presented to, or who reads a copy its holder published with `reveal`, can present it again, so one presented by anyone else is dropped.
 
 It then assigns the kept credentials to the requests, one each, by schema and issuer, and sets `match` only if every request is met and the response is still at its first version, whose creator is the `responder`. `requested` and `fulfilled` count the requests; only `match` says the response is good. The kept credentials are in `vps`.
 

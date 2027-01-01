@@ -50,8 +50,10 @@ class ClubVote:
 
         return cls(keymaster, organiser, poll)
 
-    # Records a ballot a member sent. update_poll refuses a ballot from
-    # anyone who is not a voter, and any ballot after the deadline. A second
+    # Records a ballot a member sent. update_poll takes the ballot's voter
+    # from the identity that created it, refuses a ballot that was ever
+    # controlled by anyone else, from anyone who is not a voter, and any
+    # ballot after the deadline, and counts the version it records. A second
     # ballot from the same voter replaces the first. update_poll records a
     # ballot in the poll the ballot names, so the vote first checks that it
     # is this poll.

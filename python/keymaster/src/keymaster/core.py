@@ -299,6 +299,38 @@ class _WalletLock:
         self.release()
 
 
+def _voter_of(versions: list[dict[str, Any]]) -> str | None:
+    """A ballot's voter is whoever created its asset: the controller of its
+    first version. Its current controller is not, because an asset's owner can
+    transfer it to any identity without that identity's consent. Gatekeeper
+    accepts each update only when the previous version's controller signs it,
+    so when every version has the creator as its controller, the creator wrote
+    every version. A ballot whose controller has ever been anyone else is from
+    no one."""
+    if not versions:
+        return None
+    creator = (versions[0].get("didDocument") or {}).get("controller")
+    if not isinstance(creator, str) or creator == "":
+        return None
+    if all((version.get("didDocument") or {}).get("controller") == creator for version in versions):
+        return creator
+    return None
+
+
+def _recorded_ballot(text: str) -> tuple[str, str | None]:
+    """What a poll stores for a recorded ballot: its DID and the version that
+    was recorded, which is the version counted. A poll recorded before versions
+    were stored holds the ballot's DID alone, and its current version is
+    counted."""
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return text, None
+    if isinstance(parsed, dict) and isinstance(parsed.get("ballot"), str) and isinstance(parsed.get("versionId"), str):
+        return parsed["ballot"], parsed["versionId"]
+    return text, None
+
+
 class _RootCache(NamedTuple):
     # An HD root, the BIP39 seed the SLIP-0010 curves derive from, and the
     # identity of the wallet both came from. One value, so a root can never be
@@ -309,6 +341,25 @@ class _RootCache(NamedTuple):
     root: Any
     seed: bytes
     id: str | None
+
+
+
+def _sender_of(versions: list[dict[str, Any]]) -> str | None:
+    """A dmail's sender is whoever created its asset: the controller of its
+    first version. Its current controller is not, because an asset's owner can
+    transfer it to any identity without that identity's consent. Gatekeeper
+    accepts each update only when the previous version's controller signs it,
+    so when every version has the creator as its controller, the creator wrote
+    every version. A dmail whose controller has ever been anyone else is from
+    no one."""
+    if not versions:
+        return None
+    creator = (versions[0].get("didDocument") or {}).get("controller")
+    if not isinstance(creator, str) or creator == "":
+        return None
+    if all((version.get("didDocument") or {}).get("controller") == creator for version in versions):
+        return creator
+    return None
 
 
 class Keymaster:
@@ -4509,9 +4560,14 @@ class Keymaster:
             if not ballot_buffer:
                 continue
 
-            ballot_did = ballot_buffer.decode("utf-8")
-            decrypted = await self.decrypt_json(ballot_did)
-            vote = decrypted.get("vote")
+            ballot_did, version_id = _recorded_ballot(ballot_buffer.decode("utf-8"))
+            try:
+                ballot_doc = await self.resolve_did(ballot_did, {"versionId": version_id} if version_id else None)
+                decrypted = await self._decrypt_resolved_json(ballot_doc)
+                vote = decrypted.get("vote")
+            except Exception:
+                # A ballot that can no longer be read is not counted.
+                continue
             option_name = "spoil" if vote == 0 else config["options"][vote - 1]
             received = item_meta.get("added", "") if isinstance(item_meta, dict) else ""
 
@@ -4615,10 +4671,11 @@ class Keymaster:
         )
 
     async def view_ballot(self, ballot_did: str) -> dict[str, Any]:
-        ballot_doc = await self.resolve_did(ballot_did)
+        did_ballot = await self.lookup_did(ballot_did)
+        histories = await self.gatekeeper.resolve_versions([did_ballot])
         result: dict[str, Any] = {
             "poll": "",
-            "voter": ballot_doc.get("didDocument", {}).get("controller") or None,
+            "voter": _voter_of(histories[0] if histories else []),
         }
 
         try:
@@ -4639,11 +4696,17 @@ class Keymaster:
     async def update_poll(self, ballot: str, identity: str | None = None) -> bool:
         id_info = await self.fetch_id_info(identity)
         did_ballot = await self.lookup_did(ballot)
-        ballot_doc = await self.resolve_did(did_ballot)
-        voter_did = ballot_doc.get("didDocument", {}).get("controller")
+        histories = await self.gatekeeper.resolve_versions([did_ballot])
+        versions = histories[0] if histories else []
+        voter_did = _voter_of(versions)
+        ballot_doc = versions[-1] if versions else {}
+        metadata = ballot_doc.get("didDocumentMetadata") or {}
+        version_id = metadata.get("versionId")
+        if not voter_did or metadata.get("deactivated") or not isinstance(version_id, str):
+            raise KeymasterError("Invalid parameter: ballot")
 
         try:
-            ballot_data = await self.decrypt_json(did_ballot, identity)
+            ballot_data = await self._decrypt_resolved_json(ballot_doc, identity)
             if not ballot_data.get("poll") or ballot_data.get("vote") is None:
                 raise KeymasterError("Invalid parameter: ballot")
         except Exception as exc:
@@ -4674,8 +4737,11 @@ class Keymaster:
         if not isinstance(vote, int) or vote < 0 or vote > len(config["options"]):
             raise KeymasterError("Invalid parameter: ballot.vote")
 
+        # Stored under the voter's ballot key, with the version recorded, so
+        # that a later change to the ballot does not change the count.
         ballot_key = self.generate_ballot_key(vault, voter_did)
-        await self.add_vault_item(did_poll, ballot_key, did_ballot.encode("utf-8"), identity)
+        recorded = json.dumps({"ballot": did_ballot, "versionId": version_id}, separators=(",", ":"))
+        await self.add_vault_item(did_poll, ballot_key, recorded.encode("utf-8"), identity)
         return True
 
     async def publish_poll(self, poll_id: str, options: dict[str, Any] | None = None) -> bool:
@@ -4978,17 +5044,24 @@ class Keymaster:
         did_to_name = self.build_did_name_map(wallet)
         dmail_list: dict[str, Any] = {}
 
-        for did, entry in dmail_map.items():
-            tags = entry.get("tags", []) if isinstance(entry, dict) else []
-            if tag is not None and tag not in tags:
+        selected = [
+            (did, entry.get("tags", []) if isinstance(entry, dict) else [])
+            for did, entry in dmail_map.items()
+        ]
+        selected = [(did, tags) for did, tags in selected if tag is None or tag in tags]
+        histories = await self.gatekeeper.resolve_versions([did for did, _ in selected]) if selected else []
+
+        for index, (did, tags) in enumerate(selected):
+            versions = histories[index] if index < len(histories) else []
+            controller = _sender_of(versions)
+            if controller is None:
                 continue
             try:
                 message = await self.get_dmail_message(did, None, identity)
                 if not message:
                     continue
 
-                docs = await self.resolve_did(did)
-                controller = docs.get("didDocument", {}).get("controller") or ""
+                docs = versions[-1]
                 attachments = await self.list_dmail_attachments(did, None, identity)
                 dmail_list[did] = {
                     "message": message,
@@ -5689,6 +5762,10 @@ class Keymaster:
         requests = challenge.get("credentials") if isinstance(challenge.get("credentials"), list) else []
         presented: set[str] = set()
         accepted: list[dict[str, Any]] = []
+        # The response's own contents are its author's to write, and may name
+        # a responder of their choosing.
+        response.pop("responder", None)
+        responder = self._responder_of(response_doc)
 
         for entry in response.get("credentials") or []:
             # Responses from before presentation DIDs embedded the credential
@@ -5736,6 +5813,13 @@ class Keymaster:
             elif (vc_doc.get("didDocument") or {}).get("controller") != issuer:
                 continue
 
+            # A credential vouches only for its subject, so it counts only when
+            # the responder presents it about themselves. Anyone it was shown
+            # to, or who reads a published copy, could present it otherwise.
+            subject = vp.get("credentialSubject")
+            if responder is None or not isinstance(subject, dict) or subject.get("id") != responder:
+                continue
+
             presented.add(entry["vc"])
             accepted.append(vp)
 
@@ -5748,10 +5832,6 @@ class Keymaster:
         used = set(assigned)
 
         response["vps"] = [vp for index, vp in enumerate(accepted) if index in used]
-        # The response's own contents are its author's to write, and may name
-        # a responder of their choosing.
-        response.pop("responder", None)
-        responder = self._responder_of(response_doc)
         response["match"] = responder is not None and all(index >= 0 for index in assigned)
         if responder is not None:
             response["responder"] = responder

@@ -150,6 +150,17 @@ class FakeGatekeeper:
                 "didDocumentMetadata": {},
             }
         options = options or {}
+        version_id = options.get("versionId")
+        if version_id:
+            # Each version is found by its ID, as Gatekeeper finds it, whether
+            # or not the test opts in to historical resolution.
+            for version in self.history.get(did, []):
+                if version["didDocumentMetadata"].get("versionId") == version_id:
+                    return deepcopy(version)
+            return {
+                "didResolutionMetadata": {"error": "notFound"},
+                "didDocumentMetadata": {},
+            }
         version_time = options.get("versionTime")
         version_sequence = options.get("versionSequence")
         if not self.historical or (not version_time and not version_sequence):
@@ -227,6 +238,9 @@ class FakeGatekeeper:
         self.docs[did] = current
         self._record(did)
         return True
+
+    async def resolve_versions(self, dids: list[str]) -> list[list[dict[str, Any]]]:
+        return [deepcopy(self.history.get(did, [])) for did in dids]
 
     async def list_controlled_assets(
         self, controller: str, after: str | None = None, limit: int | None = None,
