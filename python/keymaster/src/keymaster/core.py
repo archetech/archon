@@ -1109,14 +1109,24 @@ class Keymaster:
             raise KeymasterError("Invalid parameter: id")
         return keypair
 
-    async def add_nostr(self, name: str | None = None) -> dict[str, str]:
-        keypair = await self.fetch_key_pair(name)
-        if not keypair:
-            raise KeymasterError("Invalid parameter: id")
+    async def derive_nostr_key_pair(self, account: int, wallet: dict[str, Any] | None = None) -> dict[str, dict[str, str]]:
+        # An identity's Nostr key, at the NIP-06 path with the identity's
+        # account, so that it is never the key that signs its DID operations.
+        root = await self._root_node(wallet)
+        return private_key_to_jwk_pair(derive_private_key_bytes(root, f"m/44'/1237'/{account}'/0/0"))
 
+    async def add_nostr(self, name: str | None = None) -> dict[str, str]:
+        # The Nostr key is derived apart from the identity's signing key, so
+        # exporting it to a Nostr client gives that client no control of the DID.
+        # An identity that already holds a Nostr key keeps it, so that adding
+        # again does not change its Nostr identity.
+        id_info = await self.fetch_id_info(name)
+        stored = (id_info.get("nostr") or {}).get("nsec")
+        if isinstance(stored, str) and stored:
+            return jwk_to_nostr(nsec_to_jwk(stored)["publicJwk"])
+        keypair = await self.derive_nostr_key_pair(id_info["account"])
         nostr = jwk_to_nostr(keypair["publicJwk"])
         nsec = jwk_to_nsec(keypair["privateJwk"])
-        id_info = await self.fetch_id_info(name)
         await self.merge_data(id_info["did"], {"nostr": nostr})
         await self.store_nostr_nsec(nsec, name)
         return nostr
@@ -1152,10 +1162,9 @@ class Keymaster:
             if isinstance(stored_nsec, str) and stored_nsec:
                 return stored_nsec
 
-        keypair = await self.fetch_key_pair(name)
-        if not keypair:
-            raise KeymasterError("Invalid parameter: id")
-        return jwk_to_nsec(keypair["privateJwk"])
+        # Without a Nostr key there is nothing to export: the identity's own
+        # key would give whoever holds it control of the DID.
+        raise KeymasterError("Invalid parameter: no Nostr key")
 
     async def _conversation_key(self, peer: str, name: str | None) -> bytes:
         if name is not None and (not isinstance(name, str) or not name):
