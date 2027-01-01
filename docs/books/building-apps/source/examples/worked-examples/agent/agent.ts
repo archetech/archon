@@ -72,8 +72,8 @@ export default async function payingAgent({ keymaster, newKeymaster, log }: Book
             body: JSON.stringify(body),
         });
         const signIn = async () => {
-            const { challenge } = await (await fetch(`${api.base}/challenge`)).json();
-            return post('/session', { response: await agentsWallet.createResponse(challenge) });
+            const { challenge, secret } = await (await fetch(`${api.base}/challenge`)).json();
+            return post('/session', { response: await agentsWallet.createResponse(challenge), secret });
         };
 
         // The owner gives the agent 12 sats, the most it may lose to the agent,

@@ -36,6 +36,8 @@ The Keymaster's Gatekeeper client does not pay a `402` itself. An app that pays 
 
 <!-- example: payments/l402.ts -->
 
+The app keeps a Lightning credential, the macaroon with the preimage, before it sends the request, so a request that fails is sent again with it instead of paying again. It keeps the `operationId` of a Cashu payment, and if the request fails or the node refuses the token, takes the token back with `reclaimCashu`; a token the node did redeem gives nothing back.
+
 An app charges for its own API the same way, with its own identity's wallet: for Lightning, it creates an invoice with `createLightningInvoice`, ties it to the request, and serves the request once `checkLightningPayment` says it was paid. For Cashu, it hands out a NUT-18 payment request for a mint it trusts (`PaymentRequest` from `@cashu/cashu-ts`), takes a token with the request, and redeems it with `receiveCashu` before serving it, comparing what `receiveCashu` reports received with the price. Chapter 13's paid API does this.
 
 ## Cashu
@@ -48,7 +50,7 @@ Holding ecash means trusting its mint. The mint holds the sats behind every toke
 
 - `addCashu()` adds the node's own mint, which Drawbridge serves at `<public address>/cashu`. Keymaster reaches it through the node, as for every other node request.
 - `addCashuMint(url)` adds another mint by its address. Keymaster reaches it only over HTTPS to a public address.
-- `listCashuMints()`, `removeCashuMint(url)`, and `removeCashu()` for the node's mint, which refuse to discard ecash or open operations unless `force` is given.
+- `listCashuMints()` lists the identity's mints. `removeCashuMint(url)` removes one mint, and `removeCashu()` removes every mint from the identity. Both refuse to discard ecash or open operations unless `force` is given, and with `force`, `removeCashu()` discards the ecash at every mint.
 
 Keymaster never contacts a mint the identity has not added: it refuses a token from any other mint before making a request.
 

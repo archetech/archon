@@ -20,14 +20,14 @@ This book walks a developer from an empty project to a working app on Archon. Ea
 - [10. Publishing](publishing.md): Memeplex objects, grants, kinds and reading them back.
 - [11. Agents](agents.md): an AI agent's own identity, the MCP server and what an agent should not do.
 - [12. Running it in production](production.md): nodes, Drawbridge, Compose profiles, backups, monitoring and upgrades.
-- [13. Worked examples](worked-examples.md): a credential-gated community, a paid API and a publishing site.
+- [13. Worked examples](worked-examples.md): ten complete apps, among them a credential-gated community, a paid API, a publishing site, a notary and an exchange with an age check, and signing in to an existing app through Herald.
 - [14. Security](security.md): what anyone can do on a node, and what an app must get right.
 
 ## Reading the examples
 
 An example is a TypeScript module whose default export is an async function. The function is given a Keymaster with a new, empty wallet, a way to make another one on the same node (a second user, or a second device), the node itself, and a `log` function; `book.ts` in `docs/books/lib`, which every book's examples share, describes them. A Python example is a script that prints what it shows. Most pass an async function to `run` from `docs/books/lib/book.py`, which calls it with the same things in snake case, its Keymasters connected to the node at `ARCHON_GATEKEEPER_URL`; `setup/service.py` reads its settings itself. The Python examples run against the test stack, except those that anchor on `BTC:mainnet`, listed in `tests/books/building-apps/chain.json`, which run in the same suite against the book's test node (`tests/books/chain-node.ts`): the in-process node of the TypeScript examples served over HTTP, with a Memeplex indexer at `/memeplex` and `POST /book/anchor` in place of a chain mediator, which `anchor` in `book.py` calls. Under each example is the output it printed when the book was built, with DIDs, content identifiers, times and keys replaced by numbered placeholders such as `did:cid:…1`.
 
-To run the examples from a checkout of the repository, after `npm ci` and `npm run build`:
+To run the examples from a checkout of the repository, after `npm ci` and `npm run build` (and, for `agents/mcp.ts`, `npm rebuild --ignore-scripts -w @didcid/mcp-server`, which links the MCP server's command once its build exists):
 
 - An example that runs in process, against an in-memory node: `NODE_OPTIONS=--experimental-vm-modules npx jest tests/books/examples.test.ts -t "identity/aliases.ts"`, naming the example's file under `source/examples/`. Without `-t` it runs them all.
 - An example listed in `tests/books/building-apps/stack.json`, which needs running services. **Do this in a separate clone, on a machine where no node is running:** `generate_test_env.sh` replaces `.env`, `start-node-ci` stops whatever Compose stack the checkout runs, and the test stack replaces the Keymaster service's wallet. Start the test stack with `(cd tests/cli-tests && ./generate_test_env.sh)`, `./start-node-ci cli typescript typescript` and `tests/books/start-stack.sh typescript typescript`, then run `npm run test:book-stack -- -t "payments/cashu.ts"`. The Python examples in that list need the two Python packages installed for the interpreter that runs them, `python3` or the one named in `BOOK_PYTHON`: `python3 -m pip install ./python/keymaster ./python/keymaster_sdk`, as CI does. The stack uses Docker and this machine's ports, as CI runs it.
@@ -118,7 +118,7 @@ An app runs its own node when it needs what a public node does not give it: its 
 
 ## Which Keymaster
 
-The Keymaster holds a wallet and does everything that needs its keys: creating identities, signing operations, encrypting and decrypting. Every example in this book calls Keymaster methods. An app can have one in two ways, and both have the same methods, those of `KeymasterInterface` in `@didcid/clients`.
+The Keymaster holds a wallet and does everything that needs its keys: creating identities, signing operations, encrypting and decrypting. Every example in this book calls Keymaster methods. An app can have one in two ways, and both have the same methods: those of `KeymasterInterface` in `@didcid/clients`, and a few more that both classes have and the interface does not list, such as `rotateKeys`, `revokeDID`, `transferAsset` and `listRegistries`.
 
 **A Keymaster library**, in the app's own process. The app constructs it with:
 
@@ -396,7 +396,7 @@ A wallet store keeps the wallet, which the Keymaster encrypts with the passphras
 | `WalletChrome` | `@didcid/keymaster/wallet/chrome` | a browser extension's `chrome.storage.local` |
 | `WalletJsonMemory` | `@didcid/keymaster/wallet/json-memory` | memory only, for tests |
 
-`WalletCache` (`@didcid/keymaster/wallet/cache`) wraps another store and keeps the wallet in memory between reads. A Keymaster service chooses its store with `ARCHON_KEYMASTER_DB`.
+`WalletCache` (`@didcid/keymaster/wallet/cache`) wraps another store and keeps the wallet in memory between reads. A Keymaster service chooses its store with `ARCHON_KEYMASTER_DB`: the TypeScript service takes `json`, `redis`, `sqlite` or `mongodb`, and the Python service only `json` or `redis`.
 
 Every identity's keys are derived from the wallet's recovery phrase, which `decryptMnemonic()` returns. Anyone with the phrase can sign as every identity in the wallet, so show it once to whoever owns the wallet, and never log it or store it unencrypted. The passphrase decrypts the stored wallet; without it, the wallet cannot be opened, and changing the configured passphrase does not re-encrypt a stored wallet (`changePassphrase` does). Chapter 3 covers backups and recovery.
 
@@ -522,6 +522,7 @@ An app that talks to a Keymaster service or a Drawbridge over HTTP is tested aga
 - `@didcid/keymaster`: the Keymaster library and its wallet stores, and the `keymaster` command line tool.
 - `@didcid/clients`: HTTP clients for a node's Gatekeeper (`/gatekeeper`), Drawbridge (`/drawbridge`) and a Keymaster service (`/keymaster`), and the types they share. It does not depend on the other packages, so a browser app that only reads from a node needs only this one.
 - `@didcid/cipher`: the cryptography a Keymaster library uses, for Node.js (`/node`) and browsers (`/web`).
+- `@didcid/gatekeeper` and `@didcid/ipfs`: a Gatekeeper and its IPFS clients, which a test runs in its own process as the node (above).
 - `@didcid/memeplex`: the Memeplex verifier and client (chapter 10), with no runtime dependencies.
 
 For Python:
@@ -563,7 +564,7 @@ Without a registry, `createId` uses the Keymaster's default registry, which is `
 
 A creation is always confirmed. A later version is confirmed when it and every version before it arrived from the DID's registry, for example when a Hyperswarm peer has shared each one back, or a chain has anchored each one; one unconfirmed version leaves every version after it unconfirmed too. "Confirmed" means received from the registry, which on a chain means anchored, and it is not final: a node can still find out about a competing operation and choose between the two by the rules every node applies.
 
-Every version of the history the node has accepted stays readable. A version that the node replaced with a competing operation is no longer part of that history, and asking for it by `versionId` returns `notFound`. Each of these options to `resolveDID` selects one version:
+Every version of the history the node has accepted stays readable. A version that the node replaced with a competing operation is no longer part of that history: asking the Gatekeeper for it by `versionId` returns `notFound`, and Keymaster's `resolveDID` throws an error instead. Each of these options to `resolveDID` selects one version:
 
 - `versionSequence`: the version with that number, counting the creation as 1;
 - `versionTime`: the version that was current at that time;
@@ -828,6 +829,8 @@ The phrase recovers the keys but not the rest of the wallet: which identities it
 
 - `backupWallet()` stores the whole wallet as an asset and records its DID on a DID derived from the phrase. On a new device, `newWallet(phrase, true)` makes a wallet from the phrase alone, and `recoverWallet()` finds that DID and restores the wallet. It throws when it cannot: when the phrase has no backup, when the DID it is given is not a wallet backup, or when the backup was made with another phrase. The DID derived from the phrase also depends on the Keymaster's default registry, so the new Keymaster must use the same default registry as the one that made the backup, and a backup on `local` can be recovered only from the node that holds it.
 - `backupId(name)` stores one identity as an asset and records it on the identity's own DID. `recoverId(did)` restores it into a wallet made from the same phrase.
+
+`backupWallet()` refuses a wallet whose backup would be larger than 64 KB, and the error names the wallet's largest field; a wallet with many identities or large imported data is backed up one identity at a time with `backupId`.
 
 A backup reflects the wallet when it was made. Make a new one after creating an identity, adding names the user would want back, or rotating an identity's keys. A backup made before a rotation still works: recovery derives later keys from the phrase until it finds the one the identity's document names, up to 100 rotations ahead.
 
@@ -1340,7 +1343,7 @@ Each node runs IPFS. What an app stores there is named by its CID, a content ide
 
 These are methods of the node's client, `GatekeeperClient` or `DrawbridgeClient`, and the routes are public:
 
-- `addText(text)` and `addData(buffer)` store text and bytes and return the CID (`POST /api/v1/ipfs/text`, `/api/v1/ipfs/data`). Each takes at most `ARCHON_GATEKEEPER_UPLOAD_LIMIT`, 10 MB by default.
+- `addText(text)` and `addData(buffer)` store text and bytes and return the CID (`POST /api/v1/ipfs/text`, `/api/v1/ipfs/data`). Each takes at most `ARCHON_GATEKEEPER_UPLOAD_LIMIT`, 10 MB by default. Through Drawbridge, `addData` takes at most 10 MB whatever that setting says, because Drawbridge reads the body itself before passing it on.
 - `getText(cid, limit)` and `getData(cid, limit)` read them back (`GET /api/v1/ipfs/text/:cid`, `/api/v1/ipfs/data/:cid`). The node reads at most `ARCHON_GATEKEEPER_DOWNLOAD_LIMIT`, 10 MB by default, or `limit` bytes where that is less; for more, it answers `413` with `{ "error": "Content too large", "limit": <bytes> }`, and the client throws. An app that reads content named by someone else, such as a CID in a user's post, gives the limit it can handle rather than reading everything and checking afterwards.
 - `addDataStream(stream)` uploads a stream of any size (`POST /api/v1/ipfs/stream`), and `getDataStream(cid)` reads one back as it arrives.
 
@@ -1835,14 +1838,14 @@ Signed in as Alice: true
 Again with the same challenge: 401
 ```
 
-Those checks cover a stranger answering the user's challenge. They do not cover a challenge relayed to the user. Someone opens the app's `/challenge` in their own browser, which gets the cookie, and sends the link or QR code to Alice. If Alice's wallet answers it, the app records Alice as the responder, and the other browser, which asked, confirms Alice and is signed in as her. The wallet shows the callback, but it is the real app's address, so nothing there gives the relay away. This is a limit of any sign-in that a second device answers, not of this app. Three things reduce it: tell users to answer only a sign-in they started themselves; give the challenge a `description`, which the wallet shows, saying what answering does, as the example does; and give it a short `validUntil` instead of the default hour, so a relayed challenge has little time to be answered.
+Those checks cover a stranger answering the user's challenge. They do not cover a challenge relayed to the user. Someone opens the app's `/challenge` in their own browser, which gets the cookie, and sends the link or QR code to Alice. If Alice's wallet answers it, the app records Alice as the responder, and the other browser, which asked, confirms Alice and is signed in as her. The wallet shows the callback, but it is the real app's address, so nothing there gives the relay away. This is a limit of any sign-in that a second device answers, not of this app. Three things reduce it: tell users to answer only a sign-in they started themselves; give the challenge a `description`, which the wallet shows, saying what answering does (the example gives one); and give it a short `validUntil` instead of the default hour, so a relayed challenge has little time to be answered. Keymaster enforces `validUntil` on both sides: `createResponse` refuses a challenge that has expired, and `verifyResponse` reports no match once the challenge has expired, or at the `versionTime` it is given.
 
 A production app adds what the example leaves out for length:
 
 - **HTTPS.** The example runs on `127.0.0.1` over plain HTTP. A real app is served over HTTPS and sets its cookies with `secure`, so the browser never sends the session over an unencrypted connection.
 
 - **Limits.** `/challenge` creates an asset on the node for every request, and `/callback` waits for a response to arrive, so both need a rate limit.
-- **Expiry.** Drop challenges and answers that are older than the challenge's `validUntil`.
+- **Expiry.** Drop the challenges and answers the app keeps once the challenge's `validUntil` has passed. `verifyResponse` already refuses to match them, so this only keeps the store small.
 - **A store.** The example keeps challenges and sessions in maps. A real app keeps them where every instance of it can read them, as Memepool does (`services/memepool/src/api.ts`).
 - **A callback from another origin.** A web wallet posts from its own origin, so `/callback` answers a CORS preflight and allows any origin, without credentials.
 - **Carrying the answer by hand.** A user can also paste the response DID into the page, which posts it to `/login` itself.
@@ -2483,7 +2486,7 @@ A member can be a group too. `testGroup(group, member)` says whether a DID is in
 
 A vault holds named items that only its owner and its members can read; the owner reads it with its own key and is not listed among the members. `createVault()` creates one controlled by the current identity, `addVaultMember(vault, member)` and `removeVaultMember(vault, member)` change who can read it, and `addVaultItem(vault, name, bytes)`, `removeVaultItem(vault, name)`, `listVaultItems(vault)` and `getVaultItem(vault, name)` manage what it holds. Only the owner can add or remove members and items; a member can only read. A member is an identity: a group cannot be a member, so an app that shares a vault with a group adds the group's members one by one.
 
-A vault has a key pair of its own. Its items are encrypted to the vault's public key, and the vault holds one copy of the vault's private key for each member and the owner, each encrypted to that identity's key. An item up to 8 KB of ciphertext is stored in the vault's data; a larger one is stored on the node's IPFS, encrypted, and the vault names its CID.
+A vault has a key pair of its own. Its items are encrypted to the vault's public key, and the vault holds one copy of the vault's private key for each member and the owner, each encrypted to that identity's key. Every item's ciphertext is stored on the node's IPFS, and the vault names its CID; an item up to 8 KB of ciphertext is also stored in the vault's data, so it is read without another request.
 
 What the node, and anyone reading the vault's DID, can see: the vault's public key, a salt, the encrypted items, the number of key copies (one more than the number of members), a hash of the item list, and when each version was made. The copies are filed under a hash of the salt and the member's DID, and the salt is public, so anyone who guesses a DID can check whether it is a member. The list of members is encrypted to the vault's key, so every member can read it; `createVault({ secretMembers: true })` encrypts it to the owner alone.
 
@@ -3110,7 +3113,7 @@ DIDComm Messaging v2 is a standard envelope for messages between DIDs. A message
 A node's DIDComm relay keeps a mailbox for each DID. Anyone can deposit an envelope; the relay files it under the recipients named in the envelope. Only the DID's controller can read or empty its mailbox: Keymaster signs a one-time challenge from the relay with the identity's key.
 
 - `sendDidComm(message, to)` packs the message and hands the envelope to the sender's node, which deposits it in its own relay when the recipient's endpoint is that relay, and otherwise delivers it to the recipient's endpoint, through Tor for an `.onion` address. It returns the IDs the relay gave the stored message. Delivery to another node can fail, and a successful deposit says nothing about whether the recipient has read it.
-- `receiveDidComm()` fetches the current identity's mailbox from its own node's relay, unpacks each envelope, and removes what it could unpack. With `{ ack: false }` it leaves them, and `ackDidComm(ids)` removes them later, once the app has stored them. Envelopes it cannot unpack are left in the mailbox. A relay keeps a message for seven days unless its operator sets another time, and limits how much a mailbox holds.
+- `receiveDidComm()` fetches the current identity's mailbox from its own node's relay, unpacks each envelope, and removes what it could unpack. With `{ ack: false }` it leaves them, and `ackDidComm(ids)` removes them later, once the app has stored them. A message that carries a Cashu token is always left, since it may be the only copy of the ecash, until `ackDidComm` is called for it. Envelopes it cannot unpack are left in the mailbox. A relay keeps a message for seven days unless its operator sets another time, and limits how much a mailbox holds.
 - `packDidComm(message, to)` and `unpackDidComm(envelope)` do the encryption without a relay, for an app that carries envelopes some other way. `{ anoncrypt: true }` leaves the sender out of the envelope, and `{ sign: true }` adds a signature that a third party can check.
 
 `unpackDidComm` reports how the message came: `authenticated` when the envelope proves which DID sent it, with that DID's key in `sender`, and `nonRepudiation` with `signer` when it is signed. When an authenticated message has a `from`, it must be the envelope's sender, or Keymaster refuses the message.
@@ -3322,8 +3325,13 @@ The Keymaster's Gatekeeper client does not pay a `402` itself. An app that pays 
 import type { Book } from '../../../../lib/book.js';
 
 // Lightning payments not settled yet, by payment hash, with the macaroon each
-// one pays for. A real app keeps these where they survive a restart.
+// one pays for, and the credentials the app has bought and not used: each
+// macaroon with the preimage that proves its payment. The node's macaroon for
+// a priced request is good for one use, so a credential stays here only until
+// a request made with it is answered. A real app keeps these where they
+// survive a restart.
 const pendingPayments = new Map<string, string>();
+const credentials: string[] = [];
 
 // A payment is settled once it has failed, or succeeded with the preimage
 // that proves it. The status is optional in the answer, so a payment without
@@ -3340,11 +3348,11 @@ function expiresAt(decoded: { created?: string, expires?: string }): number {
     return decoded.created ? Date.parse(decoded.created) + 3600 * 1000 : 0;
 }
 
-// Checks the payments that were still pending, and returns an Authorization
-// header for each that has succeeded since: with its macaroon, it is still a
+// Checks the payments that were still pending, and keeps a credential for
+// each that has succeeded since: with its macaroon, the preimage is still a
 // credential for the request it paid for. Payments that failed are dropped.
+// Returns the Authorization header of every credential the app holds.
 export async function settledPayments(wallet: Book['keymaster']): Promise<string[]> {
-    const settled: string[] = [];
     for (const [paymentHash, macaroon] of pendingPayments) {
         // A payment that never reached the Lightning wallet is answered with
         // an error; it stays listed, and the others are still checked.
@@ -3352,12 +3360,14 @@ export async function settledPayments(wallet: Book['keymaster']): Promise<string
         if (!status || pending(status)) {
             continue;
         }
-        pendingPayments.delete(paymentHash);
+        // Kept before the payment leaves the pending list, so that a
+        // credential is never lost between the two.
         if (status.preimage) {
-            settled.push(`L402 ${macaroon}:${status.preimage}`);
+            credentials.push(`L402 ${macaroon}:${status.preimage}`);
         }
+        pendingPayments.delete(paymentHash);
     }
-    return settled;
+    return [...credentials];
 }
 
 // Alice's app makes a request to a node whose Drawbridge charges for its API,
@@ -3373,6 +3383,19 @@ export default async function l402({ keymaster, stack, log }: Book) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ where: { 'didDocumentData.name': { $in: ['Garden Club'] } } }),
     };
+
+    // A credential bought and not used is tried first, so that a request
+    // whose answer was lost is made again without paying again. Once the
+    // node answers, the credential is used up: it answers 401 or 402 to a
+    // credential it no longer accepts.
+    for (const credential of await settledPayments(wallet)) {
+        const again = await fetch(url, { ...request, headers: { ...request.headers, authorization: credential } });
+        credentials.splice(credentials.indexOf(credential), 1);
+        if (again.status !== 401 && again.status !== 402) {
+            log('Answer with a credential already bought:', again.status, await again.json());
+            return;
+        }
+    }
 
     const first = await fetch(url, request);
     if (first.status !== 402) {
@@ -3398,9 +3421,20 @@ export default async function l402({ keymaster, stack, log }: Book) {
             throw new Error('The Cashu request does not match the price');
         }
         // A Cashu token pays for this one request. The node redeems it before
-        // it answers.
-        const { token } = await wallet.payCashuRequest(challenge.cashu!, { max: most });
-        paid = await fetch(url, { ...request, headers: { ...request.headers, 'x-cashu': token } });
+        // it answers. If the request fails, the node may not have redeemed
+        // it, so the app takes it back with the operation's ID; reclaiming a
+        // token the node did redeem recovers nothing.
+        const { token, operationId } = await wallet.payCashuRequest(challenge.cashu!, { max: most });
+        try {
+            paid = await fetch(url, { ...request, headers: { ...request.headers, 'x-cashu': token } });
+        }
+        catch (error) {
+            await wallet.reclaimCashu(operationId).catch(() => undefined);
+            throw error;
+        }
+        if (paid.status === 402) {
+            await wallet.reclaimCashu(operationId).catch(() => undefined);
+        }
     }
     else if (challenge.invoice) {
         // The invoice must be for the price, and the price within what Alice
@@ -3431,16 +3465,19 @@ export default async function l402({ keymaster, stack, log }: Book) {
         if (pending(status)) {
             throw new Error('The payment is still pending; settledPayments checks it again later');
         }
-        pendingPayments.delete(paymentHash);
         if (!status.preimage) {
+            pendingPayments.delete(paymentHash);
             throw new Error('The payment failed');
         }
         // The macaroon and the preimage together are the credential. The app
-        // keeps them to reuse until the macaroon expires, and never logs them.
-        paid = await fetch(url, {
-            ...request,
-            headers: { ...request.headers, authorization: `L402 ${challenge.macaroon}:${status.preimage}` },
-        });
+        // keeps them before making the request, so a request that gets no
+        // answer is made again without paying again, and drops them once it
+        // is answered. It never logs them.
+        const credential = `L402 ${challenge.macaroon}:${status.preimage}`;
+        credentials.push(credential);
+        pendingPayments.delete(paymentHash);
+        paid = await fetch(url, { ...request, headers: { ...request.headers, authorization: credential } });
+        credentials.splice(credentials.indexOf(credential), 1);
     }
     else {
         throw new Error('The node asks for Cashu from a mint this wallet does not use, and offers no invoice');
@@ -3452,6 +3489,8 @@ export default async function l402({ keymaster, stack, log }: Book) {
 *`payments/l402.ts`*
 
 This example is not run by the book's tests: the test stack's Drawbridge does not charge for its API. `tests/cashu-regtest/run.sh`, which is not part of CI, runs it against a regtest node whose Drawbridge does, paying once by Lightning and once with Cashu.
+
+The app keeps a Lightning credential, the macaroon with the preimage, before it sends the request, so a request that fails is sent again with it instead of paying again. It keeps the `operationId` of a Cashu payment, and if the request fails or the node refuses the token, takes the token back with `reclaimCashu`; a token the node did redeem gives nothing back.
 
 An app charges for its own API the same way, with its own identity's wallet: for Lightning, it creates an invoice with `createLightningInvoice`, ties it to the request, and serves the request once `checkLightningPayment` says it was paid. For Cashu, it hands out a NUT-18 payment request for a mint it trusts (`PaymentRequest` from `@cashu/cashu-ts`), takes a token with the request, and redeems it with `receiveCashu` before serving it, comparing what `receiveCashu` reports received with the price. Chapter 13's paid API does this.
 
@@ -3465,7 +3504,7 @@ Holding ecash means trusting its mint. The mint holds the sats behind every toke
 
 - `addCashu()` adds the node's own mint, which Drawbridge serves at `<public address>/cashu`. Keymaster reaches it through the node, as for every other node request.
 - `addCashuMint(url)` adds another mint by its address. Keymaster reaches it only over HTTPS to a public address.
-- `listCashuMints()`, `removeCashuMint(url)`, and `removeCashu()` for the node's mint, which refuse to discard ecash or open operations unless `force` is given.
+- `listCashuMints()` lists the identity's mints. `removeCashuMint(url)` removes one mint, and `removeCashu()` removes every mint from the identity. Both refuse to discard ecash or open operations unless `force` is given, and with `force`, `removeCashu()` discards the ecash at every mint.
 
 Keymaster never contacts a mint the identity has not added: it refuses a token from any other mint before making a request.
 
@@ -3851,7 +3890,7 @@ Alice: {
 
 **At the end of this chapter** you can publish on Memeplex, Archon's publishing protocol: as yourself, under your own key, and as a client that publishes for its users under grants they give it. You will know when a publication counts, and how to read what counts back from an indexer.
 
-**It needs** chapter 3, and chapter 7 for content stored on the node. Publishing for real needs a node that anchors on one of the chains Memeplex permits, and reading needs a node that runs the Memeplex indexer behind its Drawbridge.
+**It needs** chapter 3, and chapter 4 for content stored on the node. Publishing for real needs a node that anchors on one of the chains Memeplex permits, and reading needs a node that runs the Memeplex indexer behind its Drawbridge.
 
 **Examples:** `own-post.ts`, `client-grant.ts` and `status.ts`, all run in-process, in `examples/publishing/`. `own-post.py` is `own-post.ts` in Python, run against a node.
 
@@ -4501,7 +4540,7 @@ It reads these settings:
 | `ARCHON_WALLET_TYPE` | `json` (the default) or `sqlite`. |
 | `ARCHON_PASSPHRASE` | The wallet's passphrase. Without it, only the tools that report on the node work, `archon_get_version` and `archon_get_status`. |
 | `ARCHON_DEFAULT_REGISTRY` | The registry new DIDs are created on. |
-| `ARCHON_MCP_READ_ONLY` | `true` leaves out every tool that changes anything, and the tools that reveal the wallet's recovery phrase, return the wallet or decrypt data. |
+| `ARCHON_MCP_READ_ONLY` | `true` leaves out every tool that changes something, signs as the user, or returns key material such as the recovery phrase or the wallet. |
 
 Each Keymaster CLI command is a tool, named `archon_` followed by the command with its hyphens changed to underscores: `archon_create_id`, `archon_resolve_did`, `archon_memeplex_publish`. A tool returns its result as JSON in a text block, and as `structuredContent` too when the result is an object. The server also serves assets as resources, by their DIDs.
 
@@ -4613,12 +4652,12 @@ Read-only offers: {
 Resolved its own DID: true
 ```
 
-The example starts the server with `npx --no`, which runs the copy installed with the book's code rather than fetching one. Read-only mode removes the tools that change anything, and also the tools that read secrets: `archon_show_mnemonic`, `archon_show_wallet`, `archon_backup_wallet_file`, `archon_decrypt_did` and `archon_decrypt_json`. Whatever a tool returns goes into the model's context, which the host may keep, so outside read-only mode an agent that never needs them should be denied them in the host's settings. The operator backs up the agent's recovery phrase with the CLI (`show-mnemonic`), not through the agent.
+The example starts the server with `npx --no`, which runs the copy installed with the book's code rather than fetching one. Read-only mode removes every tool that changes something, signs as the user, or returns key material, such as the recovery phrase or the wallet. It keeps the tools that read what the wallet's identities can read, including mail, vault items, credentials and decrypted messages, since reading is what such an agent is usually for. `archon_add_lightning` does not return the new Lightning wallet's admin key, which can spend from it; outside read-only mode, `archon_show_wallet` still returns the whole wallet, that key included. Whatever a tool returns goes into the model's context, which the host may keep, so an agent that never needs a tool should be denied it in the host's settings. The operator backs up the agent's recovery phrase with the CLI (`show-mnemonic`), not through the agent.
 
 ## What an agent should not do
 
 - **Hold a user's keys.** Not the user's wallet file, passphrase or recovery phrase, and not a copy of the wallet in the agent's context. The user grants what the agent needs instead.
-- **Pay without a limit the user set.** The MCP server sets no budget: only `archon_cashu_pay_request` takes a `max`, and a zap pays whatever invoice the recipient's endpoint returns (chapter 9). Keep in the agent's Lightning and Cashu wallets only what the user is willing to let it spend, and have the host ask before each payment.
+- **Pay without a limit the user set.** The MCP server sets no budget: only `archon_cashu_pay_request` takes a `max`, and a zap pays for the amount asked, which the node's Lightning mediator checks against the invoice the recipient's endpoint returns (chapter 9), but sets no limit on that amount. Keep in the agent's Lightning and Cashu wallets only what the user is willing to let it spend, and have the host ask before each payment.
 - **Share a Keymaster service's current identity.** A Keymaster service has one current identity for everyone who uses it, and changing it and putting it back is not one step. An agent uses a wallet of its own, as the MCP server does, or names its identity in each call where the command takes one.
 
 ## Loading this book
@@ -4655,7 +4694,7 @@ Drawbridge (`drawbridge` profile, port 4222, `ARCHON_DRAWBRIDGE_PORT`) is a node
 
 The Keymaster service does not go behind Drawbridge. Apart from `/ready`, `/version` and `/login`, its routes act on the wallet and need the admin key, and Compose publishes its port on the host's loopback only (`ARCHON_KEYMASTER_HOST_BIND=127.0.0.1`). The same goes for the admin interfaces: Grafana (`ARCHON_GRAFANA_BIND`), LNbits, RTL and node-runner listen on loopback by default. Docker publishes ports ahead of the host's firewall, so keep them there and reach them over SSH or a VPN.
 
-Put a reverse proxy with TLS (nginx, Caddy) in front of Drawbridge; `docs/nginx-proxy.conf.example` is a starting point. The proxy must replace `X-Forwarded-For` with the visitor's address, and Drawbridge must be told to believe it from that proxy alone: set `ARCHON_DRAWBRIDGE_TRUST_PROXY` to the address Drawbridge sees the proxy connect from (for a proxy on the same host, the gateway of the node's Docker network), never to `true` or a hop count. Otherwise every visitor appears to Drawbridge as the proxy, and all of them share one rate limit. Leave `ARCHON_BIND_ADDRESS` at `0.0.0.0`: it is the address each service listens on inside its container, where the other services reach it over the Docker network, so `127.0.0.1` there cuts them off from each other. What reaches the host is set per published port. The services with a `*_HOST_BIND` setting (`ARCHON_KEYMASTER_HOST_BIND`, `ARCHON_DIDCOMM_HOST_BIND`, `ARCHON_MEMEPLEX_INDEXER_HOST_BIND`, `ARCHON_MEMEPOOL_HOST_BIND`, `ARCHON_LIGHTNING_MEDIATOR_HOST_BIND`, `ARCHON_NODE_RUNNER_HOST_BIND`) default to loopback. Drawbridge (4222), the Gatekeeper (4224) and the explorer (4000) are published on every interface. Once a proxy on the same host is in front of Drawbridge, set `ARCHON_DRAWBRIDGE_HOST_BIND=127.0.0.1`, so that visitors cannot reach 4222 directly and go around the proxy's TLS. The Gatekeeper's API is public by design, and leaving its port open is a choice: a request there goes around Drawbridge, and so around its rate limits and any L402 prices. A node that wants every request to go through Drawbridge closes 4224 (and 4000, if the explorer is only to be reached at `/explorer`) at a firewall. Docker's rules come before the host firewall's, so do it in the `DOCKER-USER` chain or at a firewall in front of the host.
+Put a reverse proxy with TLS (nginx, Caddy) in front of Drawbridge; `docs/nginx-proxy.conf.example` is a starting point. The proxy must replace `X-Forwarded-For` with the visitor's address, and Drawbridge must be told to believe it from that proxy alone: set `ARCHON_DRAWBRIDGE_TRUST_PROXY` to the address Drawbridge sees the proxy connect from (for a proxy on the same host, the gateway of the node's Docker network), never to `true` or a hop count. Otherwise every visitor appears to Drawbridge as the proxy, and all of them share one rate limit. Leave `ARCHON_BIND_ADDRESS` at `0.0.0.0`: it is the address each service listens on inside its container, where the other services reach it over the Docker network, so `127.0.0.1` there cuts them off from each other. What reaches the host is set per published port. The services with a `*_HOST_BIND` setting (`ARCHON_KEYMASTER_HOST_BIND`, `ARCHON_DIDCOMM_HOST_BIND`, `ARCHON_MEMEPLEX_INDEXER_HOST_BIND`, `ARCHON_MEMEPOOL_HOST_BIND`, `ARCHON_LIGHTNING_MEDIATOR_HOST_BIND`, `ARCHON_NODE_RUNNER_HOST_BIND`) default to loopback. Drawbridge (4222), the Gatekeeper (4224) and the explorer (4000) are published on every interface, and so are the web clients of the `drawbridge` and `herald` profiles: Drawbridge's client (4223) and Herald's (4231). Once a proxy on the same host is in front of Drawbridge, set `ARCHON_DRAWBRIDGE_HOST_BIND=127.0.0.1`, so that visitors cannot reach 4222 directly and go around the proxy's TLS. The Gatekeeper's API is public by design, and leaving its port open is a choice: a request there goes around Drawbridge, and so around its rate limits and any L402 prices. A node that wants every request to go through Drawbridge closes 4224 (and 4000, if the explorer is only to be reached at `/explorer`) at a firewall. Docker's rules come before the host firewall's, so do it in the `DOCKER-USER` chain or at a firewall in front of the host.
 
 ### Rate limits
 
@@ -4713,10 +4752,11 @@ The `cashu` profile's mint uses the `fakewallet` backend by default, which issue
 
 A chain's profile needs more than the profile: the Bitcoin profiles connect to a Bitcoin node of your own (`ARCHON_BTC_HOST`), and each chain's wallet needs funds. `sample.env` lists every profile, with the settings each needs.
 
-A node for an app that only creates identities and signs users in needs little more than `hyperswarm,drawbridge,herald`. Without the `tor` profile, set Herald's Tor proxy empty, so that it does not try to reach a Tor service that is not there:
+A node for an app that only creates identities and signs users in needs little more than `hyperswarm,drawbridge,herald`. Herald refuses to start without a session secret, a long random string such as `openssl rand -hex 32` prints. Without the `tor` profile, set Herald's Tor proxy empty, so that it does not try to reach a Tor service that is not there:
 
 ```env
 COMPOSE_PROFILES=hyperswarm,drawbridge,herald
+ARCHON_HERALD_SESSION_SECRET=a long random string
 ARCHON_HERALD_TOR_PROXY=
 ```
 
@@ -4741,7 +4781,7 @@ Switching an existing Herald to a wallet of its own gives it a new identity, and
 
 What a node cannot get back from anywhere else:
 
-- **The node's wallet,** `data/wallet.json`, encrypted with `ARCHON_PASSPHRASE`. Its recovery phrase recovers its keys (`./archon show-mnemonic` shows it), and `./archon backup-wallet-did` stores the rest of the wallet on the node, encrypted to the phrase, as chapter 3 describes. Keep the phrase offline. The same goes for every service with a wallet of its own: Herald's in `data/herald/` and Memepool's in `data/memepool/`.
+- **The node's wallet,** `data/wallet.json`, encrypted with `ARCHON_PASSPHRASE`. Its recovery phrase recovers its keys (`./archon show-mnemonic` shows it), and `./archon backup-wallet-did` stores the rest of the wallet on the node, encrypted to the phrase, as chapter 3 describes. `./archon` runs in the `cli` container, so it needs the `cli` profile in `COMPOSE_PROFILES`. Keep the phrase offline. The same goes for every service with a wallet of its own: Herald's in `data/herald/` and Memepool's in `data/memepool/`.
 - **Lightning,** `data/cln-mainnet/`: channels and funds. Losing it loses the funds. Restoring an old copy can lose them too (below).
 - **The Cashu mint,** `data/cashu-mint/`: without its seed and database the mint cannot honour the ecash it issued. Restoring an old copy can redeem ecash twice (below).
 - **LNbits,** `data/lnbits/`: the balance of every Lightning wallet that `addLightning()` created on the node. The sats themselves are pooled in Core Lightning, so without this database nothing says whose they are, and the balances cannot be rebuilt.
@@ -4794,8 +4834,12 @@ Two things keep a visitor out, and the app needs both. Signing in gives the user
 
 Ending a membership revokes the credential, so it no longer matches at sign-in, and takes the member off the list, which ends the sessions they already had, since each read checks the list. The community first removes the member from the vault and rotates the vault's key, so the member has no key to what is shared afterwards (chapter 7), and then takes them off the list and revokes the credential. Admitting, sharing and expelling take turns, because each reads the vault and writes a new version of it, and one must not write over another's.
 
+Each challenge comes with a secret, and signing in needs the secret as well as the answer. A response is an asset on the node, so anyone who reads the node can find its DID and submit it before the user does; the secret, which only whoever asked for the challenge holds, is what binds the answer to them. A web app keeps it in the browser as an `HttpOnly` cookie, as chapter 5's web login does, and the other apps below do the same.
+
+Each step of admitting or expelling a member checks that the node accepted it, since Keymaster reports a change it could not make by returning false, and throws if not. A failed expulsion is unfinished: the community shares nothing until `expel` is called again and succeeds, because the member may still hold the vault's key, and it forgets the credential only at the end, so that the retry can still revoke it. A failed admission is finished by calling `admit` again, which keeps the credential already issued. Announcements read the member list in the same queue as expulsions, so they are not sent to someone being expelled.
+
 ```ts
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import type { Book } from '../../../../../lib/book.js';
 
@@ -4832,9 +4876,10 @@ export class Community {
         return new Community(keymaster, name, did, schema, members, vault);
     }
 
-    // Challenges not answered yet, each with when it expires; the expired
-    // ones are dropped whenever a challenge is added.
-    private readonly asked = new Map<string, number>();
+    // Challenges not answered yet, each with when it expires and the secret
+    // given to whoever asked for it; the expired ones are dropped whenever a
+    // challenge is added.
+    private readonly asked = new Map<string, { expires: number, secret: string }>();
 
     // Who each session token belongs to, until it expires. A request carries
     // only the token; the community looks up who it is.
@@ -4852,46 +4897,66 @@ export class Community {
         return next;
     }
 
+    // Members whose expulsion is unfinished. Until it succeeds, a removed
+    // member may still read what is shared, so sharing waits for it.
+    private readonly leaving = new Set<string>();
+
     // Admits a user: issues them a membership credential, which their wallet
-    // accepts, adds them to the list and lets them read the vault.
+    // accepts, adds them to the list and lets them read the vault. Each step
+    // checks that the node accepted it. After a failure, calling admit again
+    // continues from where it stopped, with the same credential.
     admit(user: string): Promise<string> {
         return this.inTurn(async () => {
-            // One credential per member, so revoking it ends the membership.
-            if (await this.keymaster.testGroup(this.members, user)) {
-                throw new Error('already a member');
+            if (this.leaving.has(user)) {
+                throw new Error('an expulsion is unfinished: call expel again first');
             }
-            const credential = await this.keymaster.issueCredential(
-                await this.keymaster.bindCredential(user, { schema: this.schema, claims: { member: this.name }, identity: this.name }),
-                { controller: this.name },
-            );
-            await this.keymaster.addGroupMember(this.members, user);
-            await this.keymaster.addVaultMember(this.vaultDid, user, this.name);
-            this.credentials.set(user, credential);
+            // One credential per member, so revoking it ends the membership.
+            let credential = this.credentials.get(user);
+            if (!credential) {
+                credential = await this.keymaster.issueCredential(
+                    await this.keymaster.bindCredential(user, { schema: this.schema, claims: { member: this.name }, identity: this.name }),
+                    { controller: this.name },
+                );
+                this.credentials.set(user, credential);
+            }
+            if (!await this.keymaster.addGroupMember(this.members, user)) {
+                throw new Error('could not add them to the list');
+            }
+            if (!await this.keymaster.addVaultMember(this.vaultDid, user, this.name)) {
+                throw new Error('could not add them to the vault');
+            }
             return credential;
         });
     }
 
     // A challenge that asks for the community's membership credential. A
     // wallet answers it with or without one.
-    async challenge(): Promise<string> {
+    // It comes with a secret for whoever asked for it, which a web app keeps
+    // in the browser as a cookie: the response is an asset on the node, so
+    // anyone can read its DID, and only the secret shows that the one signing
+    // in is the one who asked.
+    async challenge(): Promise<{ challenge: string, secret: string }> {
         const expires = Date.now() + 60 * 60 * 1000;
         const challenge = await this.keymaster.createChallenge(
             { credentials: [{ schema: this.schema, issuers: [this.did] }] },
             { controller: this.name, validUntil: new Date(expires).toISOString() },
         );
-        for (const [pending, until] of this.asked) {
+        for (const [pending, { expires: until }] of this.asked) {
             if (until <= Date.now()) this.asked.delete(pending);
         }
-        this.asked.set(challenge, expires);
-        return challenge;
+        const secret = randomBytes(32).toString('base64url');
+        this.asked.set(challenge, { expires, secret });
+        return { challenge, secret };
     }
 
-    // Signs in whoever answered a challenge of the community's, once, and
-    // returns a session token for them. A member is someone who presented the
-    // credential and is still on the list; reads check the list again.
-    async signIn(response: string): Promise<{ token: string, did: string, member: boolean }> {
+    // Signs in whoever answered a challenge of the community's, once, if the
+    // request carries the secret given with it, and returns a session token
+    // for them. A member is someone who presented the credential and is still
+    // on the list; reads check the list again.
+    async signIn(response: string, secret: string): Promise<{ token: string, did: string, member: boolean }> {
         const verified = await this.keymaster.verifyResponse(response, { identity: this.name, retries: 10 });
-        if (!verified.responder || (this.asked.get(verified.challenge) ?? 0) <= Date.now() || !this.asked.delete(verified.challenge)) {
+        const pending = this.asked.get(verified.challenge);
+        if (!verified.responder || !pending || pending.expires <= Date.now() || !sameSecret(pending.secret, secret) || !this.asked.delete(verified.challenge)) {
             throw new Error('not an answer to a challenge of this community');
         }
         const member = verified.match && await this.keymaster.testGroup(this.members, verified.responder);
@@ -4905,7 +4970,14 @@ export class Community {
     }
 
     async share(name: string, text: string): Promise<void> {
-        await this.inTurn(() => this.keymaster.addVaultItem(this.vaultDid, name, Buffer.from(text), this.name));
+        await this.inTurn(async () => {
+            if (this.leaving.size > 0) {
+                throw new Error('an expulsion is unfinished: call expel again first');
+            }
+            if (!await this.keymaster.addVaultItem(this.vaultDid, name, Buffer.from(text), this.name)) {
+                throw new Error('could not share it');
+            }
+        });
     }
 
     // What a signed-in user may read. The community checks the list at each
@@ -4920,29 +4992,53 @@ export class Community {
         return item ? item.toString() : 'no such item';
     }
 
-    // Sends a dmail to every member on the list.
+    // Sends a dmail to every member on the list. It reads the list in turn,
+    // so it does not send to someone being expelled.
     async announce(subject: string, body: string): Promise<void> {
-        const { members } = (await this.keymaster.getGroup(this.members))!;
-        await this.keymaster.sendDmail(await this.keymaster.createDmail({ to: members, subject, body }, { controller: this.name }), { identity: this.name });
+        await this.inTurn(async () => {
+            const { members } = (await this.keymaster.getGroup(this.members))!;
+            const to = members.filter(member => !this.leaving.has(member));
+            await this.keymaster.sendDmail(await this.keymaster.createDmail({ to, subject, body }, { controller: this.name }), { identity: this.name });
+        });
     }
 
     // Ends a membership. The community removes the member from the vault and
     // gives the vault a new key, which the member does not get, so they
     // cannot read what is shared afterwards. Then it takes them off the list
-    // and revokes their credential.
+    // and revokes their credential. Each step checks that the node accepted
+    // it; after a failure the expulsion is unfinished, sharing refuses, and
+    // calling expel again repeats the steps, which are safe to repeat. The
+    // credential is forgotten last, so a retry can still revoke it.
     expel(user: string): Promise<void> {
         return this.inTurn(async () => {
             const credential = this.credentials.get(user);
             if (!credential) {
                 throw new Error('not a member');
             }
-            await this.keymaster.removeVaultMember(this.vaultDid, user);
-            await this.keymaster.rotateVaultKey(this.vaultDid);
-            await this.keymaster.removeGroupMember(this.members, user);
-            await this.keymaster.revokeCredential(credential);
+            this.leaving.add(user);
+            if (!await this.keymaster.removeVaultMember(this.vaultDid, user)) {
+                throw new Error('could not remove them from the vault');
+            }
+            if (!await this.keymaster.rotateVaultKey(this.vaultDid)) {
+                throw new Error('could not rotate the vault key');
+            }
+            if (!await this.keymaster.removeGroupMember(this.members, user)) {
+                throw new Error('could not take them off the list');
+            }
+            if (!await this.keymaster.revokeCredential(credential)) {
+                throw new Error('could not revoke the credential');
+            }
             this.credentials.delete(user);
+            this.leaving.delete(user);
         });
     }
+}
+
+// Compares two secrets in a time that does not depend on where they differ.
+function sameSecret(a: string, b: string): boolean {
+    const x = Buffer.from(a);
+    const y = Buffer.from(b);
+    return x.length === y.length && timingSafeEqual(x, y);
 }
 
 export default async function community({ keymaster, newKeymaster, log }: Book) {
@@ -4959,7 +5055,10 @@ export default async function community({ keymaster, newKeymaster, log }: Book) 
     log('Alice accepts her credential:', await alicesWallet.acceptCredential(credential));
 
     // Each signs in by answering a challenge from their own wallet.
-    const signIn = async (wallet: Keymaster) => club.signIn(await wallet.createResponse(await club.challenge()));
+    const signIn = async (wallet: Keymaster) => {
+        const { challenge, secret } = await club.challenge();
+        return club.signIn(await wallet.createResponse(challenge), secret);
+    };
     const aliceIn = await signIn(alicesWallet);
     const bobIn = await signIn(bobsWallet);
     log('Alice signs in:', aliceIn.did === alice, 'member:', aliceIn.member);
@@ -4973,11 +5072,14 @@ export default async function community({ keymaster, newKeymaster, log }: Book) 
     const direct = await bobsWallet.getVaultItem(club.vaultDid, 'schedule.txt').then(() => 'read it', (error: Error) => `refused (${error.message})`);
     log('Bob reads the vault directly:', direct);
 
-    // An answer is used once.
-    const challenge = await club.challenge();
+    // An answer is used once, and only with the secret given to whoever asked
+    // for the challenge. Its DID is public on the node, so a stranger who
+    // finds it can submit it, but not the secret.
+    const { challenge, secret } = await club.challenge();
     const response = await alicesWallet.createResponse(challenge);
-    await club.signIn(response);
-    log('The same answer again:', await club.signIn(response).then(() => 'signed in', (error: Error) => error.message));
+    log('A stranger submits her answer:', await club.signIn(response, 'guessed').then(() => 'signed in', (error: Error) => error.message));
+    await club.signIn(response, secret);
+    log('The same answer again:', await club.signIn(response, secret).then(() => 'signed in', (error: Error) => error.message));
 
     // Announcements go to the members by dmail.
     await club.announce('Seed swap', 'Bring your spare seeds on Saturday.');
@@ -5013,6 +5115,7 @@ Bob signs in: true member: false
 Alice reads: Seed swap on Saturday at ten.
 Bob reads: refused (members only)
 Bob reads the vault directly: refused (Keymaster: No access to vault)
+A stranger submits her answer: not an answer to a challenge of this community
 The same answer again: not an answer to a challenge of this community
 Alice received: [
   "Seed swap"
@@ -5055,15 +5158,19 @@ class Community:
         self.schema = schema
         self.members = members
         self.vault_did = vault_did
-        # Challenges not answered yet, each with when it expires; the expired
-        # ones are dropped whenever a challenge is added.
-        self.asked: dict[str, float] = {}
+        # Challenges not answered yet, each with when it expires and the
+        # secret given to whoever asked for it; the expired ones are dropped
+        # whenever a challenge is added.
+        self.asked: dict[str, dict[str, Any]] = {}
         # Who each session token belongs to, until it expires. A request
         # carries only the token; the community looks up who it is.
         self.sessions: dict[str, dict[str, Any]] = {}
         # The credential issued to each member, which ending the membership
         # revokes.
         self.credentials: dict[str, str] = {}
+        # Members whose expulsion is unfinished. Until it succeeds, a removed
+        # member may still read what is shared, so sharing waits for it.
+        self.leaving: set[str] = set()
         # Admitting, sharing and expelling take turns: each reads the vault
         # and writes a new version of it, and one must not write over
         # another's.
@@ -5089,45 +5196,58 @@ class Community:
             return await work()
 
     # Admits a user: issues them a membership credential, which their wallet
-    # accepts, adds them to the list and lets them read the vault.
+    # accepts, adds them to the list and lets them read the vault. Each step
+    # checks that the node accepted it. After a failure, calling admit again
+    # continues from where it stopped, with the same credential.
     async def admit(self, user: str) -> str:
         async def work() -> str:
+            if user in self.leaving:
+                raise ValueError("an expulsion is unfinished: call expel again first")
             # One credential per member, so revoking it ends the membership.
-            if await self.keymaster.test_group(self.members, user):
-                raise ValueError("already a member")
-            credential = await self.keymaster.issue_credential(
-                await self.keymaster.bind_credential(user, {"schema": self.schema, "claims": {"member": self.name}, "identity": self.name}),
-                {"controller": self.name},
-            )
-            await self.keymaster.add_group_member(self.members, user)
-            await self.keymaster.add_vault_member(self.vault_did, user, self.name)
-            self.credentials[user] = credential
+            credential = self.credentials.get(user)
+            if not credential:
+                credential = await self.keymaster.issue_credential(
+                    await self.keymaster.bind_credential(user, {"schema": self.schema, "claims": {"member": self.name}, "identity": self.name}),
+                    {"controller": self.name},
+                )
+                self.credentials[user] = credential
+            if not await self.keymaster.add_group_member(self.members, user):
+                raise RuntimeError("could not add them to the list")
+            if not await self.keymaster.add_vault_member(self.vault_did, user, self.name):
+                raise RuntimeError("could not add them to the vault")
             return credential
         return await self.in_turn(work)
 
     # A challenge that asks for the community's membership credential. A
-    # wallet answers it with or without one.
-    async def challenge(self) -> str:
+    # wallet answers it with or without one. It comes with a secret for
+    # whoever asked for it, which a web app keeps in the browser as a cookie:
+    # the response is an asset on the node, so anyone can read its DID, and
+    # only the secret shows that the one signing in is the one who asked.
+    async def challenge(self) -> dict[str, str]:
         expires = datetime.now(timezone.utc) + timedelta(hours=1)
         challenge = await self.keymaster.create_challenge(
             {"credentials": [{"schema": self.schema, "issuers": [self.did]}]},
             {"controller": self.name, "validUntil": expires.isoformat().replace("+00:00", "Z")},
         )
         now = time.time()
-        for pending, until in list(self.asked.items()):
-            if until <= now:
+        for pending, asked in list(self.asked.items()):
+            if asked["expires"] <= now:
                 del self.asked[pending]
-        self.asked[challenge] = expires.timestamp()
-        return challenge
+        secret = secrets.token_urlsafe(32)
+        self.asked[challenge] = {"expires": expires.timestamp(), "secret": secret}
+        return {"challenge": challenge, "secret": secret}
 
-    # Signs in whoever answered a challenge of the community's, once, and
-    # returns a session token for them. A member is someone who presented
-    # the credential and is still on the list; reads check the list again.
-    async def sign_in(self, response: str) -> dict[str, Any]:
+    # Signs in whoever answered a challenge of the community's, once, if the
+    # request carries the secret given with it, and returns a session token
+    # for them. A member is someone who presented the credential and is
+    # still on the list; reads check the list again.
+    async def sign_in(self, response: str, secret: str) -> dict[str, Any]:
         verified = await self.keymaster.verify_response(response, {"identity": self.name, "retries": 10})
         responder = verified.get("responder")
-        if not responder or self.asked.pop(verified["challenge"], 0) <= time.time():
+        pending = self.asked.get(verified["challenge"])
+        if not responder or not pending or pending["expires"] <= time.time() or not secrets.compare_digest(pending["secret"], secret):
             raise ValueError("not an answer to a challenge of this community")
+        del self.asked[verified["challenge"]]
         member = bool(verified["match"]) and await self.keymaster.test_group(self.members, responder)
         now = time.time()
         for token, session in list(self.sessions.items()):
@@ -5138,7 +5258,12 @@ class Community:
         return {"token": token, "did": responder, "member": member}
 
     async def share(self, name: str, text: str) -> None:
-        await self.in_turn(lambda: self.keymaster.add_vault_item(self.vault_did, name, text.encode(), self.name))
+        async def work() -> None:
+            if self.leaving:
+                raise ValueError("an expulsion is unfinished: call expel again first")
+            if not await self.keymaster.add_vault_item(self.vault_did, name, text.encode(), self.name):
+                raise RuntimeError("could not share it")
+        await self.in_turn(work)
 
     # What a signed-in user may read. The community checks the list at each
     # read, so ending a membership also ends the sessions already signed in;
@@ -5150,26 +5275,39 @@ class Community:
         item = await self.keymaster.get_vault_item(self.vault_did, name, None, self.name)
         return item.decode() if item else "no such item"
 
-    # Sends a dmail to every member on the list.
+    # Sends a dmail to every member on the list. It reads the list in turn,
+    # so it does not send to someone being expelled.
     async def announce(self, subject: str, body: str) -> None:
-        members = (await self.keymaster.get_group(self.members))["members"]
-        dmail = await self.keymaster.create_dmail({"to": members, "subject": subject, "body": body}, {"controller": self.name})
-        await self.keymaster.send_dmail(dmail, {"identity": self.name})
+        async def work() -> None:
+            members = (await self.keymaster.get_group(self.members))["members"]
+            to = [member for member in members if member not in self.leaving]
+            dmail = await self.keymaster.create_dmail({"to": to, "subject": subject, "body": body}, {"controller": self.name})
+            await self.keymaster.send_dmail(dmail, {"identity": self.name})
+        await self.in_turn(work)
 
     # Ends a membership. The community removes the member from the vault and
     # gives the vault a new key, which the member does not get, so they
     # cannot read what is shared afterwards. Then it takes them off the list
-    # and revokes their credential.
+    # and revokes their credential. Each step checks that the node accepted
+    # it; after a failure the expulsion is unfinished, sharing refuses, and
+    # calling expel again repeats the steps, which are safe to repeat. The
+    # credential is forgotten last, so a retry can still revoke it.
     async def expel(self, user: str) -> None:
         async def work() -> None:
             credential = self.credentials.get(user)
             if not credential:
                 raise ValueError("not a member")
-            await self.keymaster.remove_vault_member(self.vault_did, user)
-            await self.keymaster.rotate_vault_key(self.vault_did)
-            await self.keymaster.remove_group_member(self.members, user)
-            await self.keymaster.revoke_credential(credential)
+            self.leaving.add(user)
+            if not await self.keymaster.remove_vault_member(self.vault_did, user):
+                raise RuntimeError("could not remove them from the vault")
+            if not await self.keymaster.rotate_vault_key(self.vault_did):
+                raise RuntimeError("could not rotate the vault key")
+            if not await self.keymaster.remove_group_member(self.members, user):
+                raise RuntimeError("could not take them off the list")
+            if not await self.keymaster.revoke_credential(credential):
+                raise RuntimeError("could not revoke the credential")
             del self.credentials[user]
+            self.leaving.discard(user)
         await self.in_turn(work)
 
 
@@ -5197,7 +5335,8 @@ async def community(book: Book) -> None:
 
     # Each signs in by answering a challenge from their own wallet.
     async def sign_in(wallet: Keymaster) -> dict[str, Any]:
-        return await club.sign_in(await wallet.create_response(await club.challenge()))
+        asked = await club.challenge()
+        return await club.sign_in(await wallet.create_response(asked["challenge"]), asked["secret"])
 
     alice_in = await sign_in(alices_wallet)
     bob_in = await sign_in(bobs_wallet)
@@ -5216,15 +5355,22 @@ async def community(book: Book) -> None:
     # Bob cannot get round the app by reading the vault from the node either.
     log("Bob reads the vault directly:", await refused(bobs_wallet.get_vault_item(club.vault_did, "schedule.txt")))
 
-    # An answer is used once.
-    response = await alices_wallet.create_response(await club.challenge())
-    await club.sign_in(response)
-    try:
-        await club.sign_in(response)
-        again = "signed in"
-    except Exception as error:
-        again = str(error)
-    log("The same answer again:", again)
+    # An answer is used once, and only with the secret given to whoever
+    # asked for the challenge. Its DID is public on the node, so a stranger
+    # who finds it can submit it, but not the secret.
+    asked = await club.challenge()
+    response = await alices_wallet.create_response(asked["challenge"])
+
+    async def attempt(secret: str) -> str:
+        try:
+            await club.sign_in(response, secret)
+            return "signed in"
+        except Exception as error:
+            return str(error)
+
+    log("A stranger submits her answer:", await attempt("guessed"))
+    await club.sign_in(response, asked["secret"])
+    log("The same answer again:", await attempt(asked["secret"]))
 
     # Announcements go to the members by dmail.
     await club.announce("Seed swap", "Bring your spare seeds on Saturday.")
@@ -5260,6 +5406,7 @@ Bob signs in: true member: false
 Alice reads: Seed swap on Saturday at ten.
 Bob reads: refused (members only)
 Bob reads the vault directly: refused (No access to vault)
+A stranger submits her answer: not an answer to a challenge of this community
 The same answer again: not an answer to a challenge of this community
 Alice received: [
   "Seed swap"
@@ -5274,23 +5421,28 @@ The example keeps its sessions, its pending challenges and the credential it iss
 
 ## A paid API
 
-The API signs its caller in once, with a challenge (chapter 5), and gives it a bearer token. Each call without payment is answered `402` with a Cashu payment request (chapter 9) for the price, single use and from the API's mint only. The caller reads the request, pays at most what it agreed to with `payCashuRequest`, and calls again with the token in a header.
+The API signs its caller in once, with a challenge (chapter 5) and the secret that comes with it, as the community does, and gives it a bearer token. Each call without payment is answered `402` with a Cashu payment request (chapter 9) for the price, single use and from the API's mint only. The caller reads the request, pays at most what it agreed to with `payCashuRequest`, and calls again with the token in a header.
 
 The API redeems the token with `receiveCashu` before it answers. Redeeming is the check: the mint refuses a token already spent, and Keymaster refuses one from a mint the API's wallet has not added. What reached the balance must cover the price, after any fee the mint takes for redeeming; ecash redeemed for a call that is then refused stays with the API. The answer goes back as an asset encrypted to the caller (chapter 7), so only the caller and the API can read it. Encrypting creates an asset on the node, which can fail after the token is redeemed, so when that fails the API records that it owes the caller a forecast, and the caller's next request collects it without paying again. The example keeps that record in memory, so a restart forgets it; an API that keeps running stores it. It does not encrypt before redeeming, because then every refused token would leave an asset on the node.
 
+A redemption can also end with its outcome not known, as when the mint's reply is lost. Keymaster records a redemption before it sends it, so the sats may still reach the API's balance once the wallet settles it, and answering such a payment as refused would keep the caller's money without giving them anything. The API tells the caller that the payment has not settled, and settles it before each later request: once the mint says how it ended, a paid one is owed as a forecast and a refused one is forgotten. Keymaster does not say which redemption a settlement finished, so the API works it out from its balance, which only redemptions change: redemptions take turns, the API counts what each one adds, and it takes no new payment while one is unsettled, so whatever the balance holds beyond its count came from that one. A busy API keeps this count per payment with a wallet that reports each redemption's outcome.
+
 ```ts
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { PaymentRequest, getTokenMetadata } from '@cashu/cashu-ts';
 import type Keymaster from '@didcid/keymaster';
+import { CashuUnavailableError } from '@didcid/common/errors';
 import type { Challenge } from '@didcid/clients/keymaster-types';
 import type { Book } from '../../../../../lib/book.js';
 
 // An API that charges for each call in ecash from its node's mint:
 //
-//   GET  /challenge  a challenge for the caller's wallet to answer
-//   POST /session    signs the caller in with the answer; returns a bearer token
+//   GET  /challenge  a challenge for the caller's wallet to answer, and a
+//                    secret that only the caller that asked for it holds
+//   POST /session    signs the caller in with the answer and the secret;
+//                    returns a bearer token
 //   POST /forecast   402 with a Cashu payment request, or, with a token that
 //                    pays it, the answer encrypted to the caller
 //
@@ -5309,12 +5461,12 @@ export async function startApi(keymaster: Keymaster, credentials?: Challenge['cr
     // Challenges not answered yet, and bearer tokens, each with when it ends.
     // Both are pruned whenever one is added, so unanswered challenges and
     // expired sessions do not pile up.
-    const asked = new Map<string, number>();
+    const asked = new Map<string, { expires: number, secret: string }>();
     const sessions = new Map<string, { did: string, expires: number }>();
     const LIFETIME = 60 * 60 * 1000;
     const prune = () => {
         const now = Date.now();
-        for (const [challenge, expires] of asked) {
+        for (const [challenge, { expires }] of asked) {
             if (expires <= now) asked.delete(challenge);
         }
         for (const [token, session] of sessions) {
@@ -5329,21 +5481,25 @@ export async function startApi(keymaster: Keymaster, credentials?: Challenge['cr
         // A challenge is valid for an hour, as long as the API waits for it.
         const challenge = await keymaster.createChallenge(credentials ? { credentials } : {}, { controller: NAME, validUntil: new Date(Date.now() + LIFETIME).toISOString() });
         prune();
-        asked.set(challenge, Date.now() + LIFETIME);
-        res.json({ challenge });
+        // The response will be an asset on the node, so anyone can read its
+        // DID. The secret shows that whoever signs in with it is the caller
+        // that asked for the challenge.
+        const secret = randomBytes(32).toString('base64url');
+        asked.set(challenge, { expires: Date.now() + LIFETIME, secret });
+        res.json({ challenge, secret });
     });
 
     app.post('/session', async (req, res) => {
-        const { response } = req.body ?? {};
-        if (typeof response !== 'string' || !response.startsWith('did:')) {
-            res.status(400).json({ error: 'expected the DID of a response' });
+        const { response, secret } = req.body ?? {};
+        if (typeof response !== 'string' || !response.startsWith('did:') || typeof secret !== 'string') {
+            res.status(400).json({ error: 'expected the DID of a response and the secret' });
             return;
         }
         const verified = await keymaster.verifyResponse(response, { identity: NAME, retries: 10 });
-        // A challenge of this API, answered once, with the credentials it asks
-        // for, if any, valid and not revoked.
+        // A challenge of this API, answered once, by the caller that asked for
+        // it, with the credentials it asks for, if any, valid and not revoked.
         const pending = asked.get(verified.challenge);
-        if (!verified.match || !verified.responder || pending === undefined || pending <= Date.now() || !asked.delete(verified.challenge)) {
+        if (!verified.match || !verified.responder || pending === undefined || pending.expires <= Date.now() || !sameSecret(pending.secret, secret) || !asked.delete(verified.challenge)) {
             res.status(401).json({ error: 'not an answer to a challenge of this API' });
             return;
         }
@@ -5373,12 +5529,57 @@ export async function startApi(keymaster: Keymaster, credentials?: Challenge['cr
         if (count > 0) owed.set(did, count); else owed.delete(did);
     };
 
+    // Redeeming a token can end with its outcome not known, as when the
+    // mint's reply is lost: Keymaster records the redemption before sending
+    // it, so the sats may still reach the API's balance when the wallet
+    // settles it later. The API tells the outcomes apart by its balance,
+    // which only redemptions change, since it spends nothing. Redemptions
+    // and settling take turns, the API counts what each redemption adds,
+    // and it takes no new payment while one is unsettled, so whatever the
+    // balance holds beyond that count came from the unsettled one.
+    let turn: Promise<unknown> = Promise.resolve();
+    const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+        const next = turn.then(work);
+        turn = next.catch(() => undefined);
+        return next;
+    };
+    // Starts from what the wallet already holds, so only what redemptions
+    // add is counted. A redemption already open, left by an earlier run,
+    // would change the balance later and be taken for a caller's payment,
+    // so the API does not start until it has settled.
+    const { open: left } = await keymaster.checkCashu(mint, NAME);
+    if (left > 0) {
+        throw new Error('the wallet has a redemption still open; settle it with checkCashu before starting');
+    }
+    let counted = (await keymaster.getCashuBalance(mint, NAME)).spendable;
+    let unsettled: string | undefined;   // the DID of the caller who paid
+
+    // Settles the unsettled redemption, if the mint now says how it ended,
+    // and owes that caller a forecast if it paid.
+    const settle = () => inTurn(async () => {
+        if (!unsettled) return;
+        const { open } = await keymaster.checkCashu(mint, NAME);
+        if (open > 0) return;
+        const { spendable } = await keymaster.getCashuBalance(mint, NAME);
+        if (spendable - counted >= PRICE) owe(unsettled, 1);
+        counted = spendable;
+        unsettled = undefined;
+    });
+
     app.post('/forecast', async (req, res) => {
         const bearer = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
         const session = sessions.get(bearer);
         if (!session || session.expires <= Date.now()) {
             sessions.delete(bearer);
             res.status(401).json({ error: 'sign in first' });
+            return;
+        }
+
+        // A mint that cannot be reached leaves the redemption unsettled, and
+        // the caller who paid asks again later.
+        await settle().catch(() => undefined);
+        if (unsettled === session.did) {
+            res.status(503).json({ error: 'your payment has not settled; ask again later without paying' });
             return;
         }
 
@@ -5418,14 +5619,36 @@ export async function startApi(keymaster: Keymaster, credentials?: Challenge['cr
 
         // Redeeming the token checks with the mint that it is unspent, and
         // what reached the balance has to cover the price.
-        let received;
-        try {
-            received = await keymaster.receiveCashu(payment, NAME);
-        }
-        catch (error) {
-            res.status(402).json({ error: `payment refused: ${(error as Error).message}` });
+        const redeemed = await inTurn(async () => {
+            if (unsettled) {
+                return { busy: true } as const;
+            }
+            try {
+                const received = await keymaster.receiveCashu(payment, NAME);
+                counted += received.amount;
+                return { received } as const;
+            }
+            catch (error) {
+                if (error instanceof CashuUnavailableError) {
+                    unsettled = session.did;
+                    return { unknown: true } as const;
+                }
+                return { refused: (error as Error).message } as const;
+            }
+        });
+        if ('busy' in redeemed) {
+            res.status(503).json({ error: 'another payment is settling; try again shortly' });
             return;
         }
+        if ('unknown' in redeemed) {
+            res.status(503).json({ error: 'the payment has not settled; ask again later without paying' });
+            return;
+        }
+        if ('refused' in redeemed) {
+            res.status(402).json({ error: `payment refused: ${redeemed.refused}` });
+            return;
+        }
+        const { received } = redeemed;
         if (!sameMint(received.mint, mint) || received.amount < PRICE) {
             res.status(402).json({ error: `received ${received.amount} sats of ${PRICE}` });
             return;
@@ -5451,6 +5674,13 @@ export async function startApi(keymaster: Keymaster, credentials?: Challenge['cr
     return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => server.close() };
 }
 
+// Compares two secrets in a time that does not depend on where they differ.
+function sameSecret(a: string, b: string): boolean {
+    const x = Buffer.from(a);
+    const y = Buffer.from(b);
+    return x.length === y.length && timingSafeEqual(x, y);
+}
+
 export default async function paidApi({ keymaster, newKeymaster, log }: Book) {
     const api = await startApi(keymaster);
     try {
@@ -5467,11 +5697,11 @@ export default async function paidApi({ keymaster, newKeymaster, log }: Book) {
         });
 
         // Sign in: answer the API's challenge.
-        const { challenge } = await (await fetch(`${api.base}/challenge`)).json();
+        const { challenge, secret } = await (await fetch(`${api.base}/challenge`)).json();
         const response = await callersWallet.createResponse(challenge);
-        const { token } = await (await post('/session', { response })).json();
+        const { token } = await (await post('/session', { response, secret })).json();
         const auth = { authorization: `Bearer ${token}` };
-        log('The same answer again:', (await post('/session', { response })).status);
+        log('The same answer again:', (await post('/session', { response, secret })).status);
 
         // The first call is answered with a payment request.
         const asked = await post('/forecast', { place: 'Lisbon' }, auth);
@@ -5548,7 +5778,7 @@ The site is a Memeplex client (chapter 10) with an identity of its own. A user s
 A grant counts from when its creation is anchored, and a post is listed from when its own creation is anchored and the indexer has read it. On a node, the chain mediator anchors and the indexer reads the node's changes every few seconds; the example does both itself with `anchor` and `startIndexer` from [`node.ts`](source/examples/publishing/node.ts).
 
 ```ts
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import { IndexerClient, MemeplexClient, allows, liveGrants } from '@didcid/memeplex/client';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
@@ -5563,9 +5793,10 @@ import { anchor, startIndexer } from '../../publishing/node.js';
 // The site runs on a wallet of its own, and names its identity in each
 // challenge, grant request and publication.
 export class PublishingSite {
-    // Challenges not answered yet, each with when it expires; the expired
-    // ones are dropped whenever a challenge is added.
-    private readonly asked = new Map<string, number>();
+    // Challenges not answered yet, each with when it expires and the secret
+    // given to whoever asked for it; the expired ones are dropped whenever a
+    // challenge is added.
+    private readonly asked = new Map<string, { expires: number, secret: string }>();
     // Who each session token belongs to, until it expires. A request carries
     // only the token; the site looks up who it is.
     private readonly sessions = new Map<string, { did: string, expires: number }>();
@@ -5577,21 +5808,28 @@ export class PublishingSite {
         this.reader = new IndexerClient(indexer);
     }
 
-    async challenge(): Promise<string> {
+    // A challenge, and a secret for whoever asked for it, which a web app
+    // keeps in the browser as a cookie. The response is an asset on the node,
+    // so anyone can read its DID; only the secret shows that the one signing
+    // in is the one who asked.
+    async challenge(): Promise<{ challenge: string, secret: string }> {
         const expires = Date.now() + 60 * 60 * 1000;
         const challenge = await this.keymaster.createChallenge({}, { controller: this.name, validUntil: new Date(expires).toISOString() });
-        for (const [pending, until] of this.asked) {
+        for (const [pending, { expires: until }] of this.asked) {
             if (until <= Date.now()) this.asked.delete(pending);
         }
-        this.asked.set(challenge, expires);
-        return challenge;
+        const secret = randomBytes(32).toString('base64url');
+        this.asked.set(challenge, { expires, secret });
+        return { challenge, secret };
     }
 
-    // Signs in whoever answered a challenge of the site's, once, and returns
-    // a session token for them.
-    async signIn(response: string): Promise<{ token: string, did: string }> {
+    // Signs in whoever answered a challenge of the site's, once, if the
+    // request carries the secret given with that challenge, and returns a
+    // session token for them.
+    async signIn(response: string, secret: string): Promise<{ token: string, did: string }> {
         const verified = await this.keymaster.verifyResponse(response, { identity: this.name, retries: 10 });
-        if (!verified.match || !verified.responder || (this.asked.get(verified.challenge) ?? 0) <= Date.now() || !this.asked.delete(verified.challenge)) {
+        const pending = this.asked.get(verified.challenge);
+        if (!verified.match || !verified.responder || !pending || pending.expires <= Date.now() || !sameSecret(pending.secret, secret) || !this.asked.delete(verified.challenge)) {
             throw new Error('not an answer to a challenge of this site');
         }
         const now = Date.now();
@@ -5657,6 +5895,13 @@ export class PublishingSite {
     }
 }
 
+// Compares two secrets in a time that does not depend on where they differ.
+export function sameSecret(a: string, b: string): boolean {
+    const x = Buffer.from(a);
+    const y = Buffer.from(b);
+    return x.length === y.length && timingSafeEqual(x, y);
+}
+
 export default async function site({ keymaster, newKeymaster, gatekeeper, log }: Book) {
     // The node in this process runs no chain mediator or indexer, so the
     // example anchors and serves the indexer itself (chapter 10).
@@ -5670,7 +5915,10 @@ export default async function site({ keymaster, newKeymaster, gatekeeper, log }:
         const bobsWallet = await newKeymaster();
         await bobsWallet.createId('Bob');
 
-        const signIn = async (wallet: Keymaster) => notes.signIn(await wallet.createResponse(await notes.challenge()));
+        const signIn = async (wallet: Keymaster) => {
+            const { challenge, secret } = await notes.challenge();
+            return notes.signIn(await wallet.createResponse(challenge), secret);
+        };
         const failure = (work: Promise<unknown>) => work.then(() => 'done', (error: Error) => error.message);
 
         // Alice signs in, and her wallet grants the site the link it shows her.
@@ -5690,6 +5938,14 @@ export default async function site({ keymaster, newKeymaster, gatekeeper, log }:
         // Bob signs in too, and has granted nothing.
         const bobIn = await signIn(bobsWallet);
         log('Bob publishes:', await failure(notes.publish(bobIn.token, 'Hello.')));
+
+        // A response's DID is public, so someone who finds Alice's next
+        // response on the node can submit it, but not the secret her browser
+        // holds.
+        const asked = await notes.challenge();
+        const alicesAnswer = await alicesWallet.createResponse(asked.challenge);
+        log('A stranger submits her answer:', await failure(notes.signIn(alicesAnswer, 'guessed')));
+        log('Alice signs in with it:', (await notes.signIn(alicesAnswer, asked.secret)).did === alice);
 
         // A post counts once it is anchored and the indexer has read it.
         await indexer.poll();
@@ -5716,12 +5972,16 @@ The site shows: archon://auth?grant=did:cid:…1
 The same request again: true
 Before her grant is anchored: no grant from this user is in force
 Bob publishes: no grant from this user is in force
+A stranger submits her answer: not an answer to a challenge of this site
+Alice signs in with it: true
 Before the block: []
 Alice's posts: [
   "First beans today.",
   "The tomatoes are in."
 ]
 ```
+
+Signing in takes the answer and the secret that came with the challenge, as in the community above.
 
 A site that keeps running needs what the example leaves out: a store for sessions and challenges, a per-user limit on how often it publishes, since each post is an operation anchored on a chain, and a way for users to see and move what it holds for them. Memepool (`services/memepool`) is such a site, built from these same parts.
 
@@ -5997,7 +6257,7 @@ An asset can pass from hand to hand, and every version it has had stays readable
 
 The history is read with `resolveVersions` (chapter 3, "Finding DIDs and following changes"), which returns every version of the DID. Who wrote a version follows from the node's rule for an asset: its creation is signed by the controller it names, and every later version must be signed by the controller of the version before it, so a transfer is signed by the holder giving the item away, and the next record by the one who received it. The check first resolves the latest version with `verify: true`, which checks the signature of every version up to it again instead of relying on what the node stored, and accepts only an asset. As with the notary, a node answers what its own stored history says, so a checker who asks someone else's node trusts that node.
 
-An update replaces the asset's data as a whole component, and `mergeData` replaces each top-level member it is given, so a holder adding a record reads the list and writes it back with the record added.
+An update replaces the asset's data as a whole component, and `mergeData` replaces each top-level member it is given, so a holder adding a record reads the list and writes it back with the record added. The same holds for a holder who changes or removes records written before theirs, which nothing prevents, so the history lists every record a version added and marks a version that changed or removed earlier ones.
 
 ```ts
 import type Keymaster from '@didcid/keymaster';
@@ -6038,7 +6298,10 @@ export interface Step {
     writtenBy: string;
     // The controller after this version: a transfer changes it.
     heldBy: string;
-    added?: Record;
+    // The records this version added after those already there.
+    added?: Record[];
+    // Whether this version changed or removed records written before it.
+    rewritten?: boolean;
 }
 
 // Reads an item's whole history from its DID alone, on the checker's own node.
@@ -6052,7 +6315,7 @@ export async function history(gatekeeper: GatekeeperInterface, did: string): Pro
 
     const [versions] = await gatekeeper.resolveVersions([did]);
     const steps: Step[] = [];
-    let seen = 0;
+    let before: Record[] = [];
     let previous: string | undefined;
 
     for (const version of versions) {
@@ -6062,13 +6325,18 @@ export async function history(gatekeeper: GatekeeperInterface, did: string): Pro
         }
         const records = (version.didDocumentData as Item | undefined)?.provenance?.records;
         const list = Array.isArray(records) ? records as Record[] : [];
+        // The records before this version must still be there, unchanged and
+        // in order, for what follows them to count as added.
+        const kept = before.length <= list.length && before.every((entry, i) => JSON.stringify(entry) === JSON.stringify(list[i]));
+        const added = kept ? list.slice(before.length) : [];
         steps.push({
             version: Number(version.didDocumentMetadata?.versionSequence),
             writtenBy: previous ?? heldBy,
             heldBy,
-            added: list.length > seen ? list[list.length - 1] : undefined,
+            ...(added.length > 0 && { added }),
+            ...(!kept && { rewritten: true }),
         });
-        seen = list.length;
+        before = list;
         previous = heldBy;
     }
 
@@ -6101,9 +6369,15 @@ export default async function provenance({ keymaster, newKeymaster, gatekeeper, 
         version: step.version,
         writtenBy: names.get(step.writtenBy),
         heldBy: names.get(step.heldBy),
-        ...(step.added && { added: step.added.step }),
+        ...(step.added && { added: step.added.map(entry => entry.step) }),
+        ...(step.rewritten && { rewritten: true }),
     }));
     log('History:', show(await history(gatekeeper, jar)));
+
+    // A holder can rewrite the records before theirs, since each version
+    // replaces the whole list, but the history shows which version did.
+    await seller.mergeData(jar, { provenance: { item: 'Jar of honey, batch 17', records: [{ step: 'made', note: 'Harvested in June' }, { step: 'received' }] } });
+    log('After the seller drops the shipper\'s record:', show(await history(gatekeeper, jar))?.at(-1));
 
     // The seller sells it: the buyer holds it now, and can add records or
     // hand it on in turn. Nobody can add a step under someone else's name.
@@ -6127,7 +6401,9 @@ History: [
     "version": 1,
     "writtenBy": "Maker",
     "heldBy": "Maker",
-    "added": "made"
+    "added": [
+      "made"
+    ]
   },
   {
     "version": 2,
@@ -6138,7 +6414,9 @@ History: [
     "version": 3,
     "writtenBy": "Shipper",
     "heldBy": "Shipper",
-    "added": "shipped"
+    "added": [
+      "shipped"
+    ]
   },
   {
     "version": 4,
@@ -6149,9 +6427,17 @@ History: [
     "version": 5,
     "writtenBy": "Seller",
     "heldBy": "Seller",
-    "added": "received"
+    "added": [
+      "received"
+    ]
   }
 ]
+After the seller drops the shipper's record: {
+  "version": 6,
+  "writtenBy": "Seller",
+  "heldBy": "Seller",
+  "rewritten": true
+}
 Held by: Buyer
 The seller adds a record after selling it: Unknown ID
 ```
@@ -6204,13 +6490,18 @@ export class SharedFolder {
             if (this.unfinished) {
                 throw new Error('a removal is unfinished: call unshare again first');
             }
-            await this.keymaster.addVaultItem(this.did, name, bytes, this.owner);
+            if (!await this.keymaster.addVaultItem(this.did, name, bytes, this.owner)) {
+                throw new Error(`could not store ${name}`);
+            }
         });
     }
 
     share(member: string): Promise<void> {
         return this.inTurn(async () => {
-            await this.keymaster.addVaultMember(this.did, member, this.owner);
+            // False for a change the node did not accept, and for the owner.
+            if (!await this.keymaster.addVaultMember(this.did, member, this.owner)) {
+                throw new Error(`could not share with ${member}`);
+            }
         });
     }
 
@@ -6345,7 +6636,7 @@ Names visible in the vault: []
 
 Stopping sharing with someone takes two steps. `removeVaultMember` takes their copy of the key out of the vault's current version, but earlier versions keep it, so the folder then calls `rotateVaultKey`, which gives the vault a new key and stores every file again encrypted to it. That costs as much as the folder is large, so the folder removes several members and rotates once. A former member keeps what they could read before: the earlier versions still open with their old key, and anything they downloaded is theirs. What they cannot read is anything added after the rotation. If a removal or the rotation fails, `put` refuses to add anything until `unshare` has been called again and finished (chapter 14).
 
-A file goes through the node's buffered routes, so its size is limited by the node: `ARCHON_GATEKEEPER_UPLOAD_LIMIT` and `ARCHON_GATEKEEPER_DOWNLOAD_LIMIT`, 10 MB by default, apply to the ciphertext, which is base64url text about a third larger than the file, so the largest file is about 7.5 MB. A vault item cannot be streamed or read by byte range: it is encrypted as one AES-GCM message, whose tag covers the whole of it, so a range of the ciphertext cannot be decrypted or checked on its own, and the Keymaster reads and decrypts the whole item. An app that needs larger files, or ranges, splits a file into parts and stores each as its own item, encrypted and checked separately. A file meant for anyone is better stored unencrypted with `createFile` or `createFileStream` (chapter 7), which the node streams with byte ranges.
+A file goes through the node's buffered routes, so its size is limited by the node: `ARCHON_GATEKEEPER_UPLOAD_LIMIT` and `ARCHON_GATEKEEPER_DOWNLOAD_LIMIT`, 10 MB by default, apply to the ciphertext, which is base64url text about a third larger than the file, so the largest file is about 7.5 MB. A vault item cannot be streamed or read by byte range: it is encrypted as one AES-GCM message, whose tag covers the whole of it, so a range of the ciphertext cannot be decrypted or checked on its own, and the Keymaster reads and decrypts the whole item. An app that needs larger files, or ranges, splits a file into parts and stores each as its own item, encrypted and checked separately. A file meant for anyone is better stored unencrypted with `createFile` or `createFileStream` (chapter 4), which the node streams with byte ranges.
 
 The node and anyone reading the vault's DID see what chapter 7 lists: the number of key copies, which is the number of members plus one, when each version was made, and the size of the vault's data, which grows with the small files kept in it. Members see each other, since the member list is encrypted to the vault's key; `createVault({ secretMembers: true })` hides it from them. A production folder keeps the DID of each folder's vault, the members it shares with, and whether a removal is unfinished, where it can find them after a restart; the example keeps that last one in memory, so a restart between a removal and its rotation would let it add files under the old key.
 
@@ -6809,7 +7100,9 @@ export class Messenger {
         return this.inTurn(async () => {
             const chat = await this.keymaster.createGroup(name, { controller: this.name });
             for (const member of [this.did, ...members]) {
-                await this.keymaster.addGroupMember(chat, member);
+                if (!await this.keymaster.addGroupMember(chat, member)) {
+                    throw new Error(`could not add ${member} to the chat`);
+                }
             }
             return chat;
         });
@@ -6817,7 +7110,9 @@ export class Messenger {
 
     removeFromChat(chat: string, member: string): Promise<void> {
         return this.inTurn(async () => {
-            await this.keymaster.removeGroupMember(chat, member);
+            if (!await this.keymaster.removeGroupMember(chat, member)) {
+                throw new Error(`could not remove ${member} from the chat`);
+            }
         });
     }
 
@@ -6960,17 +7255,20 @@ The example keeps the chat's DID in memory. A production app stores its users' c
 
 An exchange sells items that users own: each item is an asset, and selling it transfers the asset to the buyer with `transferAsset`, as the provenance record above passes an item from hand to hand. Some items may be bought only by adults, and the buyer proves it with a credential (chapter 6) from an issuer the exchange trusts to check ages.
 
-Only an asset's controller can transfer it: `transferAsset` writes a new version of the asset, which the node accepts only when it is signed by the controller of the version before. So an exchange that is to deliver what it sells has to hold it. Here the seller transfers an item to the exchange and then lists it, and the exchange transfers it to the buyer once it has been paid, or back to the seller who withdraws it. The exchange knows who the seller is from the item's history (`resolveVersions`): the controller of the version before the transfer to the exchange signed that transfer. Listing, withdrawing and buying each start with an answer to a challenge of the exchange's (chapter 5), so the exchange knows who is asking, and it lists an item only for the identity that transferred it and returns it only to that identity.
+Only an asset's controller can transfer it: `transferAsset` writes a new version of the asset, which the node accepts only when it is signed by the controller of the version before. So an exchange that is to deliver what it sells has to hold it. Here the seller transfers an item to the exchange, waits for the transfer to be anchored, and then lists it, and the exchange transfers it to the buyer once it has been paid, or back to the seller who withdraws it. The exchange knows who the seller is from the item's history (`resolveVersions`): the controller of the version before the transfer to the exchange signed that transfer. Listing, withdrawing and buying each start with an answer to a challenge of the exchange's (chapter 5), so the exchange knows who is asking, and it lists an item only for the identity that transferred it and returns it only to that identity. Each challenge is for one action on one item, and for listing or buying at one price, which its `description` states so that the user's wallet shows what they agree to; the exchange refuses an answer for anything else, and a buyer's answer for a listing that has changed since. Each comes with a secret, as in the community above.
+
+The items are on a chain registry (`BTC:mainnet` here), and the exchange counts an item as its own only once the transfer to it is anchored. Until then the transfer can still be replaced: a seller who signed a second transfer of the same version can release it, and of two competing successors that neither is anchored, every node keeps the one with the lower operation CID (chapter 1), so the item could go to the seller's accomplice after the sale. `confirmed` is not enough to rule this out on a registry that does not anchor, where an unanchored version can be reported as confirmed; the anchoring block, `timestamp.upperBound`, is. The exchange's own transfers to buyers and back to sellers need no wait, since the exchange signs nothing competing; a buyer who wants the same certainty waits for the transfer to them to be anchored. The example anchors its transfers itself with `anchor` from [`node.ts`](source/examples/publishing/node.ts), as the publishing site does.
 
 The age credential says only `over18: true`, and nothing else about its subject. A holder presents a credential whole, with every claim in it: Keymaster has no way to show some claims of a credential and hide the rest. So the issuer, which checks a birth date, puts only the answer in the credential, and the exchange learns that the issuer found the buyer over 18, never the date. The challenge for an item for adults asks for a credential of that schema from the issuers the exchange trusts, and `verifyResponse` matches only when the buyer presents one that is valid and not revoked. It does not check the credential's dates or what it says, so the exchange checks that the credential is about the buyer, says `over18: true`, and is in force now.
 
-The exchange takes the listing off before it awaits the payment, so two buyers at once cannot both pay for one item, and puts it back if the payment is refused. A payment whose outcome is not known, as after a timeout, keeps the item off sale, so that it cannot be sold twice, until `settle` asks the payment's outcome again by the reference the exchange gave it, and sells or relists the item. An item owed or unsettled cannot be listed again. Listing, withdrawing, buying, settling and delivering take turns, because each reads what the exchange holds and changes it across awaits. Once paid, the item is owed to the buyer, and the exchange transfers it. Payment and transfer are not one step, and either can fail; the order makes the failure safe. A payment refused transfers nothing. A transfer that fails after the payment leaves the item with the exchange, where nobody else can move it, so the exchange tries again; trying again after a transfer that did happen changes nothing, because `transferAsset` returns true when the asset already has that controller. The example is paid from a ledger so that it runs without a mint; a real exchange takes ecash with `receiveCashu` or a Lightning payment (chapter 9), as the paid API above does. A seller who withdraws an item is owed it back in the same way, so a transfer back that fails is tried again too. A real exchange stores what is owed, what is unsettled and what each seller is paid, since a restart would otherwise lose them.
+The exchange takes the listing off before it awaits the payment, so two buyers at once cannot both pay for one item, and puts it back if the payment is refused. A payment whose outcome is not known, as after a timeout, keeps the item off sale, so that it cannot be sold twice, until `settle` asks the payment's outcome again by the reference the exchange gave it, and sells or relists the item. An item owed or unsettled cannot be listed again. Listing, withdrawing, buying, settling and delivering take turns, because each reads what the exchange holds and changes it across awaits. Once paid, the item is owed to the buyer, and the exchange transfers it. Payment and transfer are not one step, and either can fail; the order makes the failure safe. A payment refused transfers nothing. A transfer that fails after the payment leaves the item with the exchange, where nobody else can move it now that the transfer to the exchange is anchored, so the exchange tries again; trying again after a transfer that did happen changes nothing, because `transferAsset` returns true when the asset already has that controller. The example is paid from a ledger so that it runs without a mint; a real exchange takes ecash with `receiveCashu` or a Lightning payment (chapter 9), as the paid API above does. A seller who withdraws an item is owed it back in the same way, so a transfer back that fails is tried again too. A real exchange stores what is owed, what is unsettled and what each seller is paid, since a restart would otherwise lose them.
 
 ```ts
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
 import type { Book } from '../../../../../lib/book.js';
+import { anchor } from '../../publishing/node.js';
 
 // How the exchange is paid. A real exchange takes ecash with receiveCashu or
 // a Lightning payment (chapter 9), as the paid API does; the example passes
@@ -6992,20 +7290,34 @@ export interface Listing {
     adultsOnly: boolean;
 }
 
+// What an answer to one of the exchange's challenges is for: one action, on
+// one item, and for buying or listing, at one price.
+export type Terms =
+    | { action: 'offer', item: string, price: number, adultsOnly: boolean }
+    | { action: 'buy', item: string, price: number, adultsOnly: boolean }
+    | { action: 'withdraw', item: string };
+
+// The chain that items are held on. Until a transfer is anchored, a competing
+// transfer signed by the same controller can replace it, so the exchange
+// counts an item as its own only once the transfer to it is anchored.
+export const REGISTRY = 'BTC:mainnet';
+
 const NAME = 'Exchange';
 const LIFETIME = 10 * 60 * 1000;
 const AGE_REFUSED = 'this item is for adults: show a credential that you are over 18';
 
-// An exchange that holds what it sells. A seller transfers an item, an asset,
-// to the exchange and then lists it; the exchange transfers it to whoever
-// buys it, or back to the seller who withdraws it. Only an asset's controller
-// can transfer it, so holding the items is what lets the exchange deliver one
-// once it has been paid, without waiting on the seller.
+// An exchange that holds what it sells. A seller transfers an item, an asset
+// on a chain registry, to the exchange, and lists it once the transfer is
+// anchored; the exchange transfers it to whoever buys it, or back to the
+// seller who withdraws it. Only an asset's controller can transfer it, so
+// holding the items is what lets the exchange deliver one once it has been
+// paid, without waiting on the seller.
 export class Exchange {
     private readonly listings = new Map<string, Listing>();
-    // Challenges this exchange gave out and has not seen answered, with
-    // whether each asks for an age credential.
-    private readonly asked = new Map<string, { expires: number, ofAge: boolean }>();
+    // Challenges this exchange gave out and has not seen answered, each with
+    // what it is for, the secret given to whoever asked for it, and for
+    // buying, the listing it was given for.
+    private readonly asked = new Map<string, { expires: number, secret: string, terms: Terms, listing?: Listing }>();
     // Items owed and not yet transferred: to a buyer who paid, or back to a
     // seller who withdrew.
     private readonly owed = new Map<string, string>();
@@ -7057,56 +7369,95 @@ export class Exchange {
         return this.unsettled.size;
     }
 
-    // A challenge to answer before listing, withdrawing or buying. One for
-    // an item for adults asks for a credential of the age schema from an
-    // issuer the exchange trusts.
-    async challenge(ofAge = false): Promise<string> {
+    // A challenge to answer before listing, withdrawing or buying, for that
+    // action on that item and at that price alone, which its description
+    // states so that the user's wallet shows what they are agreeing to. A
+    // challenge to buy is at the item's price now, and one for an item for
+    // adults asks for a credential of the age schema from an issuer the
+    // exchange trusts. It comes with a secret for whoever asked for it: the
+    // response is an asset on the node, so anyone can read its DID, and only
+    // the secret shows that the one acting is the one who asked.
+    async challenge(request: { action: 'offer', item: string, price: number, adultsOnly?: boolean } | { action: 'buy' | 'withdraw', item: string }): Promise<{ challenge: string, secret: string }> {
+        let terms: Terms;
+        let listing: Listing | undefined;
+        if (request.action === 'offer') {
+            if (!Number.isSafeInteger(request.price) || request.price <= 0) {
+                throw new Error('a price is a whole number of sats above 0');
+            }
+            terms = { action: 'offer', item: request.item, price: request.price, adultsOnly: request.adultsOnly ?? false };
+        } else if (request.action === 'buy') {
+            listing = this.listings.get(request.item);
+            if (!listing) {
+                throw new Error('not for sale');
+            }
+            terms = { action: 'buy', item: listing.item, price: listing.price, adultsOnly: listing.adultsOnly };
+        } else {
+            terms = { action: 'withdraw', item: request.item };
+        }
+        let description = `Withdraw ${terms.item}`;
+        if (terms.action === 'offer') {
+            description = `List ${terms.item} for ${terms.price} sats${terms.adultsOnly ? ', for adults only' : ''}`;
+        } else if (terms.action === 'buy') {
+            description = `Buy ${terms.item} for ${terms.price} sats`;
+        }
+
         const now = Date.now();
         for (const [old, { expires }] of this.asked) {
             if (expires <= now) this.asked.delete(old);
         }
         const expires = now + LIFETIME;
+        const ofAge = terms.action === 'buy' && terms.adultsOnly;
         const challenge = await this.keymaster.createChallenge(
-            ofAge ? { credentials: [{ schema: this.age.schema, issuers: this.age.issuers }] } : {},
+            { description, ...(ofAge && { credentials: [{ schema: this.age.schema, issuers: this.age.issuers }] }) },
             { controller: NAME, validUntil: new Date(expires).toISOString() });
-        this.asked.set(challenge, { expires, ofAge });
-        return challenge;
+        const secret = randomBytes(32).toString('base64url');
+        this.asked.set(challenge, { expires, secret, terms, listing });
+        return { challenge, secret };
     }
 
-    // Checks an answer to one of this exchange's challenges, once, and
-    // returns who answered and the credentials they presented.
-    private async answer(response: string): Promise<{ responder: string, ofAge: boolean, vps: unknown[] }> {
+    // Checks an answer to one of this exchange's challenges, once, with the
+    // secret given with it, and returns who answered, what the answer is for
+    // and the credentials they presented.
+    private async answer(response: string, secret: string): Promise<{ responder: string, terms: Terms, listing?: Listing, vps: unknown[] }> {
         const verified = await this.keymaster.verifyResponse(response, { identity: NAME });
         const asked = this.asked.get(verified.challenge);
-        if (!verified.responder || !asked || asked.expires <= Date.now() || !this.asked.delete(verified.challenge)) {
+        if (!verified.responder || !asked || asked.expires <= Date.now() || !sameSecret(asked.secret, secret) || !this.asked.delete(verified.challenge)) {
             throw new Error('not an answer to a challenge of this exchange');
         }
         if (!verified.match) {
-            throw new Error(asked.ofAge ? AGE_REFUSED : 'the answer does not meet the challenge');
+            throw new Error(asked.terms.action === 'buy' && asked.terms.adultsOnly ? AGE_REFUSED : 'the answer does not meet the challenge');
         }
-        return { responder: verified.responder, ofAge: asked.ofAge, vps: verified.vps ?? [] };
+        return { responder: verified.responder, terms: asked.terms, listing: asked.listing, vps: verified.vps ?? [] };
     }
 
     // Who transferred an item to the exchange: the controller of the version
     // before the item's latest, which signed the transfer. Null unless the
-    // exchange holds the item and received it in its latest version.
+    // exchange holds the item and received it in its latest version, on the
+    // chain registry. A transfer that no block has anchored yet has no upper
+    // bound, and the exchange does not count it, because a competing
+    // transfer from the same version could still replace it.
     private async sellerOf(item: string): Promise<string | null> {
         const [versions] = await this.gatekeeper.resolveVersions([item]);
         const latest = versions.at(-1);
         const before = versions.at(-2);
-        if (latest?.didDocumentRegistration?.type !== 'asset' || latest.didDocument?.controller !== this.did) {
+        if (latest?.didDocumentRegistration?.type !== 'asset' || latest.didDocumentRegistration.registry !== REGISTRY || latest.didDocument?.controller !== this.did) {
             return null;
+        }
+        if (!latest.didDocumentMetadata?.timestamp?.upperBound) {
+            throw new Error('the transfer to the exchange is not anchored yet');
         }
         return before?.didDocument?.controller ?? null;
     }
 
-    // The seller has transferred the item to the exchange and lists it, with
-    // an answer that shows they are the one who transferred it.
-    async offer(item: string, price: number, adultsOnly: boolean, response: string): Promise<void> {
-        if (!Number.isSafeInteger(price) || price <= 0) {
-            throw new Error('a price is a whole number of sats above 0');
+    // The seller has transferred the item to the exchange, the transfer is
+    // anchored, and the seller lists it, with an answer that shows they are
+    // the one who transferred it and the price they agreed to.
+    async offer(response: string, secret: string): Promise<void> {
+        const { responder, terms } = await this.answer(response, secret);
+        if (terms.action !== 'offer') {
+            throw new Error('this answer is not for listing');
         }
-        const { responder } = await this.answer(response);
+        const { item, price, adultsOnly } = terms;
         await this.inTurn(async () => {
             const seller = await this.sellerOf(item);
             if (!seller || seller !== responder) {
@@ -7120,8 +7471,12 @@ export class Exchange {
     }
 
     // The seller takes an item back before it is sold.
-    async withdraw(item: string, response: string): Promise<void> {
-        const { responder } = await this.answer(response);
+    async withdraw(response: string, secret: string): Promise<void> {
+        const { responder, terms } = await this.answer(response, secret);
+        if (terms.action !== 'withdraw') {
+            throw new Error('this answer is not for withdrawing');
+        }
+        const { item } = terms;
         await this.inTurn(async () => {
             const listing = this.listings.get(item);
             if (!listing || listing.seller !== responder) {
@@ -7135,18 +7490,28 @@ export class Exchange {
         });
     }
 
-    // Sells an item to whoever answered the challenge. verifyResponse checks
-    // that a credential matches the schema and an issuer asked for and is not
-    // revoked, but not its dates or what it says, so the exchange checks
-    // those itself (chapter 6).
-    async buy(item: string, response: string): Promise<void> {
-        const { responder, ofAge, vps } = await this.answer(response);
+    // Sells an item to whoever answered the challenge, at the price the
+    // challenge stated. verifyResponse checks that a credential matches the
+    // schema and an issuer asked for and is not revoked, but not its dates or
+    // what it says, so the exchange checks those itself (chapter 6).
+    async buy(response: string, secret: string): Promise<void> {
+        const { responder, terms, listing: askedFor, vps } = await this.answer(response, secret);
+        if (terms.action !== 'buy') {
+            throw new Error('this answer is not for buying');
+        }
+        const { item } = terms;
         await this.inTurn(async () => {
             const listing = this.listings.get(item);
             if (!listing) {
                 throw new Error('not for sale');
             }
-            if (listing.adultsOnly && !this.adult(ofAge, vps)) {
+            // The listing must be the one the challenge was given for: an item
+            // withdrawn and listed again, even at the same price, is a new
+            // listing.
+            if (listing !== askedFor) {
+                throw new Error('the listing has changed: ask for a new challenge');
+            }
+            if (listing.adultsOnly && !this.adult(terms.adultsOnly, vps)) {
                 throw new Error(AGE_REFUSED);
             }
             // Only a payment refused puts the item back on sale: one whose
@@ -7203,8 +7568,9 @@ export class Exchange {
         this.payouts.set(listing.seller, (this.payouts.get(listing.seller) ?? 0) + listing.price);
     }
 
-    // Transfers an item that was paid for. Nobody else can move it while the
-    // exchange holds it, so a transfer that fails is tried again, and a
+    // Transfers an item that was paid for. The transfer to the exchange was
+    // anchored before the item was listed, so nobody else can move it while
+    // the exchange holds it. A transfer that fails is tried again, and a
     // second try after a transfer that did happen changes nothing:
     // transferAsset returns true when the asset already has that controller.
     deliver(item: string): Promise<void> {
@@ -7217,6 +7583,13 @@ export class Exchange {
             this.owed.delete(item);
         }
     }
+}
+
+// Compares two secrets in a time that does not depend on where they differ.
+function sameSecret(a: string, b: string): boolean {
+    const x = Buffer.from(a);
+    const y = Buffer.from(b);
+    return x.length === y.length && timingSafeEqual(x, y);
 }
 
 export default async function exchange({ keymaster, newKeymaster, gatekeeper, log }: Book) {
@@ -7268,17 +7641,38 @@ export default async function exchange({ keymaster, newKeymaster, gatekeeper, lo
     balances.set(bob, 100);
     const names = new Map([[carol, 'Carol'], [alice, 'Alice'], [bob, 'Bob'], [market.did, 'Exchange']]);
 
-    // Carol makes two items, transfers them to the exchange and lists them.
-    const print = await carolsWallet.createAsset({ item: 'Print of "Harbour at dawn", 1 of 10' }, { controller: 'Carol' });
-    const wine = await carolsWallet.createAsset({ item: 'Voucher for a case of wine' }, { controller: 'Carol' });
-    for (const [item, price, adultsOnly] of [[print, 40, false], [wine, 60, true]] as const) {
-        await carolsWallet.transferAsset(item, market.did);
-        await market.offer(item, price, adultsOnly, await carolsWallet.createResponse(await market.challenge()));
-    }
+    // Each action is answered with a challenge for it alone, and the secret
+    // that came with the challenge.
+    const answer = async (wallet: Keymaster, request: Parameters<Exchange['challenge']>[0]) => {
+        const { challenge, secret } = await market.challenge(request);
+        return [await wallet.createResponse(challenge), secret] as const;
+    };
+    const attempt = (action: Promise<unknown>, done = 'done') => action.then(() => done, (error: Error) => error.message);
+
+    // Carol makes two items on the chain and transfers them to the exchange.
+    // She can list them only once the transfers are anchored.
+    const print = await carolsWallet.createAsset({ item: 'Print of "Harbour at dawn", 1 of 10' }, { controller: 'Carol', registry: REGISTRY });
+    const wine = await carolsWallet.createAsset({ item: 'Voucher for a case of wine' }, { controller: 'Carol', registry: REGISTRY });
+    await carolsWallet.transferAsset(print, market.did);
+    await carolsWallet.transferAsset(wine, market.did);
+    log('Carol lists the print before the block:', await attempt(market.offer(...await answer(carolsWallet, { action: 'offer', item: print, price: 40 }))));
+    await anchor(gatekeeper);
+    await market.offer(...await answer(carolsWallet, { action: 'offer', item: print, price: 40 }));
+    await market.offer(...await answer(carolsWallet, { action: 'offer', item: wine, price: 60, adultsOnly: true }));
     log('Listed:', market.list().map(({ price, adultsOnly }) => ({ price, adultsOnly })));
 
+    // Alice asks to buy the print. The challenge states the item and price,
+    // which her wallet shows her before she answers.
+    const { challenge, secret } = await market.challenge({ action: 'buy', item: print });
+    log('Alice is asked:', (await alicesWallet.resolveAsset(challenge) as { challenge: { description: string } }).challenge.description);
+    const response = await alicesWallet.createResponse(challenge);
+
+    // Her answer is an asset on the node, so anyone can find it, but only
+    // her browser holds the secret.
+    log('A stranger uses her answer:', await attempt(market.buy(response, 'guessed')));
+
     // Alice buys the print. It is hers now, and Carol is owed its price.
-    await market.buy(print, await alicesWallet.createResponse(await market.challenge()));
+    await market.buy(response, secret);
     log('The print is held by:', names.get((await gatekeeper.resolveDID(print)).didDocument?.controller ?? ''));
 
     // Its history shows each controller: Carol made it, the exchange held
@@ -7287,14 +7681,7 @@ export default async function exchange({ keymaster, newKeymaster, gatekeeper, lo
     log('Held by, version by version:', versions.map(version => names.get(version.didDocument?.controller ?? '')));
 
     // Bob has no age credential, so he cannot buy the wine.
-    const buyWine = async (wallet: Keymaster) => {
-        try {
-            await market.buy(wine, await wallet.createResponse(await market.challenge(true)));
-            return 'bought';
-        } catch (error) {
-            return (error as Error).message;
-        }
-    };
+    const buyWine = async (wallet: Keymaster) => attempt(market.buy(...await answer(wallet, { action: 'buy', item: wine })), 'bought');
     log('Bob buys the wine:', await buyWine(bobsWallet));
 
     // The issuer checked Bob's age, but his credential is valid only from
@@ -7316,24 +7703,21 @@ export default async function exchange({ keymaster, newKeymaster, gatekeeper, lo
 
     // Alice has spent her 100. A buyer who cannot pay gets nothing, and the
     // item goes back on sale.
-    const vase = await carolsWallet.createAsset({ item: 'Glazed vase' }, { controller: 'Carol' });
+    const vase = await carolsWallet.createAsset({ item: 'Glazed vase' }, { controller: 'Carol', registry: REGISTRY });
     await carolsWallet.transferAsset(vase, market.did);
+    await anchor(gatekeeper);
     // Someone who did not transfer an item cannot list it.
-    try {
-        await market.offer(vase, 1, false, await bobsWallet.createResponse(await market.challenge()));
-    } catch (error) {
-        log('Bob lists the vase:', (error as Error).message);
-    }
-    await market.offer(vase, 30, false, await carolsWallet.createResponse(await market.challenge()));
-    try {
-        await market.buy(vase, await alicesWallet.createResponse(await market.challenge()));
-    } catch (error) {
-        log('Alice buys the vase:', (error as Error).message, '- still listed:', market.list().some(listing => listing.item === vase));
-    }
+    log('Bob lists the vase:', await attempt(market.offer(...await answer(bobsWallet, { action: 'offer', item: vase, price: 1 }))));
+    await market.offer(...await answer(carolsWallet, { action: 'offer', item: vase, price: 30 }));
+    log('Alice buys the vase:', await attempt(market.buy(...await answer(alicesWallet, { action: 'buy', item: vase }))),
+        '- still listed:', market.list().some(listing => listing.item === vase));
 
-    // Carol withdraws the vase, and the exchange gives it back.
-    await market.withdraw(vase, await carolsWallet.createResponse(await market.challenge()));
+    // Bob asks to buy the vase at 30, then Carol withdraws it and the
+    // exchange gives it back. His answer was for that listing, which is gone.
+    const bobsAnswer = await answer(bobsWallet, { action: 'buy', item: vase });
+    await market.withdraw(...await answer(carolsWallet, { action: 'withdraw', item: vase }));
     log('The vase is held by:', names.get((await gatekeeper.resolveDID(vase)).didDocument?.controller ?? ''));
+    log('Bob buys the vase:', await attempt(market.buy(...bobsAnswer)));
 
     log('Owed to Carol:', market.payoutOf(carol), 'items owed:', market.owedCount(), 'payments unsettled:', market.unsettledCount());
 }
@@ -7344,6 +7728,7 @@ export default async function exchange({ keymaster, newKeymaster, gatekeeper, lo
 Output:
 
 ```text
+Carol lists the print before the block: the transfer to the exchange is not anchored yet
 Listed: [
   {
     "price": 40,
@@ -7354,6 +7739,8 @@ Listed: [
     "adultsOnly": true
   }
 ]
+Alice is asked: Buy did:cid:…1 for 40 sats
+A stranger uses her answer: not an answer to a challenge of this exchange
 The print is held by: Alice
 Held by, version by version: [
   "Carol",
@@ -7363,7 +7750,7 @@ Held by, version by version: [
 Bob buys the wine: this item is for adults: show a credential that you are over 18
 Bob buys the wine with a credential not yet valid: this item is for adults: show a credential that you are over 18
 What her credential says: {
-  "id": "did:cid:…1",
+  "id": "did:cid:…2",
   "over18": true
 }
 Alice buys the wine: bought
@@ -7371,6 +7758,7 @@ The wine is held by: Alice
 Bob lists the vase: the exchange does not hold this item for you
 Alice buys the vase: payment refused - still listed: true
 The vase is held by: Carol
+Bob buys the vase: not for sale
 Owed to Carol: 100 items owed: 0 payments unsettled: 0
 ```
 
@@ -7461,8 +7849,8 @@ export default async function payingAgent({ keymaster, newKeymaster, log }: Book
             body: JSON.stringify(body),
         });
         const signIn = async () => {
-            const { challenge } = await (await fetch(`${api.base}/challenge`)).json();
-            return post('/session', { response: await agentsWallet.createResponse(challenge) });
+            const { challenge, secret } = await (await fetch(`${api.base}/challenge`)).json();
+            return post('/session', { response: await agentsWallet.createResponse(challenge), secret });
         };
 
         // The owner gives the agent 12 sats, the most it may lose to the agent,
@@ -7682,7 +8070,7 @@ Match: false | Responder: none
 ### Who the user is
 
 - **Take the user from a session, never from the request.** Sign-in ends in a session token in an `HttpOnly` cookie, served over HTTPS with `secure`, that expires. Every later request finds its user by that token. A DID in a request body, a query or a header such as `X-DID` authenticates nothing (chapters 5 and 9).
-- **Bind each challenge to the browser that asked for it, use it once, and let it expire.** Refuse a challenge that two identities answered, sign in only the identity the user confirms, and give the challenge a `description` and a short `validUntil`, because a challenge relayed to a user can still be answered by them for someone else (chapter 5).
+- **Bind each challenge to the browser that asked for it, use it once, and let it expire.** Refuse a challenge that two identities answered, sign in only the identity the user confirms, and give the challenge a `description` and a short `validUntil`, which Keymaster enforces, because a challenge relayed to a user can still be answered by them for someone else (chapter 5).
 - **Take the author of an asset from its first version, not from its controller.** `verifyResponse` reports a responder only for a response still at its first version, for the reason the example shows. Apply the same rule to any asset: the controller now may be whoever it was transferred to (chapters 1 and 5).
 - **Never hold users' keys.** Ask the user's wallet, or act under a credential or a grant the user gave (chapters 1, 10 and 11).
 
@@ -7713,9 +8101,9 @@ Match: false | Responder: none
 
 - **Never serve stored bytes as a page of your own origin.** Anyone can store bytes on a node. An app that serves them from its own site never takes the content type from the caller, and sends `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox; default-src 'none'` with them, as the node's own routes do (`STORED_BYTES_HEADERS` in `@didcid/common/utils`). Otherwise a stored HTML file runs as a page of the app, with its cookies.
 - **Render text from others without HTML.** Text users write, such as a Markdown post, is rendered to elements, never as HTML; links to other sites are followed only to `https:`, and a link to a DID only within the app, as Memepool opens a mention's author page; and remote images are not loaded, because loading one tells its host who is reading. Memepool's renderer does this (`apps/memepool/src/Markdown.tsx`).
-- **Let the node limit what it reads.** `getText(cid, limit)` and `getData(cid, limit)` ask the node to stop reading at a lower limit than its own, and it refuses content larger than that, so content named by someone else cannot make the app read more than it wants (chapter 7).
+- **Let the node limit what it reads.** `getText(cid, limit)` and `getData(cid, limit)` ask the node to stop reading at a lower limit than its own, and it refuses content larger than that, so content named by someone else cannot make the app read more than it wants (chapter 4).
 
 ### Agents
 
-- **Keep secrets out of an agent's reach.** An agent has its own identity and wallet, holds no user's keys, pays only from what its user is willing to let it spend, and has each payment and each tool that reveals a secret approved by its host. `ARCHON_MCP_READ_ONLY` leaves out the tools that change things and the ones that reveal the wallet's secrets or decrypt data (chapter 11).
+- **Keep secrets out of an agent's reach.** An agent has its own identity and wallet, holds no user's keys, pays only from what its user is willing to let it spend, and has each payment and each tool that reveals a secret approved by its host. `ARCHON_MCP_READ_ONLY` leaves out the tools that change something, sign as the user or return key material, and keeps the ones that read what the agent's identities can read (chapter 11).
 

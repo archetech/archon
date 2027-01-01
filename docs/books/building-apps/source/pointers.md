@@ -35,7 +35,7 @@ Each node runs IPFS. What an app stores there is named by its CID, a content ide
 
 These are methods of the node's client, `GatekeeperClient` or `DrawbridgeClient`, and the routes are public:
 
-- `addText(text)` and `addData(buffer)` store text and bytes and return the CID (`POST /api/v1/ipfs/text`, `/api/v1/ipfs/data`). Each takes at most `ARCHON_GATEKEEPER_UPLOAD_LIMIT`, 10 MB by default.
+- `addText(text)` and `addData(buffer)` store text and bytes and return the CID (`POST /api/v1/ipfs/text`, `/api/v1/ipfs/data`). Each takes at most `ARCHON_GATEKEEPER_UPLOAD_LIMIT`, 10 MB by default. Through Drawbridge, `addData` takes at most 10 MB whatever that setting says, because Drawbridge reads the body itself before passing it on.
 - `getText(cid, limit)` and `getData(cid, limit)` read them back (`GET /api/v1/ipfs/text/:cid`, `/api/v1/ipfs/data/:cid`). The node reads at most `ARCHON_GATEKEEPER_DOWNLOAD_LIMIT`, 10 MB by default, or `limit` bytes where that is less; for more, it answers `413` with `{ "error": "Content too large", "limit": <bytes> }`, and the client throws. An app that reads content named by someone else, such as a CID in a user's post, gives the limit it can handle rather than reading everything and checking afterwards.
 - `addDataStream(stream)` uploads a stream of any size (`POST /api/v1/ipfs/stream`), and `getDataStream(cid)` reads one back as it arrives.
 

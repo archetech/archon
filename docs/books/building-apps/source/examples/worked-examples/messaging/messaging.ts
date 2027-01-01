@@ -56,7 +56,9 @@ export class Messenger {
         return this.inTurn(async () => {
             const chat = await this.keymaster.createGroup(name, { controller: this.name });
             for (const member of [this.did, ...members]) {
-                await this.keymaster.addGroupMember(chat, member);
+                if (!await this.keymaster.addGroupMember(chat, member)) {
+                    throw new Error(`could not add ${member} to the chat`);
+                }
             }
             return chat;
         });
@@ -64,7 +66,9 @@ export class Messenger {
 
     removeFromChat(chat: string, member: string): Promise<void> {
         return this.inTurn(async () => {
-            await this.keymaster.removeGroupMember(chat, member);
+            if (!await this.keymaster.removeGroupMember(chat, member)) {
+                throw new Error(`could not remove ${member} from the chat`);
+            }
         });
     }
 

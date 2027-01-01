@@ -3,6 +3,8 @@ The site shows: archon://auth?grant=did:cid:…1
 The same request again: true
 Before her grant is anchored: no grant from this user is in force
 Bob publishes: no grant from this user is in force
+A stranger submits her answer: not an answer to a challenge of this site
+Alice signs in with it: true
 Before the block: []
 Alice's posts: [
   "First beans today.",

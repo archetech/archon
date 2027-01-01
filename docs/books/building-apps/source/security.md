@@ -38,7 +38,7 @@ In Python:
 ### Who the user is
 
 - **Take the user from a session, never from the request.** Sign-in ends in a session token in an `HttpOnly` cookie, served over HTTPS with `secure`, that expires. Every later request finds its user by that token. A DID in a request body, a query or a header such as `X-DID` authenticates nothing (chapters 5 and 9).
-- **Bind each challenge to the browser that asked for it, use it once, and let it expire.** Refuse a challenge that two identities answered, sign in only the identity the user confirms, and give the challenge a `description` and a short `validUntil`, because a challenge relayed to a user can still be answered by them for someone else (chapter 5).
+- **Bind each challenge to the browser that asked for it, use it once, and let it expire.** Refuse a challenge that two identities answered, sign in only the identity the user confirms, and give the challenge a `description` and a short `validUntil`, which Keymaster enforces, because a challenge relayed to a user can still be answered by them for someone else (chapter 5).
 - **Take the author of an asset from its first version, not from its controller.** `verifyResponse` reports a responder only for a response still at its first version, for the reason the example shows. Apply the same rule to any asset: the controller now may be whoever it was transferred to (chapters 1 and 5).
 - **Never hold users' keys.** Ask the user's wallet, or act under a credential or a grant the user gave (chapters 1, 10 and 11).
 
@@ -69,8 +69,8 @@ In Python:
 
 - **Never serve stored bytes as a page of your own origin.** Anyone can store bytes on a node. An app that serves them from its own site never takes the content type from the caller, and sends `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox; default-src 'none'` with them, as the node's own routes do (`STORED_BYTES_HEADERS` in `@didcid/common/utils`). Otherwise a stored HTML file runs as a page of the app, with its cookies.
 - **Render text from others without HTML.** Text users write, such as a Markdown post, is rendered to elements, never as HTML; links to other sites are followed only to `https:`, and a link to a DID only within the app, as Memepool opens a mention's author page; and remote images are not loaded, because loading one tells its host who is reading. Memepool's renderer does this (`apps/memepool/src/Markdown.tsx`).
-- **Let the node limit what it reads.** `getText(cid, limit)` and `getData(cid, limit)` ask the node to stop reading at a lower limit than its own, and it refuses content larger than that, so content named by someone else cannot make the app read more than it wants (chapter 7).
+- **Let the node limit what it reads.** `getText(cid, limit)` and `getData(cid, limit)` ask the node to stop reading at a lower limit than its own, and it refuses content larger than that, so content named by someone else cannot make the app read more than it wants (chapter 4).
 
 ### Agents
 
-- **Keep secrets out of an agent's reach.** An agent has its own identity and wallet, holds no user's keys, pays only from what its user is willing to let it spend, and has each payment and each tool that reveals a secret approved by its host. `ARCHON_MCP_READ_ONLY` leaves out the tools that change things and the ones that reveal the wallet's secrets or decrypt data (chapter 11).
+- **Keep secrets out of an agent's reach.** An agent has its own identity and wallet, holds no user's keys, pays only from what its user is willing to let it spend, and has each payment and each tool that reveals a secret approved by its host. `ARCHON_MCP_READ_ONLY` leaves out the tools that change something, sign as the user or return key material, and keeps the ones that read what the agent's identities can read (chapter 11).

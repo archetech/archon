@@ -29,7 +29,7 @@ Without a registry, `createId` uses the Keymaster's default registry, which is `
 
 A creation is always confirmed. A later version is confirmed when it and every version before it arrived from the DID's registry, for example when a Hyperswarm peer has shared each one back, or a chain has anchored each one; one unconfirmed version leaves every version after it unconfirmed too. "Confirmed" means received from the registry, which on a chain means anchored, and it is not final: a node can still find out about a competing operation and choose between the two by the rules every node applies.
 
-Every version of the history the node has accepted stays readable. A version that the node replaced with a competing operation is no longer part of that history, and asking for it by `versionId` returns `notFound`. Each of these options to `resolveDID` selects one version:
+Every version of the history the node has accepted stays readable. A version that the node replaced with a competing operation is no longer part of that history: asking the Gatekeeper for it by `versionId` returns `notFound`, and Keymaster's `resolveDID` throws an error instead. Each of these options to `resolveDID` selects one version:
 
 - `versionSequence`: the version with that number, counting the creation as 1;
 - `versionTime`: the version that was current at that time;
@@ -70,6 +70,8 @@ The phrase recovers the keys but not the rest of the wallet: which identities it
 
 - `backupWallet()` stores the whole wallet as an asset and records its DID on a DID derived from the phrase. On a new device, `newWallet(phrase, true)` makes a wallet from the phrase alone, and `recoverWallet()` finds that DID and restores the wallet. It throws when it cannot: when the phrase has no backup, when the DID it is given is not a wallet backup, or when the backup was made with another phrase. The DID derived from the phrase also depends on the Keymaster's default registry, so the new Keymaster must use the same default registry as the one that made the backup, and a backup on `local` can be recovered only from the node that holds it.
 - `backupId(name)` stores one identity as an asset and records it on the identity's own DID. `recoverId(did)` restores it into a wallet made from the same phrase.
+
+`backupWallet()` refuses a wallet whose backup would be larger than 64 KB, and the error names the wallet's largest field; a wallet with many identities or large imported data is backed up one identity at a time with `backupId`.
 
 A backup reflects the wallet when it was made. Make a new one after creating an identity, adding names the user would want back, or rotating an identity's keys. A backup made before a rotation still works: recovery derives later keys from the phrase until it finds the one the identity's document names, up to 100 rotations ahead.
 

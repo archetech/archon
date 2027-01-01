@@ -1,3 +1,4 @@
+Carol lists the print before the block: the transfer to the exchange is not anchored yet
 Listed: [
   {
     "price": 40,
@@ -8,6 +9,8 @@ Listed: [
     "adultsOnly": true
   }
 ]
+Alice is asked: Buy did:cid:…1 for 40 sats
+A stranger uses her answer: not an answer to a challenge of this exchange
 The print is held by: Alice
 Held by, version by version: [
   "Carol",
@@ -17,7 +20,7 @@ Held by, version by version: [
 Bob buys the wine: this item is for adults: show a credential that you are over 18
 Bob buys the wine with a credential not yet valid: this item is for adults: show a credential that you are over 18
 What her credential says: {
-  "id": "did:cid:…1",
+  "id": "did:cid:…2",
   "over18": true
 }
 Alice buys the wine: bought
@@ -25,4 +28,5 @@ The wine is held by: Alice
 Bob lists the vase: the exchange does not hold this item for you
 Alice buys the vase: payment refused - still listed: true
 The vase is held by: Carol
+Bob buys the vase: not for sale
 Owed to Carol: 100 items owed: 0 payments unsettled: 0

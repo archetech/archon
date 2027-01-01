@@ -16,7 +16,7 @@ An app runs its own node when it needs what a public node does not give it: its 
 
 ## Which Keymaster
 
-The Keymaster holds a wallet and does everything that needs its keys: creating identities, signing operations, encrypting and decrypting. Every example in this book calls Keymaster methods. An app can have one in two ways, and both have the same methods, those of `KeymasterInterface` in `@didcid/clients`.
+The Keymaster holds a wallet and does everything that needs its keys: creating identities, signing operations, encrypting and decrypting. Every example in this book calls Keymaster methods. An app can have one in two ways, and both have the same methods: those of `KeymasterInterface` in `@didcid/clients`, and a few more that both classes have and the interface does not list, such as `rotateKeys`, `revokeDID`, `transferAsset` and `listRegistries`.
 
 **A Keymaster library**, in the app's own process. The app constructs it with:
 
@@ -61,7 +61,7 @@ A wallet store keeps the wallet, which the Keymaster encrypts with the passphras
 | `WalletChrome` | `@didcid/keymaster/wallet/chrome` | a browser extension's `chrome.storage.local` |
 | `WalletJsonMemory` | `@didcid/keymaster/wallet/json-memory` | memory only, for tests |
 
-`WalletCache` (`@didcid/keymaster/wallet/cache`) wraps another store and keeps the wallet in memory between reads. A Keymaster service chooses its store with `ARCHON_KEYMASTER_DB`.
+`WalletCache` (`@didcid/keymaster/wallet/cache`) wraps another store and keeps the wallet in memory between reads. A Keymaster service chooses its store with `ARCHON_KEYMASTER_DB`: the TypeScript service takes `json`, `redis`, `sqlite` or `mongodb`, and the Python service only `json` or `redis`.
 
 Every identity's keys are derived from the wallet's recovery phrase, which `decryptMnemonic()` returns. Anyone with the phrase can sign as every identity in the wallet, so show it once to whoever owns the wallet, and never log it or store it unencrypted. The passphrase decrypts the stored wallet; without it, the wallet cannot be opened, and changing the configured passphrase does not re-encrypt a stored wallet (`changePassphrase` does). Chapter 3 covers backups and recovery.
 
@@ -94,6 +94,7 @@ An app that talks to a Keymaster service or a Drawbridge over HTTP is tested aga
 - `@didcid/keymaster`: the Keymaster library and its wallet stores, and the `keymaster` command line tool.
 - `@didcid/clients`: HTTP clients for a node's Gatekeeper (`/gatekeeper`), Drawbridge (`/drawbridge`) and a Keymaster service (`/keymaster`), and the types they share. It does not depend on the other packages, so a browser app that only reads from a node needs only this one.
 - `@didcid/cipher`: the cryptography a Keymaster library uses, for Node.js (`/node`) and browsers (`/web`).
+- `@didcid/gatekeeper` and `@didcid/ipfs`: a Gatekeeper and its IPFS clients, which a test runs in its own process as the node (above).
 - `@didcid/memeplex`: the Memeplex verifier and client (chapter 10), with no runtime dependencies.
 
 For Python:

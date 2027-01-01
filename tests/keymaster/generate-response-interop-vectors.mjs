@@ -206,10 +206,15 @@ async function pythonToTypescript() {
 }
 
 try {
+    const typescript = await typescriptToPython();
+    const python = await pythonToTypescript();
     const fixture = {
         passphrase: PASSPHRASE,
-        typescriptToPython: await typescriptToPython(),
-        pythonToTypescript: await pythonToTypescript(),
+        // A time at which every challenge in the fixture is still valid, at
+        // which both suites verify the responses.
+        recordedAt: new Date().toISOString(),
+        typescriptToPython: typescript,
+        pythonToTypescript: python,
     };
     writeFileSync(OUTPUT, JSON.stringify(fixture, null, 2) + '\n');
     console.log(`wrote ${OUTPUT}`);
