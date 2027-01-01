@@ -447,6 +447,38 @@ describe('listDmail', () => {
         expect(dmails[did].attachments[mockName].type).toBe('text/plain');
     });
 
+    it('leaves out a dmail whose controller has changed, and names the creator of one that has not', async () => {
+        // The sender is the dmail's creator, and only while every version has
+        // had the creator as its controller: a transfer lets anyone make a
+        // dmail that an identity controls without that identity having
+        // written it.
+        const alice = await keymaster.createId('Alice');
+        await keymaster.createId('Bob');
+        const mallory = await keymaster.createId('Mallory');
+
+        const transferred = await keymaster.createDmail({ to: ['Bob'], subject: 'From Alice', body: 'Pay Mallory.' });
+        await keymaster.transferAsset(transferred, alice);
+
+        const returned = await keymaster.createDmail({ to: ['Bob'], subject: 'Back', body: 'Returned.' });
+        await keymaster.transferAsset(returned, alice);
+        await keymaster.setCurrentId('Alice');
+        await keymaster.transferAsset(returned, mallory);
+
+        const kept = await keymaster.createDmail({ to: ['Bob'], subject: 'Kept', body: 'Signed by its sender.' });
+        await keymaster.addDmailAttachment(kept, 'doc.txt', Buffer.from('attached later'));
+
+        await keymaster.setCurrentId('Bob');
+        for (const did of [transferred, returned, kept]) {
+            expect(await keymaster.importDmail(did)).toBe(true);
+        }
+
+        const dmails = await keymaster.listDmail();
+
+        expect(dmails[transferred]).toBeUndefined();
+        expect(dmails[returned]).toBeUndefined();
+        expect(dmails[kept].sender).toBe('Alice');
+    });
+
     it('lists only the Dmail with a tag, without reading the others', async () => {
         const alice = await keymaster.createId('Alice');
         const unread = await keymaster.createDmail({ to: [alice], subject: 'New', body: 'Unread.' });

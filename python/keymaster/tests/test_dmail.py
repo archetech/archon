@@ -123,6 +123,37 @@ def test_create_list_send_and_import_dmail(testbed):
     assert imported[did]["tags"] == [DmailTags.INBOX, DmailTags.UNREAD]
 
 
+def test_list_dmail_leaves_out_a_dmail_whose_controller_changed(testbed):
+    # The sender is the dmail's creator, and only while every version has had
+    # the creator as its controller: a transfer lets anyone make a dmail that
+    # an identity controls without that identity having written it.
+    keymaster = testbed.keymaster
+    alice = run(keymaster.create_id("Alice"))
+    run(keymaster.create_id("Bob"))
+    run(keymaster.create_id("Mallory"))
+
+    transferred = run(keymaster.create_dmail({"to": ["Bob"], "subject": "From Alice", "body": "Pay Mallory."}))
+    assert run(keymaster.transfer_asset(transferred, alice)) is True
+
+    returned = run(keymaster.create_dmail({"to": ["Bob"], "subject": "Back", "body": "Returned."}))
+    assert run(keymaster.transfer_asset(returned, alice)) is True
+    assert run(keymaster.set_current_id("Alice")) is True
+    mallory = run(keymaster.resolve_did("Mallory"))["didDocument"]["id"]
+    assert run(keymaster.transfer_asset(returned, mallory)) is True
+
+    kept = run(keymaster.create_dmail({"to": ["Bob"], "subject": "Kept", "body": "Signed by its sender."}))
+    assert run(keymaster.add_dmail_attachment(kept, "doc.txt", b"attached later")) is True
+
+    assert run(keymaster.set_current_id("Bob")) is True
+    for did in (transferred, returned, kept):
+        assert run(keymaster.import_dmail(did)) is True
+
+    dmail = run(keymaster.list_dmail())
+    assert transferred not in dmail
+    assert returned not in dmail
+    assert dmail[kept]["sender"] == "Alice"
+
+
 def test_list_dmail_preserves_unknown_dids_after_import(testbed):
     keymaster = testbed.keymaster
     alice = run(keymaster.create_id("Alice"))

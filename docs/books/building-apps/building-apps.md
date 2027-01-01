@@ -2227,7 +2227,8 @@ A verifier asks with a challenge that lists what it wants: `createChallenge({ cr
 1. the credential's DID and the presentation both resolve and hold encrypted data, so a revoked credential, whose DID was deleted, is dropped;
 2. the presentation holds the same content as the credential's DID holds now, by its hash, so a credential the issuer has since changed is dropped;
 3. its proof is a valid signature by the issuer it names, with the key the issuer had when it signed;
-4. it names the DID it was presented under as its `id`.
+4. it names the DID it was presented under as its `id`;
+5. its subject is the `responder`. A credential vouches only for its subject, and anyone it has been presented to, or who reads a copy its holder published with `reveal`, can present it again, so one presented by anyone else is dropped.
 
 It then assigns the kept credentials to the requests, one each, by schema and issuer, and sets `match` only if every request is met and the response is still at its first version, whose creator is the `responder`. `requested` and `fulfilled` count the requests; only `match` says the response is good. The kept credentials are in `vps`.
 
@@ -2702,7 +2703,7 @@ For data meant for one identity, a vault is more than needed. `encryptMessage(te
 
 A poll is a vault whose members are its voters. `createPoll(config)` creates one from `{ version: 2, name, description, options, deadline }`, with two to ten options and a deadline in the future; `pollTemplate()` returns a config to start from. `addPollVoter(poll, voter)` and `removePollVoter(poll, voter)` change the voters, and `sendPoll(poll)` sends each voter a notice naming the poll.
 
-A voter votes with `votePoll(poll, vote)`, where `vote` is the option's number counting from 1, or 0 to spoil the ballot. The ballot is an asset of the voter's, encrypted to the poll's owner and the voter, and `sendBallot(ballot, poll)` sends the owner a notice naming it. The owner's wallet records a ballot in the poll with `updatePoll(ballot)`, which checks that the voter may vote and the deadline has not passed; a wallet that checks its notices does this for every ballot it finds (chapter 8).
+A voter votes with `votePoll(poll, vote)`, where `vote` is the option's number counting from 1, or 0 to spoil the ballot. The ballot is an asset of the voter's, encrypted to the poll's owner and the voter, and `sendBallot(ballot, poll)` sends the owner a notice naming it. The owner's wallet records a ballot in the poll with `updatePoll(ballot)`, which checks that the voter may vote and the deadline has not passed; a wallet that checks its notices does this for every ballot it finds (chapter 8). The voter is the identity that created the ballot's asset, not whoever controls it now: an asset's owner can transfer it to anyone, so `updatePoll` refuses a ballot whose controller has ever been anyone other than its creator. The poll records the version of the ballot it was given and counts that version, so a voter who changes or deletes the ballot afterwards changes nothing; to change their vote before the deadline, a voter sends a new ballot.
 
 `viewPoll(poll)` shows the poll to its owner and its voters, the only identities that can decrypt it; anyone else, and any other node, sees only the encrypted record. The owner sees the count, how many have voted, and every ballot with its voter. A poll is final when its deadline has passed or everyone eligible has voted, and the owner is eligible too. Once it is final, `publishPoll(poll)` writes the results into the poll for the voters to read, without who voted how unless `{ reveal: true }` is given; `unpublishPoll(poll)` takes them out.
 
@@ -2878,7 +2879,7 @@ A dmail is a vault (chapter 7) whose members are its recipients and which holds 
 - `addDmailAttachment(did, name, bytes)`, `removeDmailAttachment(did, name)`, `listDmailAttachments(did)` and `getDmailAttachment(did, name)` manage attachments. The name `dmail` is reserved for the message.
 - `updateDmail(did, message)` replaces the message, and adds any new recipients. A dmail is a vault the sender controls, so the sender can still change it after sending it; a recipient reads its latest version.
 - `sendDmail(did)` creates a notice for the recipients and files the dmail as `sent`.
-- `listDmail()` returns every dmail filed in the current identity's wallet, each with its message, sender, date, tags and attachments. `getDmailMessage(did)` reads one message.
+- `listDmail()` returns every dmail filed in the current identity's wallet, each with its message, sender, date, tags and attachments. The sender is the identity that created the dmail, and only while that identity has controlled every version of it: the owner of an asset can transfer it to any identity without that identity's consent, so the current controller need not have written it. A dmail whose controller has ever been anyone other than its creator is not listed. `getDmailMessage(did)` reads one message.
 - `fileDmail(did, tags)` replaces the dmail's tags in the wallet; Keymaster uses `draft`, `sent`, `inbox`, `unread`, `archived` and `deleted`, and an app can add its own. `removeDmail(did)` takes it out of the wallet and leaves the vault on the node.
 
 ### Notices
@@ -2892,7 +2893,7 @@ A notice reaches the recipient only if the recipient's node has it. A notice on 
 ### What stays private
 
 - The subject, body, attachments, and the list of recipients are encrypted to the vault's key, which only the sender and the recipients hold. Every recipient sees every other recipient, `cc` included; there is no blind copy.
-- What is public: the dmail's DID and its controller, which is the sender; when each version was made; how many identities hold the key; the notice, which names the recipients and the dmail. So anyone who can read the node can see who wrote to whom, and when.
+- What is public: the dmail's DID and its controller, which for a dmail `listDmail` shows is its sender; when each version was made; how many identities hold the key; the notice, which names the recipients and the dmail. So anyone who can read the node can see who wrote to whom, and when.
 
 ```ts
 import type { Book } from '../../../../lib/book.js';
@@ -5339,16 +5340,16 @@ export async function startApi(keymaster: Keymaster, credentials?: Challenge['cr
             res.status(401).json({ error: 'not an answer to a challenge of this API' });
             return;
         }
-        // verifyResponse does not check a credential's dates or subject, so
-        // the API checks that each one presented is for the responder and in
-        // force now (chapter 6).
+        // verifyResponse counts only credentials issued to the responder, but
+        // does not check their dates, so the API checks that each one
+        // presented is in force now (chapter 6).
         const now = new Date();
-        const presented = (verified.vps ?? []) as { validFrom?: string, validUntil?: string, credentialSubject?: { id?: string } }[];
-        const inForce = presented.every(vc => vc.credentialSubject?.id === verified.responder &&
+        const presented = (verified.vps ?? []) as { validFrom?: string, validUntil?: string }[];
+        const inForce = presented.every(vc =>
             (!vc.validFrom || new Date(vc.validFrom) <= now) &&
             (!vc.validUntil || new Date(vc.validUntil) > now));
         if (credentials && !inForce) {
-            res.status(401).json({ error: 'a credential presented is not for this identity or not in force' });
+            res.status(401).json({ error: 'a credential presented is not in force' });
             return;
         }
         const token = randomBytes(32).toString('base64url');
@@ -6377,7 +6378,7 @@ Signing in proves which DID the user controls, not that they may use the app: wi
 
 A poll (chapter 7) lets a club vote without a server of its own: the members vote from their own wallets, and the club's organiser counts. Here the club keeps its members in a group, and a vote's voters are the members when the vote opens. The organiser is a member who runs the vote on a wallet of their own, because creating a poll, changing its voters, counting and publishing act as the wallet's current identity. Recording a ballot names the organiser, and the poll's changes take turns, since each reads the poll's vault and writes a new version of it.
 
-A member votes with `votePoll`, which makes the ballot an asset of the member's, encrypted to the organiser and the member, and `sendBallot`, which sends the organiser a notice naming it. The organiser records it with `updatePoll`. The example passes each ballot straight to the organiser; a running organiser finds them in its notices instead, since `refreshNotices({ identity })` records every ballot it finds (chapter 8). Anyone who is not a voter is refused twice: their wallet cannot decrypt the poll, so `votePoll` fails before a ballot exists, and `updatePoll` refuses a ballot whose author is not a voter. A member who votes again replaces their ballot, because the poll files ballots by voter. A member who leaves the club is taken off the poll with `removePollVoter`, which also gives the poll a new key, so they cannot read ballots or results added later; a member who joins after the vote opened is not a voter unless the organiser adds them.
+A member votes with `votePoll`, which makes the ballot an asset of the member's, encrypted to the organiser and the member, and `sendBallot`, which sends the organiser a notice naming it. The organiser records it with `updatePoll`. The example passes each ballot straight to the organiser; a running organiser finds them in its notices instead, since `refreshNotices({ identity })` records every ballot it finds (chapter 8). Anyone who is not a voter is refused twice: their wallet cannot decrypt the poll, so `votePoll` fails before a ballot exists, and `updatePoll` refuses a ballot whose author, the identity that created it, is not a voter, and a ballot that was ever controlled by anyone else, since an asset can be transferred to any identity. A member who votes again replaces their ballot, because the poll files ballots by voter. A member who leaves the club is taken off the poll with `removePollVoter`, which also gives the poll a new key, so they cannot read ballots or results added later; a member who joins after the vote opened is not a voter unless the organiser adds them.
 
 ```ts
 import type Keymaster from '@didcid/keymaster';
@@ -6437,8 +6438,10 @@ export class ClubVote {
         return next;
     }
 
-    // Records a ballot a member sent. updatePoll refuses a ballot from
-    // anyone who is not a voter, and any ballot after the deadline. A second
+    // Records a ballot a member sent. updatePoll takes the ballot's voter
+    // from the identity that created it, refuses a ballot that was ever
+    // controlled by anyone else, from anyone who is not a voter, and any
+    // ballot after the deadline, and counts the version it records. A second
     // ballot from the same voter replaces the first.
     // updatePoll records a ballot in the poll the ballot names, so the vote
     // first checks that it is this poll.
@@ -6603,8 +6606,10 @@ class ClubVote:
 
         return cls(keymaster, organiser, poll)
 
-    # Records a ballot a member sent. update_poll refuses a ballot from
-    # anyone who is not a voter, and any ballot after the deadline. A second
+    # Records a ballot a member sent. update_poll takes the ballot's voter
+    # from the identity that created it, refuses a ballot that was ever
+    # controlled by anyone else, from anyone who is not a voter, and any
+    # ballot after the deadline, and counts the version it records. A second
     # ballot from the same voter replaces the first. update_poll records a
     # ballot in the poll the ballot names, so the vote first checks that it
     # is this poll.
@@ -6939,7 +6944,7 @@ What the messenger keeps private, and from whom:
 
 - There is no app server, so nothing in between holds messages, contacts or keys. The wallet holds the user's keys and contacts, and backs them up as chapter 3 describes.
 - The node, and anyone who reads it, cannot read a message: its text and its list of recipients are encrypted to the vault's key, which only the sender and the recipients hold.
-- The node, and anyone who reads it, can see who wrote to whom and when: the dmail's controller is the sender, the notice names the recipients, and each version has a time. A group is a public asset, so a chat's members and owner are public too. An app that must hide who talks to whom from anyone reading a node can use DIDComm with `{ anoncrypt: true }` (chapter 8): then only the relay sees envelopes, and an envelope names the recipient's key and not the sender's, so the recipient learns who sent it only from what the message says.
+- The node, and anyone who reads it, can see who wrote to whom and when: the dmail's creator is the sender, the notice names the recipients, and each version has a time. A group is a public asset, so a chat's members and owner are public too. An app that must hide who talks to whom from anyone reading a node can use DIDComm with `{ anoncrypt: true }` (chapter 8): then only the relay sees envelopes, and an envelope names the recipient's key and not the sender's, so the recipient learns who sent it only from what the message says.
 - There is no forward secrecy. A message is encrypted to keys derived from each user's recovery phrase, so anyone who obtains a user's phrase can read every message the user could read, past and future. A messenger that needs forward secrecy, as Signal provides, needs keys that change with each conversation, which dmail does not have.
 
 The example keeps the chat's DID in memory. A production app stores its users' chats and contacts in the wallet, as aliases, so that they survive a restart and travel with the wallet's backup.
@@ -7134,7 +7139,7 @@ export class Exchange {
             if (!listing) {
                 throw new Error('not for sale');
             }
-            if (listing.adultsOnly && !this.adult(responder, ofAge, vps)) {
+            if (listing.adultsOnly && !this.adult(ofAge, vps)) {
                 throw new Error(AGE_REFUSED);
             }
             // Only a payment refused puts the item back on sale: one whose
@@ -7155,13 +7160,12 @@ export class Exchange {
     }
 
     // Whether the responder showed a credential of the age schema, from an
-    // issuer the exchange trusts, that names them, says they are over 18 and
-    // is in force now.
-    private adult(responder: string, ofAge: boolean, vps: unknown[]): boolean {
+    // issuer the exchange trusts, that says they are over 18 and is in force
+    // now. verifyResponse keeps only credentials issued to the responder.
+    private adult(ofAge: boolean, vps: unknown[]): boolean {
         const now = new Date();
-        const shown = vps as { validFrom?: string, validUntil?: string, credentialSubject?: { id?: string, over18?: unknown } }[];
-        return ofAge && shown.some(vc => vc.credentialSubject?.id === responder &&
-            vc.credentialSubject.over18 === true &&
+        const shown = vps as { validFrom?: string, validUntil?: string, credentialSubject?: { over18?: unknown } }[];
+        return ofAge && shown.some(vc => vc.credentialSubject?.over18 === true &&
             (!vc.validFrom || new Date(vc.validFrom) <= now) &&
             (!vc.validUntil || new Date(vc.validUntil) > now));
     }
@@ -7678,7 +7682,7 @@ Match: false | Responder: none
 ### What a claim proves
 
 - **Treat names, addresses and sites as claims until something else confirms them.** Show a DID's `name` as text beside the DID. An address `name@domain` belongs to a DID only when the domain says so, which `checkAddress` asks (chapter 5). A `Site` entry belongs to a DID only when the site says so (chapter 3).
-- **Check credentials beyond what `verifyResponse` checks.** It checks the issuer's signature, revocation, that the credential has not changed, and the DID it was presented under, and it assigns credentials to requests by schema and by the `issuers` the challenge lists. It does not check `validFrom`, `validUntil` or the claims against the schema; an app that relies on them reads them from `vps` (chapter 6). Without `issuers`, a credential of the schema from any issuer meets the request, including one Mallory issued herself.
+- **Check credentials beyond what `verifyResponse` checks.** It checks the issuer's signature, revocation, that the credential has not changed, the DID it was presented under, and that the credential was issued to the responder, and it assigns credentials to requests by schema and by the `issuers` the challenge lists. It does not check `validFrom`, `validUntil` or the claims against the schema; an app that relies on them reads them from `vps` (chapter 6). Without `issuers`, a credential of the schema from any issuer meets the request, including one Mallory issued herself.
 - **Read a timestamp from the block, not the signature.** Only an anchored version has a time nobody can move earlier (chapters 1 and 10).
 
 ### The identity an app acts as
