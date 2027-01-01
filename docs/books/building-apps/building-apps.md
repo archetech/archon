@@ -2227,7 +2227,8 @@ A verifier asks with a challenge that lists what it wants: `createChallenge({ cr
 1. the credential's DID and the presentation both resolve and hold encrypted data, so a revoked credential, whose DID was deleted, is dropped;
 2. the presentation holds the same content as the credential's DID holds now, by its hash, so a credential the issuer has since changed is dropped;
 3. its proof is a valid signature by the issuer it names, with the key the issuer had when it signed;
-4. it names the DID it was presented under as its `id`.
+4. it names the DID it was presented under as its `id`;
+5. its subject is the `responder`. A credential vouches only for its subject, and anyone it has been presented to, or who reads a copy its holder published with `reveal`, can present it again, so one presented by anyone else is dropped.
 
 It then assigns the kept credentials to the requests, one each, by schema and issuer, and sets `match` only if every request is met and the response is still at its first version, whose creator is the `responder`. `requested` and `fulfilled` count the requests; only `match` says the response is good. The kept credentials are in `vps`.
 
@@ -5335,16 +5336,16 @@ export async function startApi(keymaster: Keymaster, credentials?: Challenge['cr
             res.status(401).json({ error: 'not an answer to a challenge of this API' });
             return;
         }
-        // verifyResponse does not check a credential's dates or subject, so
-        // the API checks that each one presented is for the responder and in
-        // force now (chapter 6).
+        // verifyResponse counts only credentials issued to the responder, but
+        // does not check their dates, so the API checks that each one
+        // presented is in force now (chapter 6).
         const now = new Date();
-        const presented = (verified.vps ?? []) as { validFrom?: string, validUntil?: string, credentialSubject?: { id?: string } }[];
-        const inForce = presented.every(vc => vc.credentialSubject?.id === verified.responder &&
+        const presented = (verified.vps ?? []) as { validFrom?: string, validUntil?: string }[];
+        const inForce = presented.every(vc =>
             (!vc.validFrom || new Date(vc.validFrom) <= now) &&
             (!vc.validUntil || new Date(vc.validUntil) > now));
         if (credentials && !inForce) {
-            res.status(401).json({ error: 'a credential presented is not for this identity or not in force' });
+            res.status(401).json({ error: 'a credential presented is not in force' });
             return;
         }
         const token = randomBytes(32).toString('base64url');
@@ -7130,7 +7131,7 @@ export class Exchange {
             if (!listing) {
                 throw new Error('not for sale');
             }
-            if (listing.adultsOnly && !this.adult(responder, ofAge, vps)) {
+            if (listing.adultsOnly && !this.adult(ofAge, vps)) {
                 throw new Error(AGE_REFUSED);
             }
             // Only a payment refused puts the item back on sale: one whose
@@ -7151,13 +7152,12 @@ export class Exchange {
     }
 
     // Whether the responder showed a credential of the age schema, from an
-    // issuer the exchange trusts, that names them, says they are over 18 and
-    // is in force now.
-    private adult(responder: string, ofAge: boolean, vps: unknown[]): boolean {
+    // issuer the exchange trusts, that says they are over 18 and is in force
+    // now. verifyResponse keeps only credentials issued to the responder.
+    private adult(ofAge: boolean, vps: unknown[]): boolean {
         const now = new Date();
-        const shown = vps as { validFrom?: string, validUntil?: string, credentialSubject?: { id?: string, over18?: unknown } }[];
-        return ofAge && shown.some(vc => vc.credentialSubject?.id === responder &&
-            vc.credentialSubject.over18 === true &&
+        const shown = vps as { validFrom?: string, validUntil?: string, credentialSubject?: { over18?: unknown } }[];
+        return ofAge && shown.some(vc => vc.credentialSubject?.over18 === true &&
             (!vc.validFrom || new Date(vc.validFrom) <= now) &&
             (!vc.validUntil || new Date(vc.validUntil) > now));
     }
@@ -7674,7 +7674,7 @@ Match: false | Responder: none
 ### What a claim proves
 
 - **Treat names, addresses and sites as claims until something else confirms them.** Show a DID's `name` as text beside the DID. An address `name@domain` belongs to a DID only when the domain says so, which `checkAddress` asks (chapter 5). A `Site` entry belongs to a DID only when the site says so (chapter 3).
-- **Check credentials beyond what `verifyResponse` checks.** It checks the issuer's signature, revocation, that the credential has not changed, and the DID it was presented under, and it assigns credentials to requests by schema and by the `issuers` the challenge lists. It does not check `validFrom`, `validUntil` or the claims against the schema; an app that relies on them reads them from `vps` (chapter 6). Without `issuers`, a credential of the schema from any issuer meets the request, including one Mallory issued herself.
+- **Check credentials beyond what `verifyResponse` checks.** It checks the issuer's signature, revocation, that the credential has not changed, the DID it was presented under, and that the credential was issued to the responder, and it assigns credentials to requests by schema and by the `issuers` the challenge lists. It does not check `validFrom`, `validUntil` or the claims against the schema; an app that relies on them reads them from `vps` (chapter 6). Without `issuers`, a credential of the schema from any issuer meets the request, including one Mallory issued herself.
 - **Read a timestamp from the block, not the signature.** Only an anchored version has a time nobody can move earlier (chapters 1 and 10).
 
 ### The identity an app acts as

@@ -177,7 +177,7 @@ export class Exchange {
             if (!listing) {
                 throw new Error('not for sale');
             }
-            if (listing.adultsOnly && !this.adult(responder, ofAge, vps)) {
+            if (listing.adultsOnly && !this.adult(ofAge, vps)) {
                 throw new Error(AGE_REFUSED);
             }
             // Only a payment refused puts the item back on sale: one whose
@@ -198,13 +198,12 @@ export class Exchange {
     }
 
     // Whether the responder showed a credential of the age schema, from an
-    // issuer the exchange trusts, that names them, says they are over 18 and
-    // is in force now.
-    private adult(responder: string, ofAge: boolean, vps: unknown[]): boolean {
+    // issuer the exchange trusts, that says they are over 18 and is in force
+    // now. verifyResponse keeps only credentials issued to the responder.
+    private adult(ofAge: boolean, vps: unknown[]): boolean {
         const now = new Date();
-        const shown = vps as { validFrom?: string, validUntil?: string, credentialSubject?: { id?: string, over18?: unknown } }[];
-        return ofAge && shown.some(vc => vc.credentialSubject?.id === responder &&
-            vc.credentialSubject.over18 === true &&
+        const shown = vps as { validFrom?: string, validUntil?: string, credentialSubject?: { over18?: unknown } }[];
+        return ofAge && shown.some(vc => vc.credentialSubject?.over18 === true &&
             (!vc.validFrom || new Date(vc.validFrom) <= now) &&
             (!vc.validUntil || new Date(vc.validUntil) > now));
     }

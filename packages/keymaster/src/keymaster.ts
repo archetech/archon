@@ -4547,6 +4547,10 @@ export default class Keymaster implements KeymasterInterface {
         const requests = challenge.credentials ?? [];
         const presented = new Set<string>();
         const accepted: VerifiableCredential[] = [];
+        // The response's own contents are its author's to write, and may name
+        // a responder of their choosing.
+        delete response.responder;
+        const responder = this.responderOf(responseDoc);
 
         for (let credential of response.credentials) {
             // Older Python responses embedded the credential itself, which
@@ -4596,6 +4600,13 @@ export default class Keymaster implements KeymasterInterface {
                 continue;
             }
 
+            // A credential vouches only for its subject, so it counts only when
+            // the responder presents it about themselves. Anyone it was shown
+            // to, or who reads a published copy, could present it otherwise.
+            if (responder === undefined || vp.credentialSubject?.id !== responder) {
+                continue;
+            }
+
             presented.add(credential.vc);
             accepted.push(vp);
         }
@@ -4607,10 +4618,6 @@ export default class Keymaster implements KeymasterInterface {
         const used = new Set(assigned);
 
         response.vps = accepted.filter((_, index) => used.has(index));
-        // The response's own contents are its author's to write, and may name
-        // a responder of their choosing.
-        delete response.responder;
-        const responder = this.responderOf(responseDoc);
 
         if (responder !== undefined) {
             response.responder = responder;

@@ -1012,7 +1012,10 @@ equals the credential's. Verification counts a presented credential only when:
    that DID, or, for credentials issued before they carried an `id` (#948),
    the issuer controls the credential asset. A holder therefore cannot copy a
    revoked credential to a fresh asset;
-5. it meets a challenge request: its `credentialSchema` is the request's
+5. its `credentialSubject.id` is the responder. Anyone the holder presented a
+   credential to, or who read a copy published with `reveal`, could otherwise
+   present it as their own;
+6. it meets a challenge request: its `credentialSchema` is the request's
    schema and, when the request lists `issuers`, its issuer is among them.
 
 Requests and credentials are paired one to one: each request is met by at
