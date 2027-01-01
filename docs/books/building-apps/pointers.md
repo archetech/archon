@@ -1,6 +1,6 @@
 # 4. Data: a DID as a pointer, and content by CID
 
-*The examples in this book were checked against Archon 0.17.0.*
+*The examples in this book were checked against Archon 0.18.0.*
 
 **At the end of this chapter** you can keep any data under a DID that never changes, update it so that every reader can check who wrote each version, read any version back, store text, bytes and files on a node by CID, read them whole, with a limit or a byte range at a time, and offer a file as a download.
 

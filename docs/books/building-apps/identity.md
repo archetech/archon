@@ -1,6 +1,6 @@
 # 3. Identity
 
-*The examples in this book were checked against Archon 0.17.0.*
+*The examples in this book were checked against Archon 0.18.0.*
 
 **At the end of this chapter** you can create an identity, read it back at any version, give DIDs names in a wallet, publish data on an identity, back up a wallet and recover it from its recovery phrase, check that a wallet can still sign for an identity, use an identity on Nostr, and find DIDs by their public data and follow the changes to them on a node.
 

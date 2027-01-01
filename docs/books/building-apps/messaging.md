@@ -1,6 +1,6 @@
 # 8. Messaging: dmail and DIDComm
 
-*The examples in this book were checked against Archon 0.17.0.*
+*The examples in this book were checked against Archon 0.18.0.*
 
 **At the end of this chapter** you can send private messages between identities: dmail, which is stored on the node, and DIDComm, which is delivered through a relay and reaches software outside Archon. You will know what each keeps private and what it leaves public.
 

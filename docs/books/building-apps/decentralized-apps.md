@@ -1,6 +1,6 @@
 # 1. What a decentralized app is on Archon
 
-*The examples in this book were checked against Archon 0.17.0.*
+*The examples in this book were checked against Archon 0.18.0.*
 
 **At the end of this chapter** you know the model the rest of the book relies on: what a DID is, what a node and a registry do, the difference between an agent and an asset, what an app keeps and what it never keeps, and which chapter covers each part an app may need.
 

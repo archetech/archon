@@ -1,6 +1,6 @@
 # 14. Security
 
-*The examples in this book were checked against Archon 0.17.0.*
+*The examples in this book were checked against Archon 0.18.0.*
 
 **At the end of this chapter** you know what an app on Archon should assume about the people who use it and the data it reads, and you have a list of what an app must get right, each with the chapter that explains it.
 
