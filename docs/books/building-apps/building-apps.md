@@ -7315,8 +7315,9 @@ const AGE_REFUSED = 'this item is for adults: show a credential that you are ove
 export class Exchange {
     private readonly listings = new Map<string, Listing>();
     // Challenges this exchange gave out and has not seen answered, each with
-    // what it is for and the secret given to whoever asked for it.
-    private readonly asked = new Map<string, { expires: number, secret: string, terms: Terms }>();
+    // what it is for, the secret given to whoever asked for it, and for
+    // buying, the listing it was given for.
+    private readonly asked = new Map<string, { expires: number, secret: string, terms: Terms, listing?: Listing }>();
     // Items owed and not yet transferred: to a buyer who paid, or back to a
     // seller who withdrew.
     private readonly owed = new Map<string, string>();
@@ -7378,13 +7379,14 @@ export class Exchange {
     // the secret shows that the one acting is the one who asked.
     async challenge(request: { action: 'offer', item: string, price: number, adultsOnly?: boolean } | { action: 'buy' | 'withdraw', item: string }): Promise<{ challenge: string, secret: string }> {
         let terms: Terms;
+        let listing: Listing | undefined;
         if (request.action === 'offer') {
             if (!Number.isSafeInteger(request.price) || request.price <= 0) {
                 throw new Error('a price is a whole number of sats above 0');
             }
             terms = { action: 'offer', item: request.item, price: request.price, adultsOnly: request.adultsOnly ?? false };
         } else if (request.action === 'buy') {
-            const listing = this.listings.get(request.item);
+            listing = this.listings.get(request.item);
             if (!listing) {
                 throw new Error('not for sale');
             }
@@ -7409,14 +7411,14 @@ export class Exchange {
             { description, ...(ofAge && { credentials: [{ schema: this.age.schema, issuers: this.age.issuers }] }) },
             { controller: NAME, validUntil: new Date(expires).toISOString() });
         const secret = randomBytes(32).toString('base64url');
-        this.asked.set(challenge, { expires, secret, terms });
+        this.asked.set(challenge, { expires, secret, terms, listing });
         return { challenge, secret };
     }
 
     // Checks an answer to one of this exchange's challenges, once, with the
     // secret given with it, and returns who answered, what the answer is for
     // and the credentials they presented.
-    private async answer(response: string, secret: string): Promise<{ responder: string, terms: Terms, vps: unknown[] }> {
+    private async answer(response: string, secret: string): Promise<{ responder: string, terms: Terms, listing?: Listing, vps: unknown[] }> {
         const verified = await this.keymaster.verifyResponse(response, { identity: NAME });
         const asked = this.asked.get(verified.challenge);
         if (!verified.responder || !asked || asked.expires <= Date.now() || !sameSecret(asked.secret, secret) || !this.asked.delete(verified.challenge)) {
@@ -7425,7 +7427,7 @@ export class Exchange {
         if (!verified.match) {
             throw new Error(asked.terms.action === 'buy' && asked.terms.adultsOnly ? AGE_REFUSED : 'the answer does not meet the challenge');
         }
-        return { responder: verified.responder, terms: asked.terms, vps: verified.vps ?? [] };
+        return { responder: verified.responder, terms: asked.terms, listing: asked.listing, vps: verified.vps ?? [] };
     }
 
     // Who transferred an item to the exchange: the controller of the version
@@ -7493,7 +7495,7 @@ export class Exchange {
     // schema and an issuer asked for and is not revoked, but not its dates or
     // what it says, so the exchange checks those itself (chapter 6).
     async buy(response: string, secret: string): Promise<void> {
-        const { responder, terms, vps } = await this.answer(response, secret);
+        const { responder, terms, listing: askedFor, vps } = await this.answer(response, secret);
         if (terms.action !== 'buy') {
             throw new Error('this answer is not for buying');
         }
@@ -7503,8 +7505,10 @@ export class Exchange {
             if (!listing) {
                 throw new Error('not for sale');
             }
-            // The listing may have changed since the challenge was given.
-            if (listing.price !== terms.price || listing.adultsOnly !== terms.adultsOnly) {
+            // The listing must be the one the challenge was given for: an item
+            // withdrawn and listed again, even at the same price, is a new
+            // listing.
+            if (listing !== askedFor) {
                 throw new Error('the listing has changed: ask for a new challenge');
             }
             if (listing.adultsOnly && !this.adult(terms.adultsOnly, vps)) {
