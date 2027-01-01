@@ -208,7 +208,11 @@ services:
       - ARCHON_EXPLORER_URL=${ARCHON_EXPLORER_URL-}
     user: "${ARCHON_UID}:${ARCHON_GID}"
     ports:
-      - ${ARCHON_DRAWBRIDGE_PORT:-4222}:4222
+      # Every interface (IPv4 and IPv6) while ARCHON_DRAWBRIDGE_HOST_BIND is
+      # empty: Drawbridge is the node's public gateway. Behind a reverse proxy
+      # on the same host, set it to 127.0.0.1 so that visitors cannot go
+      # around the proxy.
+      - "${ARCHON_DRAWBRIDGE_HOST_BIND:+${ARCHON_DRAWBRIDGE_HOST_BIND}:}${ARCHON_DRAWBRIDGE_PORT:-4222}:4222"
     volumes:
       - ../../scripts/drawbridge-entrypoint.sh:/scripts/drawbridge-entrypoint.sh:ro
       - ../../data/drawbridge:/data/drawbridge

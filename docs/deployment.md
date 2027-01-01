@@ -947,11 +947,16 @@ Not provided yet: cdk's management RPC, and with it live keyset rotation (`rotat
 
 ### Reverse Proxy
 
-Bind services to localhost and put them behind a reverse proxy (nginx, Caddy, etc.) for HTTPS termination:
+Put a reverse proxy (nginx, Caddy, etc.) in front of Drawbridge for HTTPS termination; `docs/nginx-proxy.conf.example` is a starting point. With the proxy on the same host, publish Drawbridge on the host's loopback only, so that visitors cannot go around the proxy, and tell Drawbridge which address the proxy connects from, so that it reads each visitor's address from `X-Forwarded-For` (otherwise every visitor shares one rate limit):
 
 ```env
-ARCHON_BIND_ADDRESS=127.0.0.1
+ARCHON_DRAWBRIDGE_HOST_BIND=127.0.0.1
+# The gateway of the node's Docker network:
+# docker network inspect <project>_default --format '{{(index .IPAM.Config 0).Gateway}}'
+ARCHON_DRAWBRIDGE_TRUST_PROXY=172.18.0.1
 ```
+
+The proxy must replace `X-Forwarded-For` with the visitor's address rather than append to it. Leave `ARCHON_BIND_ADDRESS` at `0.0.0.0`: it is the address each service listens on inside its container, where the other services reach it over the Docker network, and `127.0.0.1` there cuts them off from each other.
 
 ### Firewall
 
@@ -961,7 +966,7 @@ Only expose ports that need external access:
 |------|---------------------|
 | CLN P2P (9736) | Yes — for Lightning peer connections |
 | IPFS Swarm (4001) | Yes — for IPFS peer connections |
-| Drawbridge (4222) | Yes — if accepting external API requests |
+| Drawbridge (4222) | Yes — if accepting external API requests without a proxy; behind a proxy on the same host, set `ARCHON_DRAWBRIDGE_HOST_BIND=127.0.0.1` |
 | Gatekeeper (4224) | Depends — public for DID resolution, localhost if behind proxy |
 | All others | No — bind to localhost |
 
@@ -973,10 +978,17 @@ Back up the entire `./data/` directory regularly. Critical data:
 |------|----------|----------|
 | `./data/cln-mainnet/` | Lightning wallet, channels, keys | **Critical** — loss means lost funds |
 | `./data/cashu-mint/` | Cashu mint seed and database (`cashu` profile) | **Critical** — loss means the mint cannot honour its ecash |
+| `./data/lnbits/` | LNbits database: the balance of every Lightning wallet on the node (`lightning` profile) | **Critical** — loss means nobody can tell whose pooled sats are whose |
+| `.env` | Passphrases for the node's wallet and any service wallet, and the node's settings | **Critical** — without the passphrases the wallets cannot be opened |
+| `./data/wallet.json` | The node's wallet (also recoverable from its recovery phrase) | **Critical** |
+| `./data/herald/` | Herald's wallet, if it has its own, and its database: registered names and sign-in apps (`herald` profile) | High — not rebuilt from the network |
+| `./data/ipfs/` | IPFS repository, including content only this node pinned | High |
 | `./data/tor-drawbridge/` | Tor hidden service keys | High — loss means new `.onion` address |
 | `./data/mongodb/` | Registry and wallet-side service state used by bundled Bitcoin mediators | High |
 | `./data/ZEC:mainnet-mediator.json` or `./data/ZEC:mainnet-mediator.db` | Zcash mediator scan/export state when using local JSON or SQLite storage | High |
 | `./data/redis/` | Cache (reconstructible) | Low |
+
+Never restore an older copy of the Lightning, mint or LNbits database over a node that has run since, and copy each only while its service is stopped. An older Lightning database can broadcast a revoked channel state and lose the channel ([Back Up Lightning Data](#important-back-up-lightning-data)); an older mint database redeems ecash a second time ([Cashu Mint](#cashu-mint-optional-experimental)); and an older LNbits database brings back balances that were already spent, which the node's pooled Lightning funds would then pay again.
 
 ### Monitoring
 
