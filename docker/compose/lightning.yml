@@ -183,7 +183,13 @@ services:
         RPC_SOCKET=/data/lightning/bitcoin/bitcoin/lightning-rpc
         CERT_DIR=/data/lightning/bitcoin/bitcoin
 
-        if [ -f "$$RUNE_FILE" ]; then
+        # Names the restrictions below. A file written with other restrictions
+        # is replaced, so that a change to them reaches an existing node. The
+        # invoice and pay runes have no `rate`: CLN enforces one as a minimum
+        # interval between any two uses, which refused two wallets receiving
+        # or paying at the same moment.
+        RUNES_VERSION=2
+        if [ -f "$$RUNE_FILE" ] && grep -qx "RUNES_VERSION=$$RUNES_VERSION" "$$RUNE_FILE"; then
             echo "[lnbits-init] Runes already exist, skipping"
             exit 0
         fi
@@ -207,14 +213,15 @@ services:
             | jq -er '.rune | select(type == "string" and length > 0)')
 
         INVOICE=$$(lightning-cli --conf=/dev/null --rpc-file="$$RPC_SOCKET" createrune \
-            restrictions='[["method=invoice"],["rate=120"]]' \
+            restrictions='[["method=invoice"]]' \
             | jq -er '.rune | select(type == "string" and length > 0)')
 
         PAY=$$(lightning-cli --conf=/dev/null --rpc-file="$$RPC_SOCKET" createrune \
-            restrictions='[["method=pay"],["rate=30"]]' \
+            restrictions='[["method=pay"]]' \
             | jq -er '.rune | select(type == "string" and length > 0)')
 
         {
+            echo "RUNES_VERSION=$$RUNES_VERSION"
             echo "CLNREST_READONLY_RUNE=\"$$READONLY\""
             echo "CLNREST_INVOICE_RUNE=\"$$INVOICE\""
             echo "CLNREST_PAY_RUNE=\"$$PAY\""
@@ -229,8 +236,8 @@ services:
             echo "[lnbits-init] WARNING: TLS certs not found at $$CERT_DIR"
         fi
 
-        # Written last and whole: the check above skips any file present, and
-        # the certs have to be in place before it is.
+        # Written last and whole: the check above skips a file of the current
+        # version, and the certs have to be in place before it is.
         mv "$$RUNE_FILE.tmp" "$$RUNE_FILE"
         echo "[lnbits-init] Runes created successfully"
     volumes:

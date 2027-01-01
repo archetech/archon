@@ -837,7 +837,7 @@ Three one-shot init containers automatically create CLN runes:
 | `rtl-init` | Creates unrestricted rune for RTL | `./data/cln-mainnet/rtl/rune.txt` |
 | `lnbits-init` | Creates three runes (readonly, invoice, pay) + copies TLS certs | `./data/cln-mainnet/lnbits/runes.env` |
 
-These run once and exit. If a rune file already exists, they skip creation; a failed rune request stops the container rather than leaving a partial file. The bundled LNbits service now runs from the published image `ghcr.io/archetech/lnbits:1.5.3-archetech.1`.
+These run once and exit. If a rune file already exists, they skip creation (`lnbits-init` also replaces a `runes.env` whose `RUNES_VERSION` is not the current one, and LNbits reads the new runes when it next starts); a failed rune request stops the container rather than leaving a partial file. The bundled LNbits service now runs from the published image `ghcr.io/archetech/lnbits:1.5.3-archetech.1`.
 
 **First start of LNbits.** With its admin UI on, as the bundled stack has it, a new LNbits sends every request to its first-install page until an administrator has been created. Until then `add-lightning` fails, so open LNbits (`ARCHON_LNBITS_PORT`) and complete that step once.
 
