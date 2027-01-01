@@ -3569,12 +3569,21 @@ export default class Keymaster implements KeymasterInterface {
 
             // The next key after the one the document names, which can be past
             // the stored index in a wallet restored from an older backup.
+            // A key the wallet cannot find may be past the search, and the
+            // next index could then be one already published.
             let current = id.index;
+            let found: { index: number } | null | undefined;
             try {
-                current = Math.max(current, this.findKey(hdkey, id, this.getPublicKeyJwk(doc))?.index ?? current);
+                found = this.findKey(hdkey, id, this.getPublicKeyJwk(doc));
             }
             catch {
                 // A document without a usable key keeps the stored index.
+            }
+            if (found === null) {
+                throw new KeymasterError('Cannot rotate keys: the wallet cannot derive the current key');
+            }
+            if (found) {
+                current = Math.max(current, found.index);
             }
             const nextIndex = current + 1;
             const path = `m/44'/0'/${id.account}'/0/${nextIndex}`;

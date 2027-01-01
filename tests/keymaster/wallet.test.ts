@@ -878,6 +878,15 @@ describe('recoverWallet', () => {
         expect(await keymaster.decryptMessage(message)).toBe('hello');
     });
 
+    it('refuses to rotate when the wallet cannot derive the current key', async () => {
+        await keymaster.createId('Bob', { registry: 'local' });
+        const wallet = await keymaster.loadWallet();
+        wallet.ids['Bob'].account = 7;
+        await keymaster.saveWallet(wallet, true);
+
+        await expect(keymaster.rotateKeys()).rejects.toThrow('Cannot rotate keys: the wallet cannot derive the current key');
+    });
+
     it('reports an identity whose current key the wallet cannot derive', async () => {
         const did = await keymaster.createId('Bob');
         const wallet = await keymaster.loadWallet();

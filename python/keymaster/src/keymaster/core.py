@@ -4248,14 +4248,19 @@ class Keymaster:
             doc = await self.resolve_did(id_info["did"])
             # The next key after the one the document names, which can be past
             # the stored index in a wallet restored from an older backup.
+            # A key the wallet cannot find may be past the search, and the
+            # next index could then be one already published.
             current = id_info.get("index", 0)
             try:
-                found = await self._find_key(id_info, await self.get_public_key_jwk(doc), wallet)
-                if found:
-                    current = max(current, found[0])
+                public_key = await self.get_public_key_jwk(doc)
             except KeymasterError:
                 # A document without a usable key keeps the stored index.
-                pass
+                public_key = None
+            if public_key is not None:
+                found = await self._find_key(id_info, public_key, wallet)
+                if found is None:
+                    raise KeymasterError("Cannot rotate keys: the wallet cannot derive the current key")
+                current = max(current, found[0])
             next_index = current + 1
             keypair = await self.derive_key_pair(id_info["account"], next_index, wallet)
             did_document = doc.get("didDocument") or {}

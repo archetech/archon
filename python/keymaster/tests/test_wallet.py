@@ -329,6 +329,17 @@ def test_decryption_finds_a_rotated_key_past_the_stored_index(testbed):
     assert run(km.decrypt_message(message)) == "hello"
 
 
+def test_rotation_refuses_a_key_the_wallet_cannot_derive(testbed):
+    km = testbed.keymaster
+    run(km.create_id("Bob"))
+    wallet = run(km.load_wallet())
+    wallet["ids"]["Bob"]["account"] = 7
+    run(km.save_wallet(wallet, overwrite=True))
+
+    with pytest.raises(KeymasterError, match="the wallet cannot derive the current key"):
+        run(km.rotate_keys())
+
+
 def test_check_did_reports_a_key_the_wallet_cannot_derive(testbed):
     km = testbed.keymaster
     did = run(km.create_id("Bob"))
