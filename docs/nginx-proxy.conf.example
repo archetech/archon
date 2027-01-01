@@ -27,10 +27,14 @@
 #      should be reached only at /explorer, at a firewall. Docker publishes
 #      ports ahead of the host firewall, so use the DOCKER-USER chain or a
 #      firewall in front of the host.
-#   5. Copy this file to /etc/nginx/sites-available/archon, set server_name and
-#      the certificate paths, and enable it:
+#   5. Copy this file to /etc/nginx/sites-available/archon and set server_name
+#      and the certificate paths. The HTTPS server below needs its certificate
+#      before nginx will load it, so on a new host comment that server out,
+#      enable the file and obtain the certificate through the HTTP server:
 #        ln -s /etc/nginx/sites-available/archon /etc/nginx/sites-enabled/
-#        certbot certonly --nginx -d your-domain.example.com
+#        nginx -t && systemctl reload nginx
+#        certbot certonly --webroot -w /var/www/html -d your-domain.example.com
+#      Then uncomment the HTTPS server and reload again:
 #        nginx -t && systemctl reload nginx
 #
 # The Keymaster service does not go behind this proxy: its routes act on the
@@ -58,7 +62,6 @@ server {
 server {
     listen 443 ssl;
     listen [::]:443 ssl;
-    http2 on;
     server_name your-domain.example.com;
 
     ssl_certificate /etc/letsencrypt/live/your-domain.example.com/fullchain.pem;
