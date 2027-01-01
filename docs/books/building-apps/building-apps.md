@@ -2702,7 +2702,7 @@ For data meant for one identity, a vault is more than needed. `encryptMessage(te
 
 A poll is a vault whose members are its voters. `createPoll(config)` creates one from `{ version: 2, name, description, options, deadline }`, with two to ten options and a deadline in the future; `pollTemplate()` returns a config to start from. `addPollVoter(poll, voter)` and `removePollVoter(poll, voter)` change the voters, and `sendPoll(poll)` sends each voter a notice naming the poll.
 
-A voter votes with `votePoll(poll, vote)`, where `vote` is the option's number counting from 1, or 0 to spoil the ballot. The ballot is an asset of the voter's, encrypted to the poll's owner and the voter, and `sendBallot(ballot, poll)` sends the owner a notice naming it. The owner's wallet records a ballot in the poll with `updatePoll(ballot)`, which checks that the voter may vote and the deadline has not passed; a wallet that checks its notices does this for every ballot it finds (chapter 8).
+A voter votes with `votePoll(poll, vote)`, where `vote` is the option's number counting from 1, or 0 to spoil the ballot. The ballot is an asset of the voter's, encrypted to the poll's owner and the voter, and `sendBallot(ballot, poll)` sends the owner a notice naming it. The owner's wallet records a ballot in the poll with `updatePoll(ballot)`, which checks that the voter may vote and the deadline has not passed; a wallet that checks its notices does this for every ballot it finds (chapter 8). The voter is the identity that created the ballot's asset, not whoever controls it now: an asset's owner can transfer it to anyone, so `updatePoll` refuses a ballot whose controller has ever been anyone other than its creator. The poll records the version of the ballot it was given and counts that version, so a voter who changes or deletes the ballot afterwards changes nothing; to change their vote before the deadline, a voter sends a new ballot.
 
 `viewPoll(poll)` shows the poll to its owner and its voters, the only identities that can decrypt it; anyone else, and any other node, sees only the encrypted record. The owner sees the count, how many have voted, and every ballot with its voter. A poll is final when its deadline has passed or everyone eligible has voted, and the owner is eligible too. Once it is final, `publishPoll(poll)` writes the results into the poll for the voters to read, without who voted how unless `{ reveal: true }` is given; `unpublishPoll(poll)` takes them out.
 
@@ -6373,7 +6373,7 @@ Signing in proves which DID the user controls, not that they may use the app: wi
 
 A poll (chapter 7) lets a club vote without a server of its own: the members vote from their own wallets, and the club's organiser counts. Here the club keeps its members in a group, and a vote's voters are the members when the vote opens. The organiser is a member who runs the vote on a wallet of their own, because creating a poll, changing its voters, counting and publishing act as the wallet's current identity. Recording a ballot names the organiser, and the poll's changes take turns, since each reads the poll's vault and writes a new version of it.
 
-A member votes with `votePoll`, which makes the ballot an asset of the member's, encrypted to the organiser and the member, and `sendBallot`, which sends the organiser a notice naming it. The organiser records it with `updatePoll`. The example passes each ballot straight to the organiser; a running organiser finds them in its notices instead, since `refreshNotices({ identity })` records every ballot it finds (chapter 8). Anyone who is not a voter is refused twice: their wallet cannot decrypt the poll, so `votePoll` fails before a ballot exists, and `updatePoll` refuses a ballot whose author is not a voter. A member who votes again replaces their ballot, because the poll files ballots by voter. A member who leaves the club is taken off the poll with `removePollVoter`, which also gives the poll a new key, so they cannot read ballots or results added later; a member who joins after the vote opened is not a voter unless the organiser adds them.
+A member votes with `votePoll`, which makes the ballot an asset of the member's, encrypted to the organiser and the member, and `sendBallot`, which sends the organiser a notice naming it. The organiser records it with `updatePoll`. The example passes each ballot straight to the organiser; a running organiser finds them in its notices instead, since `refreshNotices({ identity })` records every ballot it finds (chapter 8). Anyone who is not a voter is refused twice: their wallet cannot decrypt the poll, so `votePoll` fails before a ballot exists, and `updatePoll` refuses a ballot whose author, the identity that created it, is not a voter, and a ballot that was ever controlled by anyone else, since an asset can be transferred to any identity. A member who votes again replaces their ballot, because the poll files ballots by voter. A member who leaves the club is taken off the poll with `removePollVoter`, which also gives the poll a new key, so they cannot read ballots or results added later; a member who joins after the vote opened is not a voter unless the organiser adds them.
 
 ```ts
 import type Keymaster from '@didcid/keymaster';
@@ -6433,8 +6433,10 @@ export class ClubVote {
         return next;
     }
 
-    // Records a ballot a member sent. updatePoll refuses a ballot from
-    // anyone who is not a voter, and any ballot after the deadline. A second
+    // Records a ballot a member sent. updatePoll takes the ballot's voter
+    // from the identity that created it, refuses a ballot that was ever
+    // controlled by anyone else, from anyone who is not a voter, and any
+    // ballot after the deadline, and counts the version it records. A second
     // ballot from the same voter replaces the first.
     // updatePoll records a ballot in the poll the ballot names, so the vote
     // first checks that it is this poll.
@@ -6599,8 +6601,10 @@ class ClubVote:
 
         return cls(keymaster, organiser, poll)
 
-    # Records a ballot a member sent. update_poll refuses a ballot from
-    # anyone who is not a voter, and any ballot after the deadline. A second
+    # Records a ballot a member sent. update_poll takes the ballot's voter
+    # from the identity that created it, refuses a ballot that was ever
+    # controlled by anyone else, from anyone who is not a voter, and any
+    # ballot after the deadline, and counts the version it records. A second
     # ballot from the same voter replaces the first. update_poll records a
     # ballot in the poll the ballot names, so the vote first checks that it
     # is this poll.
