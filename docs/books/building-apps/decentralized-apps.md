@@ -61,3 +61,5 @@ What an app does keep is its own state: sessions, its users' settings, and whate
 | give an AI agent an identity, or let one use Archon | an agent's own DID and the MCP server | 11 |
 
 Every app also needs chapter 2, to connect to a node, and chapter 3, to create and read identities.
+
+*Memeplex edition (v0.17.0): [did:cid:bagaaieraabk6sxe5ugu5s4lzfcoxns4k2bc2npck6nveebjpwuha6wauv74a](https://4tress.org/memepool/p/did:cid:bagaaieraabk6sxe5ugu5s4lzfcoxns4k2bc2npck6nveebjpwuha6wauv74a)*

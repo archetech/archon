@@ -363,3 +363,5 @@ Range 0-15: 206 bytes 0-15/6790 "0,0\n1,7\n2,14\n3,2"
 Past the end: 416 bytes */6790
 Download: 200 application/octet-stream save as readings.csv 6790 bytes
 ```
+
+*Memeplex edition (v0.17.0): [did:cid:bagaaierarzcxkl3na66sssr33357rpmz4utmfg7kdt6b7pq3c5meah3mo7ka](https://4tress.org/memepool/p/did:cid:bagaaierarzcxkl3na66sssr33357rpmz4utmfg7kdt6b7pq3c5meah3mo7ka)*

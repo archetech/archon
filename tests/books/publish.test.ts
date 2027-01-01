@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { BODY_LIMIT, readCollectionOrWhy } from '@didcid/memeplex';
 import { book, books } from '../../scripts/book.mjs';
@@ -22,6 +22,26 @@ describe.each(books().map((name: string) => [name, book(name)] as const))('the p
             }
             expect(summary).not.toBe('');
             expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(BODY_LIMIT);
+        }
+    });
+
+    it('names its DIDs in the book, and not in what it publishes', () => {
+        // A book that is not published yet has no record, and names none.
+        const record = existsSync(path.join(source.source, 'published.json')) ? JSON.parse(read('source/published.json')) : { chapters: {} };
+        const dids = { ...record.chapters, README: record.collection };
+
+        for (const { chapter, original, body } of published.chapters) {
+            const did = dids[chapter];
+            const page = chapter === 'README' ? '' : `${chapter}.html`;
+
+            if (did) {
+                expect(read(`${chapter}.md`).endsWith(`\n*Memeplex edition (${record.release}): [${did}](https://4tress.org/memepool/p/${did})*\n`)).toBe(true);
+            }
+            else {
+                expect(read(`${chapter}.md`)).not.toContain('Memeplex edition (');
+            }
+            expect(original).toBe(`https://archetech.com/archon/books/${name}/${page}`);
+            expect(body).not.toContain('Memeplex edition (');
         }
     });
 

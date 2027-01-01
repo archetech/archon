@@ -400,3 +400,5 @@ Alice,south
 Version 1 still names the first bytes: true
 Bob decrypts: The gate code is 4321.
 ```
+
+*Memeplex edition (v0.17.0): [did:cid:bagaaierapwbe7xxbdswtb7vzw2wrti4pgdejbh577hxgtlxjuxxvjk32h7aa](https://4tress.org/memepool/p/did:cid:bagaaierapwbe7xxbdswtb7vzw2wrti4pgdejbh577hxgtlxjuxxvjk32h7aa)*

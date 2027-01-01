@@ -149,3 +149,5 @@ The Gatekeeper, the Keymaster service and Drawbridge answer `/api/v1/ready`, whi
 The node's services share one version, which `GET /api/v1/version` on Drawbridge returns with the commit it was built from. Releases are tagged `v*` on GitHub, with release notes. node-runner's Updates page follows either the latest release or `main`, shows what an update brings, builds the images, and asks before it restarts a service that holds state. From the shell, an update is a checkout of the new tag followed by `docker compose up -d --build`.
 
 The `@didcid/*` packages an app uses carry versions of their own, published with each release. Build an app with the packages of the release its node runs, and read the release notes before upgrading either: a node that an app does not run, such as a public node, upgrades when its operator decides.
+
+*Memeplex edition (v0.17.0): [did:cid:bagaaieracreqwmmsbtcz4fdlmxzlmzm3q5xp7gzxyhnqs7jjptdwztnf4bnq](https://4tress.org/memepool/p/did:cid:bagaaieracreqwmmsbtcz4fdlmxzlmzm3q5xp7gzxyhnqs7jjptdwztnf4bnq)*
