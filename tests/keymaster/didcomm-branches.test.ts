@@ -164,13 +164,19 @@ describe('ackDidComm', () => {
 
 // A backup holds the key index it was taken at; recovered after a rotation,
 // the identity holds none of the keys its document publishes.
-describe('an identity recovered from a backup older than its key', () => {
+// Publishes a key that no derivation of the wallet's seed gives as the
+// identity's operation key.
+async function nameForeignKey(km: Keymaster, did: string) {
+    const doc = await km.resolveDID(did);
+    const document = doc.didDocument!;
+    document.verificationMethod![0].publicKeyJwk = new CipherNode().generateRandomJwk().publicJwk;
+    await km.updateDID(did, { didDocument: document });
+}
+
+describe('an identity whose document names a key the wallet cannot derive', () => {
     beforeEach(async () => {
-        await keymaster.backupId('Alice');
         await keymaster.setCurrentId('Alice');
-        await keymaster.rotateKeys();
-        await keymaster.removeId('Alice');
-        await keymaster.recoverId(aliceDid);
+        await nameForeignKey(keymaster, aliceDid);
     });
 
     it('cannot sign a DIDComm message', async () => {
@@ -292,10 +298,7 @@ describe('sending through a node with no public DIDComm endpoint', () => {
     it('sends nothing for an identity that holds none of its published keys', async () => {
         await keymaster.publishDidComm('https://bob.example/didcomm', 'Bob');
         const carol = await sender.createId('Stale', { registry: 'local' });
-        await sender.backupId('Stale');
-        await sender.rotateKeys();
-        await sender.removeId('Stale');
-        await sender.recoverId(carol);
+        await nameForeignKey(sender, carol);
 
         await expect(sender.sendDidComm({ type: 'https://x/1/msg', body }, bobDid, { name: 'Stale', anoncrypt: true }))
             .rejects.toThrow('unable to resolve signing key');

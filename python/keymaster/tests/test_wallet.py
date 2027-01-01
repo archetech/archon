@@ -273,11 +273,83 @@ def test_recover_wallet_restores_backup_and_falls_back_cleanly(testbed):
 
     agent_did = run(testbed.keymaster.create_id("Alice"))
     empty_wallet = run(testbed.keymaster.new_wallet(mnemonic, overwrite=True))
-    assert run(testbed.keymaster.recover_wallet(agent_did)) == empty_wallet
+    with pytest.raises(KeymasterError, match="Invalid parameter: not a wallet backup"):
+        run(testbed.keymaster.recover_wallet(agent_did))
+    assert run(testbed.keymaster.load_wallet()) == empty_wallet
 
     fresh_testbed = make_testbed()
-    empty_unbacked = run(fresh_testbed.keymaster.new_wallet(mnemonic, overwrite=True))
-    assert run(fresh_testbed.keymaster.recover_wallet()) == empty_unbacked
+    run(fresh_testbed.keymaster.new_wallet(mnemonic, overwrite=True))
+    with pytest.raises(KeymasterError, match="Invalid parameter: no wallet backup found"):
+        run(fresh_testbed.keymaster.recover_wallet())
+
+    run(testbed.keymaster.new_wallet(overwrite=True))
+    with pytest.raises(KeymasterError, match="Invalid parameter: wallet backup cannot be decrypted"):
+        run(testbed.keymaster.recover_wallet(backup_did))
+
+
+def test_recover_wallet_finds_a_key_rotated_after_the_backup(testbed):
+    km = testbed.keymaster
+    did = run(km.create_id("Bob"))
+    mnemonic = run(km.decrypt_mnemonic())
+    run(km.backup_wallet())
+    assert run(km.rotate_keys())
+    assert run(km.rotate_keys())
+
+    run(km.new_wallet(mnemonic, overwrite=True))
+    recovered = run(km.recover_wallet())
+
+    assert recovered["ids"]["Bob"]["index"] == 2
+    codes = [issue["code"] for issue in run(km.check_did(did))["issues"]]
+    assert "operation-key-unavailable" not in codes
+    signed = run(km.add_proof({"hello": "world"}))
+    assert run(km.verify_proof(signed))
+    assert run(km.rotate_keys())
+    assert run(km.load_wallet())["ids"]["Bob"]["index"] == 3
+
+
+def test_signing_finds_a_rotated_key_past_the_stored_index(testbed):
+    km = testbed.keymaster
+    run(km.create_id("Bob"))
+    before = run(km.load_wallet())
+    assert run(km.rotate_keys())
+    run(km.save_wallet(before, overwrite=True))
+
+    signed = run(km.add_proof({"hello": "world"}))
+    assert run(km.verify_proof(signed))
+
+
+def test_decryption_finds_a_rotated_key_past_the_stored_index(testbed):
+    km = testbed.keymaster
+    did = run(km.create_id("Bob"))
+    before = run(km.load_wallet())
+    assert run(km.rotate_keys())
+    run(km.save_wallet(before, overwrite=True))
+
+    message = run(km.encrypt_message("hello", did))
+    assert run(km.decrypt_message(message)) == "hello"
+
+
+def test_rotation_refuses_a_key_the_wallet_cannot_derive(testbed):
+    km = testbed.keymaster
+    run(km.create_id("Bob"))
+    wallet = run(km.load_wallet())
+    wallet["ids"]["Bob"]["account"] = 7
+    run(km.save_wallet(wallet, overwrite=True))
+
+    with pytest.raises(KeymasterError, match="the wallet cannot derive the current key"):
+        run(km.rotate_keys())
+
+
+def test_check_did_reports_a_key_the_wallet_cannot_derive(testbed):
+    km = testbed.keymaster
+    did = run(km.create_id("Bob"))
+    wallet = run(km.load_wallet())
+    wallet["ids"]["Bob"]["account"] = 7
+    run(km.save_wallet(wallet, overwrite=True))
+
+    report = run(km.check_did(did))
+    assert "operation-key-unavailable" in [issue["code"] for issue in report["issues"]]
+    assert report["canRepair"] is False
 
 
 def test_check_and_fix_wallet_count_owned_and_held_entries(testbed):

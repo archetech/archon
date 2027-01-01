@@ -812,26 +812,91 @@ describe('recoverWallet', () => {
         );
     });
 
-    it('should do nothing if wallet was not backed up', async () => {
+    it('throws when the wallet was not backed up', async () => {
         await keymaster.createId('Bob');
         const mnemonic = await keymaster.decryptMnemonic();
 
-        // Recover wallet from mnemonic
         await keymaster.newWallet(mnemonic, true);
-        const recovered = await keymaster.recoverWallet();
 
-        expect(recovered.ids).toStrictEqual({});
+        await expect(keymaster.recoverWallet()).rejects.toThrow('Invalid parameter: no wallet backup found');
+        expect((await keymaster.loadWallet()).ids).toStrictEqual({});
     });
 
-    it('should do nothing if backup DID is invalid', async () => {
+    it('throws when the DID is not a wallet backup', async () => {
         const agentDID = await keymaster.createId('Bob');
         const mnemonic = await keymaster.decryptMnemonic();
 
-        // Recover wallet from mnemonic
         await keymaster.newWallet(mnemonic, true);
-        const recovered = await keymaster.recoverWallet(agentDID);
 
-        expect(recovered.ids).toStrictEqual({});
+        await expect(keymaster.recoverWallet(agentDID)).rejects.toThrow('Invalid parameter: not a wallet backup');
+    });
+
+    it('throws when the backup was made with another recovery phrase', async () => {
+        await keymaster.createId('Bob');
+        const did = await keymaster.backupWallet();
+
+        await keymaster.newWallet(undefined, true);
+
+        await expect(keymaster.recoverWallet(did)).rejects.toThrow('Invalid parameter: wallet backup cannot be decrypted');
+    });
+
+    it('finds a key rotated after the backup was made', async () => {
+        const did = await keymaster.createId('Bob', { registry: 'local' });
+        const mnemonic = await keymaster.decryptMnemonic();
+        await keymaster.backupWallet();
+        await keymaster.rotateKeys();
+        await keymaster.rotateKeys();
+
+        await keymaster.newWallet(mnemonic, true);
+        const recovered = await keymaster.recoverWallet();
+
+        expect(recovered.ids['Bob'].index).toBe(2);
+        expect((await keymaster.checkDID(did)).issues).toStrictEqual([]);
+        const signed = await keymaster.addProof({ hello: 'world' });
+        expect(await keymaster.verifyProof(signed)).toBe(true);
+        expect(await keymaster.rotateKeys()).toBe(true);
+        expect((await keymaster.loadWallet()).ids['Bob'].index).toBe(3);
+    });
+
+    it('signs with a rotated key in a wallet restored without catching up its index', async () => {
+        await keymaster.createId('Bob', { registry: 'local' });
+        const before = await keymaster.loadWallet();
+        await keymaster.rotateKeys();
+        await keymaster.saveWallet(before, true);
+
+        const signed = await keymaster.addProof({ hello: 'world' });
+        expect(await keymaster.verifyProof(signed)).toBe(true);
+    });
+
+    it('decrypts with a rotated key in a wallet restored without catching up its index', async () => {
+        const did = await keymaster.createId('Bob', { registry: 'local' });
+        const before = await keymaster.loadWallet();
+        await keymaster.rotateKeys();
+        await keymaster.saveWallet(before, true);
+
+        const message = await keymaster.encryptMessage('hello', did, { registry: 'local' });
+        expect(await keymaster.decryptMessage(message)).toBe('hello');
+    });
+
+    it('refuses to rotate when the wallet cannot derive the current key', async () => {
+        await keymaster.createId('Bob', { registry: 'local' });
+        const wallet = await keymaster.loadWallet();
+        wallet.ids['Bob'].account = 7;
+        await keymaster.saveWallet(wallet, true);
+
+        await expect(keymaster.rotateKeys()).rejects.toThrow('Cannot rotate keys: the wallet cannot derive the current key');
+    });
+
+    it('reports an identity whose current key the wallet cannot derive', async () => {
+        const did = await keymaster.createId('Bob');
+        const wallet = await keymaster.loadWallet();
+        wallet.ids['Bob'].account = 7;
+        await keymaster.saveWallet(wallet, true);
+
+        const check = await keymaster.checkDID(did);
+        expect(check.issues.map(issue => issue.code)).toStrictEqual(['operation-key-unavailable']);
+        expect(check.canRepair).toBe(false);
+        expect(check.reason).toBe('The wallet cannot sign with the current operation key.');
     });
 });
 

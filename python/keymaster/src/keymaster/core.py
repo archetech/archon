@@ -128,6 +128,16 @@ MULTIKEY_CONTEXT = "https://w3id.org/security/multikey/v1"
 # of them is in effect at once.
 UNANCHORED_REGISTRIES = ("local", "hyperswarm", "pin")
 MAX_SAFE_INTEGER = 2**53 - 1
+# How many key indexes past an identity's stored one the wallet derives when
+# looking for the key its document names. Each rotation advances the index by
+# one, so this covers a backup made up to that many rotations ago.
+KEY_SEARCH_AHEAD = 100
+
+
+def _key_indexes(stored: int, last: int | None = None) -> list[int]:
+    """The indexes at which an identity's keys are looked for: its stored
+    index and the ones before it, then those after it up to `last`."""
+    return [*range(stored, -1, -1), *range(stored + 1, (stored if last is None else last) + 1)]
 
 # What Keymaster says of a grant request it cannot read, by why.
 _REQUEST_REFUSALS = {
@@ -384,6 +394,12 @@ class Keymaster:
         self._wallet_cache: dict[str, Any] | None = None
         self._root_cache: _RootCache | None = None
         self._lock = _WalletLock()
+        # For an identity whose document names a key past its stored index (a
+        # wallet restored from a backup older than its latest rotation), the
+        # index of that key, once _find_key has found it. Decryption looks that
+        # far and no further, so a message the identity cannot decrypt costs no
+        # more than before.
+        self._keys_ahead: dict[str, int] = {}
         # The owned-store keys of the current seed, and whether a rebuild of
         # an incomplete store waits for the end of the turn that found it.
         self._owned_keys_cache: tuple[bytes, OwnedKeys] | None = None
@@ -1263,7 +1279,7 @@ class Keymaster:
         # NUT-11 and BIP-340 work on the x-coordinate, so either parity prefix names
         # the same key.
         wanted = {key.lower()[-64:] for key in public_keys}
-        for index in range(id_info.get("index", 0), -1, -1):
+        for index in _key_indexes(id_info.get("index", 0), self._keys_ahead.get(id_info["did"])):
             keypair = await self.derive_key_pair(id_info["account"], index, wallet)
             if self._compressed_key_hex(keypair["publicJwk"])[-64:] in wanted:
                 d = keypair["privateJwk"]["d"]
@@ -1954,15 +1970,53 @@ class Keymaster:
         wallet = await self._load_stored_wallet()
         id_info = await self.fetch_id_info(name, wallet)
         document = await self.resolve_did(id_info["did"], {"confirm": "true"})
-        public_key = await self.get_public_key_jwk(document)
-        # Match TypeScript: a confirmed history can select an older wallet key
-        # after a reorganization or an ordinary update restoring that key.
-        for index in range(id_info.get("index", 0), -1, -1):
+        found = await self._find_key(id_info, await self.get_public_key_jwk(document), wallet)
+        return found[1] if found else None
+
+    async def _find_key(
+        self, id_info: dict[str, Any], public_key: dict[str, Any], wallet: dict[str, Any] | None = None,
+    ) -> tuple[int, dict[str, dict[str, str]]] | None:
+        """The derivation of an identity's key that matches the public key
+        given: its stored index and the ones before it (a confirmed history can
+        select an older key after a reorganization or an update restoring it),
+        then up to KEY_SEARCH_AHEAD indexes after it, for a wallet restored from
+        a backup older than the identity's latest key rotation."""
+        stored = id_info.get("index", 0)
+        for index in _key_indexes(stored, stored + KEY_SEARCH_AHEAD):
             keypair = await self.derive_key_pair(id_info["account"], index, wallet)
             if (keypair["publicJwk"].get("x") == public_key.get("x")
                     and keypair["publicJwk"].get("y") == public_key.get("y")):
-                return keypair
+                if index > stored:
+                    self._keys_ahead[id_info["did"]] = index
+                return index, keypair
         return None
+
+    async def _catch_up_key_indexes(self, dids: list[str] | None = None) -> None:
+        """A backup made before an identity rotated its keys holds an older
+        key index. Each identity whose document names a later key from the seed
+        takes that index, so that it can sign and decrypt again."""
+        wallet = await self._load_stored_wallet()
+        raised: dict[str, int] = {}
+        for id_info in list(wallet.get("ids", {}).values()):
+            if dids is not None and id_info["did"] not in dids:
+                continue
+            try:
+                document = await self.resolve_did(id_info["did"], {"confirm": "true"})
+                found = await self._find_key(id_info, await self.get_public_key_jwk(document), wallet)
+            except Exception:
+                # An identity that cannot be read keeps its index.
+                continue
+            if found and found[0] > id_info.get("index", 0):
+                raised[id_info["did"]] = found[0]
+        if not raised:
+            return
+        async with self._lock:
+            wallet = await self._load_stored_wallet()
+            for id_info in wallet.get("ids", {}).values():
+                index = raised.get(id_info["did"])
+                if index is not None and index > id_info.get("index", 0):
+                    id_info["index"] = index
+            await self._save_loaded_wallet(wallet, overwrite=True)
 
     async def decrypt_with_derived_keys(
         self,
@@ -1971,15 +2025,13 @@ class Keymaster:
         ciphertext: str,
     ) -> str:
         root = await self._root_node(wallet)
-        index = id_info.get("index", 0)
-
-        while index >= 0:
+        for index in _key_indexes(id_info.get("index", 0), self._keys_ahead.get(id_info["did"])):
             path = f"m/44'/0'/{id_info['account']}'/0/{index}"
             keypair = private_key_to_jwk_pair(derive_private_key_bytes(root, path))
             try:
                 return decrypt_message(keypair["privateJwk"], ciphertext)
             except Exception:
-                index -= 1
+                continue
 
         raise KeymasterError("ID can't decrypt ciphertext")
 
@@ -2957,6 +3009,23 @@ class Keymaster:
         if not any(_absolute_key_id(ref, did) == target for ref in valid):
             result["issues"].append({"code": "missing-operation-permission", "message": "Authorize the operation-signing method in capabilityInvocation."})
             valid.append(signer["id"])
+        # An identity of this wallet whose current key the wallet cannot derive
+        # cannot sign, however well formed its document is.
+        try:
+            ids = (await self._load_stored_wallet()).get("ids", {})
+        except Exception:
+            ids = {}
+        if any(id_info.get("did") == did for id_info in ids.values()):
+            try:
+                keypair = await self.fetch_key_pair(did)
+            except Exception:
+                keypair = None
+            if not keypair:
+                result["issues"].append({
+                    "code": "operation-key-unavailable",
+                    "message": "This wallet cannot sign with the current operation key. "
+                               "Recover the wallet from a backup made after the key was last rotated.",
+                })
         if not result["issues"]:
             return result
         if not result["confirmed"]:
@@ -3985,23 +4054,26 @@ class Keymaster:
         return backup_did
 
     async def recover_wallet(self, did: str | None = None) -> dict[str, Any]:
+        # A failed recovery raises: on a new device the current wallet is empty,
+        # and returning it would look like the recovery of a wallet with nothing
+        # in it. The errors of reading the node are passed on as they are.
         await self._load_stored_wallet()
         if not did:
             seed_bank = await self.resolve_seed_bank()
             did = (seed_bank.get("didDocumentData") or {}).get("wallet")
             if not did:
-                return await self.load_wallet()
+                raise KeymasterError("Invalid parameter: no wallet backup found")
 
         keypair = await self.hd_key_pair()
-        try:
-            data = await self.resolve_asset(did)
-        except Exception:
-            return await self.load_wallet()
-        found = backup_in(data)
+        data = await self.resolve_asset(did)
+        found = backup_in(data) if data else None
         if found is None:
-            return await self.load_wallet()
+            raise KeymasterError("Invalid parameter: not a wallet backup")
 
-        wallet = json.loads(decrypt_message(keypair["privateJwk"], found[0]))
+        try:
+            wallet = json.loads(decrypt_message(keypair["privateJwk"], found[0]))
+        except Exception as exc:
+            raise KeymasterError("Invalid parameter: wallet backup cannot be decrypted") from exc
 
         async with self._lock:
             before = await self._load_stored_wallet()
@@ -4021,8 +4093,10 @@ class Keymaster:
             await self._write_restored_entries(entries)
 
         # The wallet is restored. Rebuilding owned records what it could not
-        # read in ownedIncomplete instead of failing the recovery.
+        # read in ownedIncomplete instead of failing the recovery, and an
+        # identity whose key cannot be found keeps the index it had.
         await self._finish_owned_rebuild(targets, was_complete)
+        await self._catch_up_key_indexes()
         return await self.load_wallet()
 
     async def _start_owned_rebuild(
@@ -4227,6 +4301,7 @@ class Keymaster:
         # The identity is restored. Rebuilding owned records what it could not
         # read in ownedIncomplete instead of failing the recovery.
         await self._finish_owned_rebuild(targets, was_complete)
+        await self._catch_up_key_indexes([data["id"]["did"]])
         return data["name"]
 
     async def rotate_keys(self) -> bool:
@@ -4236,9 +4311,24 @@ class Keymaster:
             if not current_name:
                 raise KeymasterError("No current ID")
             id_info = wallet["ids"][current_name]
-            next_index = id_info.get("index", 0) + 1
-            keypair = await self.derive_key_pair(id_info["account"], next_index, wallet)
             doc = await self.resolve_did(id_info["did"])
+            # The next key after the one the document names, which can be past
+            # the stored index in a wallet restored from an older backup.
+            # A key the wallet cannot find may be past the search, and the
+            # next index could then be one already published.
+            current = id_info.get("index", 0)
+            try:
+                public_key = await self.get_public_key_jwk(doc)
+            except KeymasterError:
+                # A document without a usable key keeps the stored index.
+                public_key = None
+            if public_key is not None:
+                found = await self._find_key(id_info, public_key, wallet)
+                if found is None:
+                    raise KeymasterError("Cannot rotate keys: the wallet cannot derive the current key")
+                current = max(current, found[0])
+            next_index = current + 1
+            keypair = await self.derive_key_pair(id_info["account"], next_index, wallet)
             did_document = doc.get("didDocument") or {}
             verification_methods = did_document.get("verificationMethod") or []
             if not verification_methods:
@@ -4322,15 +4412,14 @@ class Keymaster:
         if not isinstance(ciphertext, str) or not ciphertext:
             raise KeymasterError("Encrypted payload is missing ciphertext")
         root = await self._root_node(wallet)
-        index = id_info.get("index", 0)
-        while index >= 0:
+        for index in _key_indexes(id_info.get("index", 0), self._keys_ahead.get(id_info["did"])):
             path = f"m/44'/0'/{id_info['account']}'/0/{index}"
             keypair = private_key_to_jwk_pair(derive_private_key_bytes(root, path))
             try:
                 _ = sender_public_jwk
                 return decrypt_message(keypair["privateJwk"], ciphertext)
             except Exception:
-                index -= 1
+                continue
         raise KeymasterError("ID can't decrypt ciphertext")
 
     async def encrypt_json(self, value: Any, receiver: str, options: dict[str, Any] | None = None) -> str:

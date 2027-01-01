@@ -3595,7 +3595,15 @@ function KeymasterUI({ keymaster, title, challengeDID, grantDID, onWalletUpload,
 
             if (mnenomic) {
                 await keymaster.newWallet(mnenomic, true);
-                await keymaster.recoverWallet();
+                try {
+                    await keymaster.recoverWallet();
+                } catch (error) {
+                    // A phrase that was never backed up gives a new wallet;
+                    // any other recovery failure is shown.
+                    if (!String(error?.message || error).includes('no wallet backup found')) {
+                        throw error;
+                    }
+                }
                 refreshAll();
             }
         } catch (error) {

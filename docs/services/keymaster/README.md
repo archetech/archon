@@ -366,6 +366,15 @@ back itself up. Operations:
 - `wallet.recover` uses the explicit `did` argument when provided; otherwise
   it resolves the seed-bank DID, reads the `wallet` pointer from that DID
   document's data, then decrypts the referenced backup asset.
+  It fails, and leaves the wallet unchanged, with `Invalid parameter: no
+  wallet backup found`, `Invalid parameter: not a wallet backup` or `Invalid
+  parameter: wallet backup cannot be decrypted`; an error reading the node is
+  passed on. A failure to store the restored wallet's owned index is reported
+  after the wallet has been restored. After restoring, each identity whose confirmed document names a
+  key derived at a later index, up to 100 past the stored one (a backup made
+  before a key rotation), takes that index. Signing and `checkDID` look that
+  far ahead too, and `checkDID` reports `operation-key-unavailable` for an
+  identity of the wallet whose current key it cannot derive.
 - The seed-bank DID is derived from the wallet root key material and resolved
   on demand by the TypeScript implementation; it is not persisted as a
   separate field in the wallet JSON.

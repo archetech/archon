@@ -152,7 +152,18 @@ export function WalletProvider(
 
         if (pendingMnemonic) {
             await instance.newWallet(pendingMnemonic, true);
-            await instance.recoverWallet();
+            try {
+                await instance.recoverWallet();
+            } catch (error: any) {
+                // A phrase with no backup still gives the wallet its keys; any
+                // other failure is shown, so that an empty wallet is not taken
+                // for the one that was backed up.
+                const message = error?.message || String(error);
+                if (!message.includes('no wallet backup found')) {
+                    setPassphraseErrorText(`Recovery failed: ${message}`);
+                    return false;
+                }
+            }
         } else {
             try {
                 // check pass & convert to v1 if needed
