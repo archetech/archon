@@ -1,8 +1,10 @@
 import type { Book } from '../../../../lib/book.js';
 
 // Lightning payments not settled yet, by payment hash, with the macaroon each
-// one pays for, and the credentials the app has bought: each macaroon with
-// the preimage that proves its payment. A real app keeps these where they
+// one pays for, and the credentials the app has bought and not used: each
+// macaroon with the preimage that proves its payment. The node's macaroon for
+// a priced request is good for one use, so a credential stays here only until
+// a request made with it is answered. A real app keeps these where they
 // survive a restart.
 const pendingPayments = new Map<string, string>();
 const credentials: string[] = [];
@@ -58,11 +60,13 @@ export default async function l402({ keymaster, stack, log }: Book) {
         body: JSON.stringify({ where: { 'didDocumentData.name': { $in: ['Garden Club'] } } }),
     };
 
-    // A credential bought earlier is tried first, so that a request whose
-    // answer was lost is made again without paying again. One the node no
-    // longer accepts is answered 401 or 402.
+    // A credential bought and not used is tried first, so that a request
+    // whose answer was lost is made again without paying again. Once the
+    // node answers, the credential is used up: it answers 401 or 402 to a
+    // credential it no longer accepts.
     for (const credential of await settledPayments(wallet)) {
         const again = await fetch(url, { ...request, headers: { ...request.headers, authorization: credential } });
+        credentials.splice(credentials.indexOf(credential), 1);
         if (again.status !== 401 && again.status !== 402) {
             log('Answer with a credential already bought:', again.status, await again.json());
             return;
@@ -142,13 +146,14 @@ export default async function l402({ keymaster, stack, log }: Book) {
             throw new Error('The payment failed');
         }
         // The macaroon and the preimage together are the credential. The app
-        // keeps them before making the request, to reuse until the macaroon
-        // expires, so a request that fails is made again without paying
-        // again. It never logs them.
+        // keeps them before making the request, so a request that gets no
+        // answer is made again without paying again, and drops them once it
+        // is answered. It never logs them.
         const credential = `L402 ${challenge.macaroon}:${status.preimage}`;
         credentials.push(credential);
         pendingPayments.delete(paymentHash);
         paid = await fetch(url, { ...request, headers: { ...request.headers, authorization: credential } });
+        credentials.splice(credentials.indexOf(credential), 1);
     }
     else {
         throw new Error('The node asks for Cashu from a mint this wallet does not use, and offers no invoice');
