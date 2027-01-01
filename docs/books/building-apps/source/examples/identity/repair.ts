@@ -1,4 +1,4 @@
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function repair({ keymaster, log }: Book) {
     const did = await keymaster.createId('Alice');

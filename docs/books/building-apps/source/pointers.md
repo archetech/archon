@@ -1,10 +1,10 @@
-# 4. Data: a DID as a pointer, and content by CID
+# Data: a DID as a pointer, and content by CID
 
 **At the end of this chapter** you can keep any data under a DID that never changes, update it so that every reader can check who wrote each version, read any version back, store text, bytes and files on a node by CID, read them whole, with a limit or a byte range at a time, and offer a file as a download.
 
 **It needs** chapter 3: creating an identity and resolving a DID. The examples are given a Keymaster with a new wallet, and the node.
 
-**Examples:** `pointer.ts`, `content.ts` and `files.ts`, all in `examples/04-pointers/`, run in-process. `pointer.py` is `pointer.ts` in Python, run against a node.
+**Examples:** `pointer.ts`, `content.ts` and `files.ts`, all in `examples/pointers/`, run in-process. `pointer.py` is `pointer.ts` in Python, run against a node.
 
 ## A DID as a pointer
 
@@ -19,13 +19,13 @@ An identity is one kind of DID. An *asset* is the other: a DID with no keys of i
 
 `transferAsset(did, identity)` gives the asset to another controller, who signs its updates from then on. `revokeDID(did)` deletes it: it resolves as deactivated and takes no more updates. An asset created with `validUntil` is removed by the node's garbage collection after that time, which suits data that should not outlive its use, such as a challenge.
 
-<!-- example: 04-pointers/pointer.ts -->
+<!-- example: pointers/pointer.ts -->
 
 The reader's wallet cannot even sign an update, since it holds no identity that controls the release (`Unknown ID`). The altered operation reaches the node and is refused: its signature does not match what it now contains, so `updateDID` returns false and nothing changes.
 
 In Python:
 
-<!-- example: 04-pointers/pointer.py -->
+<!-- example: pointers/pointer.py -->
 
 Two things limit what goes on a DID. It is public: anyone who can reach a node that has it reads every version, so private data goes in a vault or an encrypted asset (chapter 7). And it is small: the data travels in the signed operation, which both Gatekeepers refuse when the whole operation, as compact JSON, is longer than 65,536 UTF-16 code units (a character outside the Basic Multilingual Plane, such as most emoji, counts as two). Anything larger goes on IPFS, and the DID holds its CID.
 
@@ -43,7 +43,7 @@ The node that stores content pins it, so its IPFS keeps it. Another node can rea
 
 Content on IPFS is as public as data on a DID: anyone who has the CID reads it. Encrypt it first if it is private (chapter 7).
 
-<!-- example: 04-pointers/content.ts -->
+<!-- example: pointers/content.ts -->
 
 ## Files, streams and downloads
 
@@ -57,4 +57,4 @@ A file asset is a DID whose data names a file: `{ file: { cid, filename, type, b
 
 An app can link to the stream route directly, since it is public, or pass a read on through its own server; Drawbridge passes the range, the status and the headers on unchanged.
 
-<!-- example: 04-pointers/files.ts -->
+<!-- example: pointers/files.ts -->

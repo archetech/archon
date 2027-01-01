@@ -1,4 +1,4 @@
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // A poll with three voters. The poll is a vault whose members are its voters.
 export default async function poll({ keymaster, newKeymaster, log }: Book) {

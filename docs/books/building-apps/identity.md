@@ -6,7 +6,7 @@
 
 **It needs** a Keymaster with a wallet, connected to a node. Chapter 2 explains how to get one; the examples here are given one.
 
-**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts`, `nostr.ts` and `find-and-follow.ts`, all in `examples/03-identity/`. `create-and-resolve.py` is `create-and-resolve.ts` in Python, run against a node.
+**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts`, `nostr.ts` and `find-and-follow.ts`, all in `examples/identity/`. `create-and-resolve.py` is `create-and-resolve.ts` in Python, run against a node.
 
 ## Creating an identity
 
@@ -39,7 +39,7 @@ Every version of the history the node has accepted stays readable. A version tha
 - `confirm: true`: the latest confirmed version.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function createAndResolve({ keymaster, log }: Book) {
     // Without a registry, the identity is created on the Keymaster's default
@@ -70,7 +70,7 @@ export default async function createAndResolve({ keymaster, log }: Book) {
 }
 ```
 
-*`03-identity/create-and-resolve.ts`*
+*`identity/create-and-resolve.ts`*
 
 Output:
 
@@ -160,7 +160,7 @@ async def create_and_resolve(book: Book) -> None:
 run(create_and_resolve)
 ```
 
-*`03-identity/create-and-resolve.py`*
+*`identity/create-and-resolve.py`*
 
 Output:
 
@@ -229,7 +229,7 @@ A name is at most 32 characters by default, contains no slash and no unprintable
 A wallet can hold several identities, for example one for personal use and one for work. Each is created with `createId`, and the newest is the current one. `listIds()` lists them by name, `getCurrentId()` returns the current one, and `setCurrentId(name)` changes it. The current identity is the one that signs and acts when a method is not told which identity to use. A Keymaster service has one wallet, so every caller of the service shares its current identity; chapter 2 comes back to this.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function aliases({ keymaster, newKeymaster, log }: Book) {
     // Bob is another user, with a wallet of his own.
@@ -269,7 +269,7 @@ export default async function aliases({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`03-identity/aliases.ts`*
+*`identity/aliases.ts`*
 
 Output:
 
@@ -300,7 +300,7 @@ The phrase recovers the keys but not the rest of the wallet: which identities it
 A backup reflects the wallet when it was made. Make a new one after creating an identity or adding names the user would want back.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function backupAndRecover({ keymaster, newKeymaster, log }: Book) {
     await keymaster.createId('Alice');
@@ -333,7 +333,7 @@ export default async function backupAndRecover({ keymaster, newKeymaster, log }:
 }
 ```
 
-*`03-identity/backup-and-recover.ts`*
+*`identity/backup-and-recover.ts`*
 
 Output:
 
@@ -353,7 +353,7 @@ Recovered Alice
 A DID document can end up in a state where the wallet cannot sign for it, for example when a document edited by hand no longer lists its signing key under `capabilityInvocation`. `checkDID(did)` reports such problems as `issues`, says whether the wallet can fix them (`canRepair`) and, if it can, the change it would make (`changes`). `repairDID(did)` makes that change. A healthy identity has no issues. For the wallet as a whole, `checkWallet()` counts the DIDs it holds that no longer resolve or were deleted, and `fixWallet()` removes the deleted ones.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function repair({ keymaster, log }: Book) {
     const did = await keymaster.createId('Alice');
@@ -371,7 +371,7 @@ export default async function repair({ keymaster, log }: Book) {
 }
 ```
 
-*`03-identity/repair.ts`*
+*`identity/repair.ts`*
 
 Output:
 
@@ -403,7 +403,7 @@ The published key is a claim like any other public data (chapter 14): it says wh
 
 ```ts
 import CipherNode from '@didcid/cipher/node';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Two identities get Nostr keys, publish them on their DIDs, sign an event
 // and exchange a NIP-44 message.
@@ -446,7 +446,7 @@ export default async function nostr({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`03-identity/nostr.ts`*
+*`identity/nostr.ts`*
 
 Output:
 
@@ -487,7 +487,7 @@ Sequences and epochs belong to one node and one build of its histories. Never co
 A DID that changed can stop matching, and a DID the app has not seen can start to. The feed lists every DID that changed, so the app tests each against its own rule, as the example does, rather than asking `queryDocs` again for each page.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function findAndFollow({ keymaster, gatekeeper, log }: Book) {
     const alice = await keymaster.createId('Alice');
@@ -572,7 +572,7 @@ function zip<A, B>(as: A[], bs: B[]): [A, B][] {
 }
 ```
 
-*`03-identity/find-and-follow.ts`*
+*`identity/find-and-follow.ts`*
 
 Output:
 

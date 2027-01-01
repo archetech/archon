@@ -1,10 +1,10 @@
-# 13. Worked examples
+# Worked examples
 
 **At the end of this chapter** you have ten complete apps to start from, and an existing app that signs its users in through Herald without code of its own: a community that admits members with a credential, an API that charges in ecash for each call, a site that publishes on Memeplex for its users, a notary that proves a document existed by a given time, a provenance record that passes from hand to hand with an item, a folder of encrypted files shared with chosen identities, a vote that only a club's members can take part in, a messenger with one-to-one and group chats, an exchange that sells some items only to buyers who prove they are adults, an AI agent that pays for an API within its owner's budget, and Grafana.
 
 **Needs:** chapters 5 to 10. The paid API and the paying agent need a node with a Cashu mint, such as the test stack the book's examples run against (see [Reading the examples](README.md#reading-the-examples)).
 
-**Examples:** `community.ts` in `examples/13-community/`, `site.ts` in `examples/13-publishing/`, `notary.ts` in `examples/13-notary/`, `provenance.ts` in `examples/13-provenance/`, `file-sharing.ts` in `examples/13-file-sharing/`, `vote.ts` in `examples/13-vote/`, `messaging.ts` in `examples/13-messaging/` and `exchange.ts` in `examples/13-exchange/`, run in-process; `paid-api.ts` in `examples/13-paid-api/` and `agent.ts` in `examples/13-agent/`, run against the test stack. `community.py`, `notary.py` and `vote.py` are the community, the notary and the vote in Python, run against a node; the other apps use the same calls under their Python names, which the earlier chapters' Python examples show, except the paid API and the agent, whose server is an Express app, and the publishing site, which uses the TypeScript Memeplex client library. Each file holds the app and, as its default export, a run of it that checks what it does. Grafana needs no file: it is configured with settings, which `tests/book/grafana.test.ts` checks against Herald and against the settings Grafana 10.4 has.
+**Examples:** `community.ts` in `examples/worked-examples/community/`, `site.ts` in `examples/worked-examples/publishing/`, `notary.ts` in `examples/worked-examples/notary/`, `provenance.ts` in `examples/worked-examples/provenance/`, `file-sharing.ts` in `examples/worked-examples/file-sharing/`, `vote.ts` in `examples/worked-examples/vote/`, `messaging.ts` in `examples/worked-examples/messaging/` and `exchange.ts` in `examples/worked-examples/exchange/`, run in-process; `paid-api.ts` in `examples/worked-examples/paid-api/` and `agent.ts` in `examples/worked-examples/agent/`, run against the test stack. `community.py`, `notary.py` and `vote.py` are the community, the notary and the vote in Python, run against a node; the other apps use the same calls under their Python names, which the earlier chapters' Python examples show, except the paid API and the agent, whose server is an Express app, and the publishing site, which uses the TypeScript Memeplex client library. Each file holds the app and, as its default export, a run of it that checks what it does. Grafana needs no file: it is configured with settings, which `tests/books/grafana.test.ts` checks against Herald and against the settings Grafana 10.4 has.
 
 Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates an asset (a challenge, a credential, a vault, a dmail) and `identity` or the identity's name when it acts on one (checking an answer, binding a credential, a vault's items, sending dmail, receiving ecash), so that nothing changes if the app later shares a Keymaster service with other callers (chapter 12). Some calls still take no identity and act as the current one, such as `removeVaultMember` and `rotateVaultKey`, which the community uses to expel a member; an app that uses them on a shared service is exposed to another caller changing the current identity, which is why each app here has a wallet of its own.
 
@@ -16,11 +16,11 @@ Two things keep a visitor out, and the app needs both. Signing in gives the user
 
 Ending a membership revokes the credential, so it no longer matches at sign-in, and takes the member off the list, which ends the sessions they already had, since each read checks the list. The community first removes the member from the vault and rotates the vault's key, so the member has no key to what is shared afterwards (chapter 7), and then takes them off the list and revokes the credential. Admitting, sharing and expelling take turns, because each reads the vault and writes a new version of it, and one must not write over another's.
 
-<!-- example: 13-community/community.ts -->
+<!-- example: worked-examples/community/community.ts -->
 
 In Python:
 
-<!-- example: 13-community/community.py -->
+<!-- example: worked-examples/community/community.py -->
 
 The example keeps its sessions, its pending challenges and the credential it issued to each member in memory, so a restart signs everyone out and leaves it unable to expel anyone, since it no longer knows which credential to revoke. A community that keeps running stores them, and the vault's DID, where they survive a restart. It also inherits chapter 5's limit on sign-in: a challenge relayed to a member can be answered by them for someone else.
 
@@ -30,7 +30,7 @@ The API signs its caller in once, with a challenge (chapter 5), and gives it a b
 
 The API redeems the token with `receiveCashu` before it answers. Redeeming is the check: the mint refuses a token already spent, and Keymaster refuses one from a mint the API's wallet has not added. What reached the balance must cover the price, after any fee the mint takes for redeeming; ecash redeemed for a call that is then refused stays with the API. The answer goes back as an asset encrypted to the caller (chapter 7), so only the caller and the API can read it. Encrypting creates an asset on the node, which can fail after the token is redeemed, so when that fails the API records that it owes the caller a forecast, and the caller's next request collects it without paying again. The example keeps that record in memory, so a restart forgets it; an API that keeps running stores it. It does not encrypt before redeeming, because then every refused token would leave an asset on the node.
 
-<!-- example: 13-paid-api/paid-api.ts -->
+<!-- example: worked-examples/paid-api/paid-api.ts -->
 
 A token is a bearer instrument, so it travels only over HTTPS and is never logged. A caller that wants to pay by Lightning instead uses L402 (chapter 9), which Drawbridge applies to the node's own API; this API takes ecash because the app, not the node, sets its price.
 
@@ -38,9 +38,9 @@ A token is a bearer instrument, so it travels only over HTTPS and is never logge
 
 The site is a Memeplex client (chapter 10) with an identity of its own. A user signs in, the site shows them a grant request as a link, and their wallet creates the grant on a registry the request lists. The site finds a signed-in user's grants with `grantsFrom`, keeps those in force that allow posts (`liveGrants`, `allows`), and publishes under the earliest. The user is the author of what the site publishes; the site holds it until it hands it over.
 
-A grant counts from when its creation is anchored, and a post is listed from when its own creation is anchored and the indexer has read it. On a node, the chain mediator anchors and the indexer reads the node's changes every few seconds; the example does both itself with `anchor` and `startIndexer` from [`node.ts`](../book/examples/10-publishing/node.ts).
+A grant counts from when its creation is anchored, and a post is listed from when its own creation is anchored and the indexer has read it. On a node, the chain mediator anchors and the indexer reads the node's changes every few seconds; the example does both itself with `anchor` and `startIndexer` from [`node.ts`](examples/publishing/node.ts).
 
-<!-- example: 13-publishing/site.ts -->
+<!-- example: worked-examples/publishing/site.ts -->
 
 A site that keeps running needs what the example leaves out: a store for sessions and challenges, a per-user limit on how often it publishes, since each post is an operation anchored on a chain, and a way for users to see and move what it holds for them. Memepool (`services/memepool`) is such a site, built from these same parts.
 
@@ -48,13 +48,13 @@ A site that keeps running needs what the example leaves out: a store for session
 
 A DID anchored on a chain gives an app a time that nobody can move earlier, including whoever created the DID. A version's `didDocumentMetadata.timestamp.upperBound` is the block that anchored it (chapter 3), so whatever that version holds existed by that block. The notary uses this to prove that a document existed by a given time without anyone having to trust the notary: the user stamps the document by creating an asset that holds its SHA-256 hash on `BTC:mainnet`, and anyone with the document and the stamp's DID checks it on a node of their own. A node answers what its own stored history says, so a checker who asks someone else's node trusts that node; running one's own node removes that trust, since it reads the anchoring block from the chain.
 
-The check reads the stamp's first version, the creation, with `versionSequence: 1`. The asset's controller can change it later, but every version is kept, so a later change gets a later block and leaves the first version's time as it was. The check does not rely on `confirmed`, because a creation counts as confirmed from the start; a stamp that no block has anchored yet has no upper bound, and proves nothing about time until it has one. The example anchors the stamp itself with `anchor` from [`node.ts`](../book/examples/10-publishing/node.ts); on a node, the chain mediator anchors it in its next batch, which on Bitcoin takes as long as the node takes to fill and confirm a batch.
+The check reads the stamp's first version, the creation, with `versionSequence: 1`. The asset's controller can change it later, but every version is kept, so a later change gets a later block and leaves the first version's time as it was. The check does not rely on `confirmed`, because a creation counts as confirmed from the start; a stamp that no block has anchored yet has no upper bound, and proves nothing about time until it has one. The example anchors the stamp itself with `anchor` from [`node.ts`](examples/publishing/node.ts); on a node, the chain mediator anchors it in its next batch, which on Bitcoin takes as long as the node takes to fill and confirm a batch.
 
-<!-- example: 13-notary/notary.ts -->
+<!-- example: worked-examples/notary/notary.ts -->
 
 In Python, against the book's test node, which anchors on request:
 
-<!-- example: 13-notary/notary.py -->
+<!-- example: worked-examples/notary/notary.py -->
 
 A stamp proves only that the hash existed by the block. It does not show who wrote the document, since anyone with a copy can stamp it, as Bob does in the example, and it does not show that the document did not exist earlier. A version may also have a `lowerBound`: Keymaster names the latest block it knows of when it creates the operation, and nobody can name a block before it exists, so the stamp was made after that block. The creator chooses which block to name, though, so the lower bound limits only how early the stamp could have been made, and says nothing about the document. Only the hash is public, so a document that must stay private stays with the user; a short or guessable document can be found from its hash, and the user adds a random value to such a document before stamping it.
 
@@ -68,7 +68,7 @@ The history is read with `resolveVersions` (chapter 3, "Finding DIDs and followi
 
 An update replaces the asset's data as a whole component, and `mergeData` replaces each top-level member it is given, so a holder adding a record reads the list and writes it back with the record added.
 
-<!-- example: 13-provenance/provenance.ts -->
+<!-- example: worked-examples/provenance/provenance.ts -->
 
 The history proves who signed each step, not that what they wrote is true: a shipper that writes "kept cold" has signed that claim, nothing more. It shows only what holders chose to write, since a holder can add nothing, and it does not stop a holder from transferring the item to anyone, including someone the next buyer has never heard of. What it rules out is a step written in someone else's name: once the seller has transferred the item, the seller's Keymaster cannot sign an update of it (`Unknown ID`, since the item's controller is no longer in the seller's wallet), and the node refuses an update signed by anyone but the current holder.
 
@@ -80,7 +80,7 @@ A vault (chapter 7) is a shared folder: its owner adds files and chooses who can
 
 The folder runs on a wallet of its own, like the community, because `removeVaultMember` and `rotateVaultKey` act as the wallet's current identity. Its changes take turns, since each reads the vault and writes a new version of it.
 
-<!-- example: 13-file-sharing/file-sharing.ts -->
+<!-- example: worked-examples/file-sharing/file-sharing.ts -->
 
 Stopping sharing with someone takes two steps. `removeVaultMember` takes their copy of the key out of the vault's current version, but earlier versions keep it, so the folder then calls `rotateVaultKey`, which gives the vault a new key and stores every file again encrypted to it. That costs as much as the folder is large, so the folder removes several members and rotates once. A former member keeps what they could read before: the earlier versions still open with their old key, and anything they downloaded is theirs. What they cannot read is anything added after the rotation. If a removal or the rotation fails, `put` refuses to add anything until `unshare` has been called again and finished (chapter 14).
 
@@ -125,11 +125,11 @@ A poll (chapter 7) lets a club vote without a server of its own: the members vot
 
 A member votes with `votePoll`, which makes the ballot an asset of the member's, encrypted to the organiser and the member, and `sendBallot`, which sends the organiser a notice naming it. The organiser records it with `updatePoll`. The example passes each ballot straight to the organiser; a running organiser finds them in its notices instead, since `refreshNotices({ identity })` records every ballot it finds (chapter 8). Anyone who is not a voter is refused twice: their wallet cannot decrypt the poll, so `votePoll` fails before a ballot exists, and `updatePoll` refuses a ballot whose author is not a voter. A member who votes again replaces their ballot, because the poll files ballots by voter. A member who leaves the club is taken off the poll with `removePollVoter`, which also gives the poll a new key, so they cannot read ballots or results added later; a member who joins after the vote opened is not a voter unless the organiser adds them.
 
-<!-- example: 13-vote/vote.ts -->
+<!-- example: worked-examples/vote/vote.ts -->
 
 In Python:
 
-<!-- example: 13-vote/vote.py -->
+<!-- example: worked-examples/vote/vote.py -->
 
 A poll's owner is always one of its voters, so the vote is final when every voter and the organiser have voted, or at the deadline, and `publishPoll` refuses before then. The deadline is checked by the voter's Keymaster in `votePoll` and by the organiser's in `updatePoll`, each against its own clock; nothing on the node enforces it.
 
@@ -151,7 +151,7 @@ A contact is a DID saved under a name in the wallet with `addAlias`. A user can 
 
 A group chat is a group (chapter 7) owned by whoever starts it, whose members are the chat's members. A dmail cannot name a group, so a message to a chat is one dmail to everyone in the group when it is sent, and its subject names the chat. That is also how someone removed from a chat stops receiving it: the chat's owner removes them from the group, and every later message is encrypted to the members left. Each member reads the group from their own node, so a member whose node has not yet received the owner's change still sends to the old list: on `hyperswarm` that takes seconds, and until it arrives the removed member can receive what that member says. Only the owner's own sends are sure to leave the removed member out at once, so a chat that needs that has members pass their messages to the owner, who sends them on. They keep the messages they received before, which are separate dmails they can still read. Anyone can write a chat's DID in a subject, so the app shows a message in the chat only when its author is in the chat now, and otherwise as a message to the user alone. The author is the dmail's controller at its first version, as with a challenge's response (chapter 5), since a dmail can be transferred like any asset.
 
-<!-- example: 13-messaging/messaging.ts -->
+<!-- example: worked-examples/messaging/messaging.ts -->
 
 A recipient who is offline finds their messages when the app next calls `refreshNotices`, which the app does when it starts and then from time to time. The dmail stays on the node for as long as its vault exists, but its notice expires after seven days and is shared between nodes on a best-effort basis, so a production app also lets a user ask a contact to send again, or the sender sends a new notice for a dmail that was not answered. Nothing tells the sender that a message arrived or was read; an app that shows that sends a receipt as another message.
 
@@ -174,7 +174,7 @@ The age credential says only `over18: true`, and nothing else about its subject.
 
 The exchange takes the listing off before it awaits the payment, so two buyers at once cannot both pay for one item, and puts it back if the payment is refused. A payment whose outcome is not known, as after a timeout, keeps the item off sale, so that it cannot be sold twice, until `settle` asks the payment's outcome again by the reference the exchange gave it, and sells or relists the item. An item owed or unsettled cannot be listed again. Listing, withdrawing, buying, settling and delivering take turns, because each reads what the exchange holds and changes it across awaits. Once paid, the item is owed to the buyer, and the exchange transfers it. Payment and transfer are not one step, and either can fail; the order makes the failure safe. A payment refused transfers nothing. A transfer that fails after the payment leaves the item with the exchange, where nobody else can move it, so the exchange tries again; trying again after a transfer that did happen changes nothing, because `transferAsset` returns true when the asset already has that controller. The example is paid from a ledger so that it runs without a mint; a real exchange takes ecash with `receiveCashu` or a Lightning payment (chapter 9), as the paid API above does. A seller who withdraws an item is owed it back in the same way, so a transfer back that fails is tried again too. A real exchange stores what is owed, what is unsettled and what each seller is paid, since a restart would otherwise lose them.
 
-<!-- example: 13-exchange/exchange.ts -->
+<!-- example: worked-examples/exchange/exchange.ts -->
 
 Holding the items is a choice about whom each side trusts. The buyer trusts the exchange to deliver what it took payment for, and the seller trusts it to pay them and not to give the item away; neither has to trust the other. Without the exchange in the middle, the seller would keep the item and transfer it after being paid, and the buyer would trust the seller to do so. Either way the item's history shows every holder, and anyone can check that the seller held the item before the sale and the buyer holds it after (see Product provenance above). It does not show that the item is what its description says, which only the maker can vouch for.
 
@@ -188,7 +188,7 @@ An AI agent that buys what it needs pays from a wallet of its own, never from it
 
 The agent checks each payment against its budget before it pays, and counts the payment as spent before anything is awaited, so two payments made at once cannot both fit in what is left. A payment that fails stays counted, because the wallet can fail after setting the ecash aside, and that ecash is not spendable until it is reclaimed. It also refuses a request for more than it pays for one call, and gives `payCashuRequest` that amount as `max`.
 
-<!-- example: 13-agent/agent.ts -->
+<!-- example: worked-examples/agent/agent.ts -->
 
 The budget is in the agent's configuration, and the agent enforces it, so it holds only as far as the agent's own software does what it should. The limit the owner can rely on is the amount it gives the agent: the agent cannot spend ecash it does not hold. So the owner funds the agent with no more than it is willing to lose, and tops it up as needed. A spending limit could also be a claim in the owner's credential, but that is still a statement that only the agent, or a service that chooses to read it, enforces.
 

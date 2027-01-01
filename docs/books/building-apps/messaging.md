@@ -6,7 +6,7 @@
 
 **It needs** chapters 3 and 7: a dmail is a vault. The DIDComm example needs a node that runs the DIDComm relay behind its Drawbridge.
 
-**Examples:** `dmail.ts`, run in-process, and `didcomm.ts`, run against a node, in `examples/08-messaging/`. `dmail.py` is `dmail.ts` in Python, run against a node.
+**Examples:** `dmail.ts`, run in-process, and `didcomm.ts`, run against a node, in `examples/messaging/`. `dmail.py` is `dmail.ts` in Python, run against a node.
 
 ## Dmail
 
@@ -33,7 +33,7 @@ A notice reaches the recipient only if the recipient's node has it. A notice on 
 - What is public: the dmail's DID and its controller, which is the sender; when each version was made; how many identities hold the key; the notice, which names the recipients and the dmail. So anyone who can read the node can see who wrote to whom, and when.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Alice sends Bob a dmail, Bob finds it through his notices, reads it and
 // replies.
@@ -96,7 +96,7 @@ export default async function dmail({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`08-messaging/dmail.ts`*
+*`messaging/dmail.ts`*
 
 Output:
 
@@ -198,7 +198,7 @@ async def dmail(book: Book) -> None:
 run(dmail)
 ```
 
-*`08-messaging/dmail.py`*
+*`messaging/dmail.py`*
 
 Output:
 
@@ -255,7 +255,7 @@ A node's DIDComm relay keeps a mailbox for each DID. Anyone can deposit an envel
 What the relay sees: the key each envelope is for, its size and when it arrived; an authcrypt envelope also names the sender's key in its header. It cannot read the message.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Alice sends Bob a DIDComm message through the node's relay, and Bob fetches
 // it from his mailbox there.
@@ -313,7 +313,7 @@ export default async function didcomm({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`08-messaging/didcomm.ts`*
+*`messaging/didcomm.ts`*
 
 Output:
 

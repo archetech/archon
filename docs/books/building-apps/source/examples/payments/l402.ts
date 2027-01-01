@@ -1,4 +1,4 @@
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Lightning payments not settled yet, by payment hash, with the macaroon each
 // one pays for. A real app keeps these where they survive a restart.

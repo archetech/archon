@@ -1,4 +1,4 @@
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // An organization runs an AI agent. The agent has an identity of its own, in
 // its own wallet, and a credential from the organization says who operates

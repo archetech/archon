@@ -1,6 +1,6 @@
 import { PaymentRequest } from '@cashu/cashu-ts';
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Alice buys ecash from her node's mint, gives some to Bob, pays Bob's
 // payment request, and recovers her ecash from her recovery phrase.

@@ -1,4 +1,4 @@
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Bob invoices Alice, Alice checks the invoice and pays it, and Bob publishes
 // his Lightning endpoint so that anyone can zap his DID.

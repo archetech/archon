@@ -1,10 +1,10 @@
-# 5. Sign-in
+# Sign-in
 
 **At the end of this chapter** you can sign users in to an app with their wallets: create a challenge, hand it to a wallet, check the answer, and keep a session. You can also sign users in through Herald, the node's OpenID Connect provider, from an app that already speaks OpenID Connect.
 
 **It needs** chapter 3, and a Keymaster with an identity of the app's own. The last example needs a node running Herald; the others are given a Keymaster.
 
-**Examples:** `challenge.ts` and `web-login.ts`, run in-process, and `herald-oidc.ts`, run against a node, all in `examples/05-sign-in/`. `challenge.py` is `challenge.ts` in Python, run against a node.
+**Examples:** `challenge.ts` and `web-login.ts`, run in-process, and `herald-oidc.ts`, run against a node, all in `examples/sign-in/`. `challenge.py` is `challenge.ts` in Python, run against a node.
 
 ## Challenge and response
 
@@ -18,11 +18,11 @@ An app proves who a user is by asking their wallet. It never stores a password, 
 
 `verifyResponse` does not know which browser or session the challenge was given to, and anyone who sees a challenge can answer it. The app has to check that the challenge in the answer is one it gave to the browser that is signing in. The next section shows how.
 
-<!-- example: 05-sign-in/challenge.ts -->
+<!-- example: sign-in/challenge.ts -->
 
 In Python:
 
-<!-- example: 05-sign-in/challenge.py -->
+<!-- example: sign-in/challenge.py -->
 
 `verifyResponse` takes `retries` and `delay` (in milliseconds) to wait for a response that has not reached the app's node yet. A response created on `hyperswarm` on the user's node takes a moment to reach the app's node.
 
@@ -38,7 +38,7 @@ When the challenge names a `callback`, the wallet posts `{ "response": "<DID>" }
 
 The example below is a whole app in three routes: `GET /challenge` gives the browser a challenge and a cookie that binds it, `POST /callback` takes the wallet's answer, and `POST /login` tells the browser who answered, signs it in once the user confirms that identity is theirs, and uses the challenge up. Anyone who sees a challenge, for example over the user's shoulder, can answer it too, so `/login` refuses a challenge that two identities answered, and signs in only the identity the user confirmed. Its session expires after a day, on the server and in the cookie.
 
-<!-- example: 05-sign-in/web-login.ts -->
+<!-- example: sign-in/web-login.ts -->
 
 Those checks cover a stranger answering the user's challenge. They do not cover a challenge relayed to the user. Someone opens the app's `/challenge` in their own browser, which gets the cookie, and sends the link or QR code to Alice. If Alice's wallet answers it, the app records Alice as the responder, and the other browser, which asked, confirms Alice and is signed in as her. The wallet shows the callback, but it is the real app's address, so nothing there gives the relay away. This is a limit of any sign-in that a second device answers, not of this app. Three things reduce it: tell users to answer only a sign-in they started themselves; give the challenge a `description`, which the wallet shows, saying what answering does, as the example does; and give it a short `validUntil` instead of the default hour, so a relayed challenge has little time to be answered.
 
@@ -69,7 +69,7 @@ The OpenID Connect flow is the usual authorization code flow, with PKCE:
 
 Discovery is at `/names/oauth/.well-known/openid-configuration`.
 
-<!-- example: 05-sign-in/herald-oidc.ts -->
+<!-- example: sign-in/herald-oidc.ts -->
 
 ## Sessions
 

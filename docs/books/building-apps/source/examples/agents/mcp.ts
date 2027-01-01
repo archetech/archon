@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // An agent's MCP client starts Archon's MCP server, as an agent host does from
 // its configuration, creates the agent's identity with it, and starts it

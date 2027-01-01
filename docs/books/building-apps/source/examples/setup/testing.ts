@@ -6,7 +6,7 @@ import Keymaster from '@didcid/keymaster';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import CipherNode from '@didcid/cipher/node';
 import type { GatekeeperEvent, Operation } from '@didcid/clients/gatekeeper-types';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // The code under test: an app function that gives an identity a display name,
 // and one that reads another identity's name from its DID.

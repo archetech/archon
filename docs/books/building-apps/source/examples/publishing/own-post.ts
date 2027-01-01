@@ -1,6 +1,6 @@
 import { attribute } from '@didcid/memeplex';
 import type { ResolvedVersion } from '@didcid/memeplex';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 import { REGISTRY, anchor } from './node.js';
 
 // Alice publishes an article under her own key, edits it and withdraws it,

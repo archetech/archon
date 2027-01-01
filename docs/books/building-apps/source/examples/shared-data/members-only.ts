@@ -1,4 +1,4 @@
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // A club keeps a list of its members in a group and shares a vault with them.
 export default async function membersOnly({ keymaster, newKeymaster, log }: Book) {

@@ -1,5 +1,5 @@
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // A club's election: the club keeps its members in a group, and a vote is a
 // poll whose voters are the members when it opens. The organiser, a member

@@ -1,10 +1,10 @@
-# 9. Payments: Lightning, L402 and Cashu
+# Payments: Lightning, L402 and Cashu
 
 **At the end of this chapter** you can receive and make Lightning payments from an identity, pay a node that charges for its API, charge for your own, and hold, send and receive ecash with Cashu, including to a DID.
 
 **It needs** chapter 3, and chapter 8 for payments to a DID. Every example needs a node with Drawbridge: Lightning needs the node's Lightning service, and Cashu its mint, or another mint.
 
-**Examples:** `cashu.ts` and `cashu-to-did.ts`, run against a node, and `lightning.ts` and `l402.ts`, which run against regtest Lightning in `tests/cashu-regtest` rather than in the book's tests, in `examples/09-payments/`. `cashu.py` is `cashu.ts` in Python, run against a node.
+**Examples:** `cashu.ts` and `cashu-to-did.ts`, run against a node, and `lightning.ts` and `l402.ts`, which run against regtest Lightning in `tests/cashu-regtest` rather than in the book's tests, in `examples/payments/`. `cashu.py` is `cashu.ts` in Python, run against a node.
 
 ## Lightning
 
@@ -21,7 +21,7 @@ A node's Drawbridge can offer Lightning wallets, kept by the node's Lightning se
 
 A name registered with Herald (chapter 5) is a Lightning address: Herald answers LUD-06 requests for `name@domain` with invoices from the Lightning service the name's DID publishes. It also takes Nostr zaps (NIP-57) to the name when the name's DID publishes a Nostr key (chapter 3), its Lightning wallet is on the node, and the node runs the Lightning mediator with an invoice key for Herald. Herald then asks the mediator for an invoice that commits to the sender's zap request, and once it is paid signs the zap receipt with a key of its own and sends it to the relays the request names. Herald watches a zap for payment only until its invoice expires or for 10 minutes, whichever comes first, and keeps the zaps it watches in memory only. A zap paid after that, or after Herald restarts, reaches the wallet but gets no receipt.
 
-<!-- example: 09-payments/lightning.ts -->
+<!-- example: payments/lightning.ts -->
 
 ## L402
 
@@ -34,7 +34,7 @@ The `402` answer names the price, `amountSat`, and the ways it can be paid, `acc
 
 The Keymaster's Gatekeeper client does not pay a `402` itself. An app that pays a node does it around its own requests, as below, and stops at a budget. An `X-DID` header only labels the payment in the node's records; it authenticates nothing.
 
-<!-- example: 09-payments/l402.ts -->
+<!-- example: payments/l402.ts -->
 
 An app charges for its own API the same way, with its own identity's wallet: for Lightning, it creates an invoice with `createLightningInvoice`, ties it to the request, and serves the request once `checkLightningPayment` says it was paid. For Cashu, it hands out a NUT-18 payment request for a mint it trusts (`PaymentRequest` from `@cashu/cashu-ts`), takes a token with the request, and redeems it with `receiveCashu` before serving it, comparing what `receiveCashu` reports received with the price. Chapter 13's paid API does this.
 
@@ -66,11 +66,11 @@ Keymaster never contacts a mint the identity has not added: it refuses a token f
 
 A NUT-18 payment request (`creqA…`, or `creqB…`) names an amount and the mints it accepts. `decodeCashuRequest(request)` reports the amount, the mints, and which of them the identity holds, without paying. `payCashuRequest(request, { max })` sends a token for the amount from that mint and returns it for the app to hand over; it refuses a request for more than `max`.
 
-<!-- example: 09-payments/cashu.ts -->
+<!-- example: payments/cashu.ts -->
 
 In Python, where Keymaster reads payment requests and does not make them, Bob's app encodes the request itself, as CBOR in `creqA` form:
 
-<!-- example: 09-payments/cashu.py -->
+<!-- example: payments/cashu.py -->
 
 ### Paying a DID
 
@@ -78,7 +78,7 @@ In Python, where Keymaster reads payment requests and does not make them, Bob's 
 
 The recipient's `listCashuMessages()` lists the payments in the mailbox, with the sender when the message is authenticated, and whether this identity can redeem each; `receiveCashuMessages()` redeems them. A token message stays in the mailbox until it is redeemed, so `receiveDidComm` leaves it there for these.
 
-<!-- example: 09-payments/cashu-to-did.ts -->
+<!-- example: payments/cashu-to-did.ts -->
 
 ## Secrets and money in an app
 

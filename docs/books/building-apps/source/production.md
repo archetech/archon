@@ -1,12 +1,12 @@
-# 12. Running it in production
+# Running it in production
 
 **At the end of this chapter** you can decide between a public node and your own, put a node's Drawbridge in front of the internet with the right limits, choose the services a node runs, and keep it backed up, watched and up to date.
 
 **It needs** chapter 2. Running a node needs a Linux host with Docker Compose and a checkout of the repository.
 
-**Examples:** none. The chapter shows configuration and commands; `tests/book/production.test.ts` checks every setting, profile and file it names against `sample.env` and `docker/compose`.
+**Examples:** none. The chapter shows configuration and commands; `tests/books/production.test.ts` checks every setting, profile and file it names against `sample.env` and `docker/compose`.
 
-The [deployment guide](../deployment.md) is the full reference for running a node. This chapter covers what an app's developer needs to decide.
+The [deployment guide](../../../deployment.md) is the full reference for running a node. This chapter covers what an app's developer needs to decide.
 
 ## A public node or your own
 
@@ -42,7 +42,7 @@ Drawbridge limits each public surface per client address and in total, over a 60
 | Lightning without the admin key | 120 | `ARCHON_DRAWBRIDGE_LIGHTNING_PER_SOURCE` |
 | `/explorer` | 600 | `ARCHON_DRAWBRIDGE_EXPLORER_READ_PER_SOURCE` |
 
-Each has a `_GLOBAL` setting beside it for the total, and the [Drawbridge reference](../services/drawbridge/README.md#211-rate-limiting-on-the-public-routes) lists the rest. A request over a limit gets `429` with `Retry-After`.
+Each has a `_GLOBAL` setting beside it for the total, and the [Drawbridge reference](../../../services/drawbridge/README.md#211-rate-limiting-on-the-public-routes) lists the rest. A request over a limit gets `429` with `Retry-After`.
 
 The Gatekeeper's API under `/api/v1` has no limit of its own while L402 is off. With L402 on, a request with a macaroon is limited per macaroon, and a challenge or a Cashu payment per address, to `ARCHON_DRAWBRIDGE_RATE_LIMIT_MAX` requests (100) in `ARCHON_DRAWBRIDGE_RATE_LIMIT_WINDOW` seconds (60). A node open to the public with L402 off relies on its reverse proxy to limit that API.
 
@@ -90,7 +90,7 @@ COMPOSE_PROFILES=hyperswarm,drawbridge,herald
 ARCHON_HERALD_TOR_PROXY=
 ```
 
-To try a node first, the minimal stack (`docker/compose/minimal.yml`, with `minimal-sample.env`) runs the core services with the Hyperswarm mediator and a CLI container. The deployment guide's [Trying It Out](../deployment.md#trying-it-out-the-minimal-stack) starts it.
+To try a node first, the minimal stack (`docker/compose/minimal.yml`, with `minimal-sample.env`) runs the core services with the Hyperswarm mediator and a CLI container. The deployment guide's [Trying It Out](../../../deployment.md#trying-it-out-the-minimal-stack) starts it.
 
 node-runner (`./setup-node`) is a web app for running the full stack: it edits `.env`, shows what each change starts, recreates or stops before it runs, and installs updates. It holds the Docker socket, so it listens on loopback only.
 
@@ -117,14 +117,14 @@ What a node cannot get back from anywhere else:
 - **The Tor hidden service keys,** `data/tor-drawbridge/`: without them the node gets a new onion address, and every DID document that names the old one points nowhere.
 - **DIDs on `local`,** which only this node has.
 
-The rest can be rebuilt. The Gatekeeper's database comes back from peers for `hyperswarm` and from the chains for anchored DIDs; [Recovery](../recovery.md) describes the procedure, which needs a node identity the wallet has never used, because the Keymaster service waits until the node's identity resolves. Backing up the rest of `./data/` too is worthwhile, since restoring the Gatekeeper's data is faster than a resync.
+The rest can be rebuilt. The Gatekeeper's database comes back from peers for `hyperswarm` and from the chains for anchored DIDs; [Recovery](../../../recovery.md) describes the procedure, which needs a node identity the wallet has never used, because the Keymaster service waits until the node's identity resolves. Backing up the rest of `./data/` too is worthwhile, since restoring the Gatekeeper's data is faster than a resync.
 
 Two of these must never be restored from an older copy over a node that has run since, as a shortcut or to undo an upgrade:
 
 - **Lightning's database,** `data/cln-mainnet/bitcoin/lightningd.sqlite3`. Each channel payment revokes the channel's previous state. A node restored from an older database can broadcast a revoked state, and the peer can then claim the whole channel. Core Lightning's [backup guide](https://docs.corelightning.org/docs/backup) discourages snapshots of the database for this reason.
 - **The mint's database,** `data/cashu-mint/cdk-mintd.sqlite`. It records which ecash has been spent. An older copy lacks the spends made since, so the mint would redeem that ecash again, paying out from the node's Lightning funds.
 
-Copy either one only while its service is stopped (`docker compose stop cln-mainnet-node`, `docker compose stop cashu-mint`), because a copy taken while it writes can be corrupt; for the Lightning database, check the copy with `echo 'PRAGMA integrity_check;' | sqlite3 <copy>`, which prints `ok`. A copy is a record of that moment, safe to restore only to a node that has done nothing since. For Lightning, also keep `data/cln-mainnet/bitcoin/bitcoin/hsm_secret`, which holds the on-chain funds and does not change, and `data/cln-mainnet/bitcoin/bitcoin/emergency.recover`, which changes whenever a channel is opened. If the database is lost and only an older copy remains, do not start the node with that copy: start it with `hsm_secret` and `emergency.recover` alone and run `lightning-cli emergencyrecover`, which asks each peer to close its channel. The node's container refuses to start with an `hsm_secret` and no database, so that it never starts empty by accident; for a recovery, create an empty database file first, as the deployment guide shows. Core Lightning's [recovery guide](https://docs.corelightning.org/docs/recovery) calls this a last resort, since it depends on the peers. The [deployment guide](../deployment.md) has the details.
+Copy either one only while its service is stopped (`docker compose stop cln-mainnet-node`, `docker compose stop cashu-mint`), because a copy taken while it writes can be corrupt; for the Lightning database, check the copy with `echo 'PRAGMA integrity_check;' | sqlite3 <copy>`, which prints `ok`. A copy is a record of that moment, safe to restore only to a node that has done nothing since. For Lightning, also keep `data/cln-mainnet/bitcoin/bitcoin/hsm_secret`, which holds the on-chain funds and does not change, and `data/cln-mainnet/bitcoin/bitcoin/emergency.recover`, which changes whenever a channel is opened. If the database is lost and only an older copy remains, do not start the node with that copy: start it with `hsm_secret` and `emergency.recover` alone and run `lightning-cli emergencyrecover`, which asks each peer to close its channel. The node's container refuses to start with an `hsm_secret` and no database, so that it never starts empty by accident; for a recovery, create an empty database file first, as the deployment guide shows. Core Lightning's [recovery guide](https://docs.corelightning.org/docs/recovery) calls this a last resort, since it depends on the peers. The [deployment guide](../../../deployment.md) has the details.
 
 ## Monitoring
 

@@ -1,6 +1,6 @@
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
-import { fund, startApi } from '../13-paid-api/paid-api.js';
+import type { Book } from '../../../../../lib/book.js';
+import { fund, startApi } from '../paid-api/paid-api.js';
 
 // An AI agent that pays for an API in ecash from a wallet of its own, within
 // a budget its owner set. The owner states in a credential that it stands

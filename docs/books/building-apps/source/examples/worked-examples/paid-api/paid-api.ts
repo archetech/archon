@@ -4,7 +4,7 @@ import express from 'express';
 import { PaymentRequest, getTokenMetadata } from '@cashu/cashu-ts';
 import type Keymaster from '@didcid/keymaster';
 import type { Challenge } from '@didcid/clients/keymaster-types';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // An API that charges for each call in ecash from its node's mint:
 //

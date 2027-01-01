@@ -6,7 +6,7 @@
 
 **It needs** chapter 3, and a Keymaster with an identity of the app's own. The last example needs a node running Herald; the others are given a Keymaster.
 
-**Examples:** `challenge.ts` and `web-login.ts`, run in-process, and `herald-oidc.ts`, run against a node, all in `examples/05-sign-in/`. `challenge.py` is `challenge.ts` in Python, run against a node.
+**Examples:** `challenge.ts` and `web-login.ts`, run in-process, and `herald-oidc.ts`, run against a node, all in `examples/sign-in/`. `challenge.py` is `challenge.ts` in Python, run against a node.
 
 ## Challenge and response
 
@@ -21,7 +21,7 @@ An app proves who a user is by asking their wallet. It never stores a password, 
 `verifyResponse` does not know which browser or session the challenge was given to, and anyone who sees a challenge can answer it. The app has to check that the challenge in the answer is one it gave to the browser that is signing in. The next section shows how.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function challenge({ keymaster, newKeymaster, log }: Book) {
     // The app has an identity of its own, in its own wallet.
@@ -59,7 +59,7 @@ export default async function challenge({ keymaster, newKeymaster, log }: Book) 
 }
 ```
 
-*`05-sign-in/challenge.ts`*
+*`sign-in/challenge.ts`*
 
 Output:
 
@@ -120,7 +120,7 @@ async def challenge(book: Book) -> None:
 run(challenge)
 ```
 
-*`05-sign-in/challenge.py`*
+*`sign-in/challenge.py`*
 
 Output:
 
@@ -152,7 +152,7 @@ The example below is a whole app in three routes: `GET /challenge` gives the bro
 import express from 'express';
 import { randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // A web app that signs users in with their wallets, in three routes:
 //
@@ -308,7 +308,7 @@ export default async function webLogin({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`05-sign-in/web-login.ts`*
+*`sign-in/web-login.ts`*
 
 Output:
 
@@ -355,7 +355,7 @@ Discovery is at `/names/oauth/.well-known/openid-configuration`.
 
 ```ts
 import { createHash, randomBytes, webcrypto } from 'node:crypto';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // An app that already speaks OpenID Connect signs a user in through the
 // node's Herald, which handles the challenge and the wallet's answer and gives
@@ -455,7 +455,7 @@ export default async function heraldOidc({ keymaster, log, stack }: Book) {
 }
 ```
 
-*`05-sign-in/herald-oidc.ts`*
+*`sign-in/herald-oidc.ts`*
 
 Output:
 

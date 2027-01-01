@@ -1,0 +1,19 @@
+{
+    "title": "Building apps on Archon",
+    "chapters": [
+        "decentralized-apps",
+        "setup",
+        "identity",
+        "pointers",
+        "sign-in",
+        "credentials",
+        "shared-data",
+        "messaging",
+        "payments",
+        "publishing",
+        "agents",
+        "production",
+        "worked-examples",
+        "security"
+    ]
+}

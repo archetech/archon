@@ -8,29 +8,29 @@ This book walks a developer from an empty project to a working app on Archon. Ea
 
 ## Chapters
 
-- [1. What a decentralized app is on Archon](01-decentralized-apps.md): DIDs as accounts the user owns, nodes and registries, agents and assets, and what an app keeps.
-- [2. Setup](02-setup.md): choosing a node and a Keymaster, wallet storage and the packages.
-- [3. Identity](03-identity.md): creating and resolving identities, names in a wallet, public data, keys, backups and repair.
-- [4. Data](04-pointers.md): a DID as a pointer to data that only its controller can change, and storing, reading, streaming and downloading content by CID.
-- [5. Sign-in](05-sign-in.md): challenges and responses, getting a challenge to a wallet, Herald and sessions.
-- [6. Credentials](06-credentials.md): schemas, issuing, holding, asking for, revoking and verifying credentials.
-- [7. Shared data](07-shared-data.md): groups, vaults, encryption for one DID, polls, files and images.
-- [8. Messaging](08-messaging.md): dmail and DIDComm, and when to use each.
-- [9. Payments](09-payments.md): Lightning, L402 and Cashu.
-- [10. Publishing](10-publishing.md): Memeplex objects, grants, kinds and reading them back.
-- [11. Agents](11-agents.md): an AI agent's own identity, the MCP server and what an agent should not do.
-- [12. Running it in production](12-production.md): nodes, Drawbridge, Compose profiles, backups, monitoring and upgrades.
-- [13. Worked examples](13-worked-examples.md): a credential-gated community, a paid API and a publishing site.
-- [14. Security](14-security.md): what anyone can do on a node, and what an app must get right.
+- [1. What a decentralized app is on Archon](decentralized-apps.md): DIDs as accounts the user owns, nodes and registries, agents and assets, and what an app keeps.
+- [2. Setup](setup.md): choosing a node and a Keymaster, wallet storage and the packages.
+- [3. Identity](identity.md): creating and resolving identities, names in a wallet, public data, keys, backups and repair.
+- [4. Data](pointers.md): a DID as a pointer to data that only its controller can change, and storing, reading, streaming and downloading content by CID.
+- [5. Sign-in](sign-in.md): challenges and responses, getting a challenge to a wallet, Herald and sessions.
+- [6. Credentials](credentials.md): schemas, issuing, holding, asking for, revoking and verifying credentials.
+- [7. Shared data](shared-data.md): groups, vaults, encryption for one DID, polls, files and images.
+- [8. Messaging](messaging.md): dmail and DIDComm, and when to use each.
+- [9. Payments](payments.md): Lightning, L402 and Cashu.
+- [10. Publishing](publishing.md): Memeplex objects, grants, kinds and reading them back.
+- [11. Agents](agents.md): an AI agent's own identity, the MCP server and what an agent should not do.
+- [12. Running it in production](production.md): nodes, Drawbridge, Compose profiles, backups, monitoring and upgrades.
+- [13. Worked examples](worked-examples.md): a credential-gated community, a paid API and a publishing site.
+- [14. Security](security.md): what anyone can do on a node, and what an app must get right.
 
 ## Reading the examples
 
-An example is a TypeScript module whose default export is an async function. The function is given a Keymaster with a new, empty wallet, a way to make another one on the same node (a second user, or a second device), the node itself, and a `log` function; `examples/book.ts` describes them. A Python example is a script that prints what it shows. Most pass an async function to `run` from `examples/book.py`, which calls it with the same things in snake case, its Keymasters connected to the node at `ARCHON_GATEKEEPER_URL`; `02-setup/service.py` reads its settings itself. The Python examples run against the test stack, except those that anchor on `BTC:mainnet`, listed in `tests/book/chain.json`, which run in the same suite against the book's test node (`tests/book/chain-node.ts`): the in-process node of the TypeScript examples served over HTTP, with a Memeplex indexer at `/memeplex` and `POST /book/anchor` in place of a chain mediator, which `anchor` in `book.py` calls. Under each example is the output it printed when the book was built, with DIDs, content identifiers, times and keys replaced by numbered placeholders such as `did:cid:…1`.
+An example is a TypeScript module whose default export is an async function. The function is given a Keymaster with a new, empty wallet, a way to make another one on the same node (a second user, or a second device), the node itself, and a `log` function; `book.ts` in `docs/books/lib`, which every book's examples share, describes them. A Python example is a script that prints what it shows. Most pass an async function to `run` from `docs/books/lib/book.py`, which calls it with the same things in snake case, its Keymasters connected to the node at `ARCHON_GATEKEEPER_URL`; `setup/service.py` reads its settings itself. The Python examples run against the test stack, except those that anchor on `BTC:mainnet`, listed in `tests/books/building-apps/chain.json`, which run in the same suite against the book's test node (`tests/books/chain-node.ts`): the in-process node of the TypeScript examples served over HTTP, with a Memeplex indexer at `/memeplex` and `POST /book/anchor` in place of a chain mediator, which `anchor` in `book.py` calls. Under each example is the output it printed when the book was built, with DIDs, content identifiers, times and keys replaced by numbered placeholders such as `did:cid:…1`.
 
 To run the examples from a checkout of the repository, after `npm ci` and `npm run build`:
 
-- An example that runs in process, against an in-memory node: `NODE_OPTIONS=--experimental-vm-modules npx jest tests/book/examples.test.ts -t "03-identity/aliases.ts"`, naming the example's file under `examples/`. Without `-t` it runs them all.
-- An example listed in `tests/book/stack.json`, which needs running services. **Do this in a separate clone, on a machine where no node is running:** `generate_test_env.sh` replaces `.env`, `start-node-ci` stops whatever Compose stack the checkout runs, and the test stack replaces the Keymaster service's wallet. Start the test stack with `(cd tests/cli-tests && ./generate_test_env.sh)`, `./start-node-ci cli typescript typescript` and `tests/book/start-stack.sh typescript typescript`, then run `npm run test:book-stack -- -t "09-payments/cashu.ts"`. The Python examples in that list need the two Python packages installed for the interpreter that runs them, `python3` or the one named in `BOOK_PYTHON`: `python3 -m pip install ./python/keymaster ./python/keymaster_sdk`, as CI does. The stack uses Docker and this machine's ports, as CI runs it.
+- An example that runs in process, against an in-memory node: `NODE_OPTIONS=--experimental-vm-modules npx jest tests/books/examples.test.ts -t "identity/aliases.ts"`, naming the example's file under `source/examples/`. Without `-t` it runs them all.
+- An example listed in `tests/books/building-apps/stack.json`, which needs running services. **Do this in a separate clone, on a machine where no node is running:** `generate_test_env.sh` replaces `.env`, `start-node-ci` stops whatever Compose stack the checkout runs, and the test stack replaces the Keymaster service's wallet. Start the test stack with `(cd tests/cli-tests && ./generate_test_env.sh)`, `./start-node-ci cli typescript typescript` and `tests/books/start-stack.sh typescript typescript`, then run `npm run test:book-stack -- -t "payments/cashu.ts"`. The Python examples in that list need the two Python packages installed for the interpreter that runs them, `python3` or the one named in `BOOK_PYTHON`: `python3 -m pip install ./python/keymaster ./python/keymaster_sdk`, as CI does. The stack uses Docker and this machine's ports, as CI runs it.
 
 ## License
 
@@ -106,7 +106,7 @@ Every app also needs chapter 2, to connect to a node, and chapter 3, to create a
 
 **It needs** chapter 1, and Node.js 22.13 or later, or Python 3.12 or later for the Python examples. `library.ts` and `testing.ts` make their own node in the process; `library.py` needs a running node, and `service.ts` and `service.py` a running node with a Keymaster service.
 
-**Examples:** `library.ts` and `testing.ts`, run in-process, and `library.py`, `service.ts` and `service.py`, run against a node, all in `examples/02-setup/`.
+**Examples:** `library.ts` and `testing.ts`, run in-process, and `library.py`, `service.ts` and `service.py`, run against a node, all in `examples/setup/`.
 
 ## Which node
 
@@ -137,7 +137,7 @@ import path from 'node:path';
 import Keymaster from '@didcid/keymaster';
 import WalletJson from '@didcid/keymaster/wallet/json';
 import CipherNode from '@didcid/cipher/node';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // A Keymaster library in the app's own process, with its wallet in a JSON file.
 export default async function library({ gatekeeper, log }: Book) {
@@ -186,7 +186,7 @@ export default async function library({ gatekeeper, log }: Book) {
 }
 ```
 
-*`02-setup/library.ts`*
+*`setup/library.ts`*
 
 Output:
 
@@ -261,7 +261,7 @@ async def library(book: Book) -> None:
 run(library)
 ```
 
-*`02-setup/library.py`*
+*`setup/library.py`*
 
 Output:
 
@@ -282,7 +282,7 @@ After a restart: [
 
 ```ts
 import KeymasterClient from '@didcid/clients/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // The same through a Keymaster service. The service holds the wallet; the app
 // calls it with the service's admin key, which it reads from its
@@ -318,7 +318,7 @@ export default async function service({ log }: Book) {
 }
 ```
 
-*`02-setup/service.ts`*
+*`setup/service.ts`*
 
 Output:
 
@@ -363,7 +363,7 @@ keymaster.remove_id("Example app")
 print("Current identity put back:", keymaster.get_current_id() == before)
 ```
 
-*`02-setup/service.py`*
+*`setup/service.py`*
 
 Output:
 
@@ -414,7 +414,7 @@ An app's tests do not need a running node, Docker or a chain. A Gatekeeper can r
 
 Each test makes a new node, so tests do not see each other's DIDs, and a second user, or a second device of one user, is another Keymaster on the same node.
 
-One thing a node does needs doing in the test. An update on `hyperswarm`, the default registry, is pending until the node's Hyperswarm mediator has shared it and merged it back, which a running node does within seconds; a test node has no mediator. The example's node merges each update back as soon as it is made, so a test reads its own updates as confirmed, as an app does on a running node a few seconds later. The book's own examples run on such a node (`tests/book/examples.test.ts`).
+One thing a node does needs doing in the test. An update on `hyperswarm`, the default registry, is pending until the node's Hyperswarm mediator has shared it and merged it back, which a running node does within seconds; a test node has no mediator. The example's node merges each update back as soon as it is made, so a test reads its own updates as confirmed, as an app does on a running node a few seconds later. The book's own examples run on such a node (`tests/books/examples.test.ts`).
 
 ```ts
 import assert from 'node:assert/strict';
@@ -425,7 +425,7 @@ import Keymaster from '@didcid/keymaster';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import CipherNode from '@didcid/cipher/node';
 import type { GatekeeperEvent, Operation } from '@didcid/clients/gatekeeper-types';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // The code under test: an app function that gives an identity a display name,
 // and one that reads another identity's name from its DID.
@@ -502,7 +502,7 @@ export default async function testing({ log }: Book) {
 }
 ```
 
-*`02-setup/testing.ts`*
+*`setup/testing.ts`*
 
 Output:
 
@@ -513,7 +513,7 @@ And her change to it: Alice
 
 The example checks its results with `node:assert`, which throws on a failure, so the same checks work inside any test runner: call the function from a test, as the book's own tests call each example's default export.
 
-Anchoring is the other thing a test does itself. A test node has no chain mediator, so nothing on a chain registry is ever anchored unless the test anchors it, by adding a block and importing the operations waiting for the registry as that block's receipts. Memeplex needs this, because it attributes objects only on the mainnets it permits and a grant is valid only there: add `BTC:mainnet` to the node's `registries` and anchor what the test publishes. Chapter 10's examples do so with `anchor` in `examples/10-publishing/node.ts`. Do not add a test registry to make a grant valid elsewhere; the verifier would not accept it.
+Anchoring is the other thing a test does itself. A test node has no chain mediator, so nothing on a chain registry is ever anchored unless the test anchors it, by adding a block and importing the operations waiting for the registry as that block's receipts. Memeplex needs this, because it attributes objects only on the mainnets it permits and a grant is valid only there: add `BTC:mainnet` to the node's `registries` and anchor what the test publishes. Chapter 10's examples do so with `anchor` in `examples/publishing/node.ts`. Do not add a test registry to make a grant valid elsewhere; the verifier would not accept it.
 
 An app that talks to a Keymaster service or a Drawbridge over HTTP is tested against the test stack instead, as the book's stack examples are; the book's README says how to start it.
 
@@ -538,7 +538,7 @@ A Keymaster service runs as either port, the TypeScript one or the Python one, a
 
 **It needs** a Keymaster with a wallet, connected to a node. Chapter 2 explains how to get one; the examples here are given one.
 
-**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts`, `nostr.ts` and `find-and-follow.ts`, all in `examples/03-identity/`. `create-and-resolve.py` is `create-and-resolve.ts` in Python, run against a node.
+**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts`, `nostr.ts` and `find-and-follow.ts`, all in `examples/identity/`. `create-and-resolve.py` is `create-and-resolve.ts` in Python, run against a node.
 
 ## Creating an identity
 
@@ -571,7 +571,7 @@ Every version of the history the node has accepted stays readable. A version tha
 - `confirm: true`: the latest confirmed version.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function createAndResolve({ keymaster, log }: Book) {
     // Without a registry, the identity is created on the Keymaster's default
@@ -602,7 +602,7 @@ export default async function createAndResolve({ keymaster, log }: Book) {
 }
 ```
 
-*`03-identity/create-and-resolve.ts`*
+*`identity/create-and-resolve.ts`*
 
 Output:
 
@@ -692,7 +692,7 @@ async def create_and_resolve(book: Book) -> None:
 run(create_and_resolve)
 ```
 
-*`03-identity/create-and-resolve.py`*
+*`identity/create-and-resolve.py`*
 
 Output:
 
@@ -761,7 +761,7 @@ A name is at most 32 characters by default, contains no slash and no unprintable
 A wallet can hold several identities, for example one for personal use and one for work. Each is created with `createId`, and the newest is the current one. `listIds()` lists them by name, `getCurrentId()` returns the current one, and `setCurrentId(name)` changes it. The current identity is the one that signs and acts when a method is not told which identity to use. A Keymaster service has one wallet, so every caller of the service shares its current identity; chapter 2 comes back to this.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function aliases({ keymaster, newKeymaster, log }: Book) {
     // Bob is another user, with a wallet of his own.
@@ -801,7 +801,7 @@ export default async function aliases({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`03-identity/aliases.ts`*
+*`identity/aliases.ts`*
 
 Output:
 
@@ -832,7 +832,7 @@ The phrase recovers the keys but not the rest of the wallet: which identities it
 A backup reflects the wallet when it was made. Make a new one after creating an identity or adding names the user would want back.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function backupAndRecover({ keymaster, newKeymaster, log }: Book) {
     await keymaster.createId('Alice');
@@ -865,7 +865,7 @@ export default async function backupAndRecover({ keymaster, newKeymaster, log }:
 }
 ```
 
-*`03-identity/backup-and-recover.ts`*
+*`identity/backup-and-recover.ts`*
 
 Output:
 
@@ -885,7 +885,7 @@ Recovered Alice
 A DID document can end up in a state where the wallet cannot sign for it, for example when a document edited by hand no longer lists its signing key under `capabilityInvocation`. `checkDID(did)` reports such problems as `issues`, says whether the wallet can fix them (`canRepair`) and, if it can, the change it would make (`changes`). `repairDID(did)` makes that change. A healthy identity has no issues. For the wallet as a whole, `checkWallet()` counts the DIDs it holds that no longer resolve or were deleted, and `fixWallet()` removes the deleted ones.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function repair({ keymaster, log }: Book) {
     const did = await keymaster.createId('Alice');
@@ -903,7 +903,7 @@ export default async function repair({ keymaster, log }: Book) {
 }
 ```
 
-*`03-identity/repair.ts`*
+*`identity/repair.ts`*
 
 Output:
 
@@ -935,7 +935,7 @@ The published key is a claim like any other public data (chapter 14): it says wh
 
 ```ts
 import CipherNode from '@didcid/cipher/node';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Two identities get Nostr keys, publish them on their DIDs, sign an event
 // and exchange a NIP-44 message.
@@ -978,7 +978,7 @@ export default async function nostr({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`03-identity/nostr.ts`*
+*`identity/nostr.ts`*
 
 Output:
 
@@ -1019,7 +1019,7 @@ Sequences and epochs belong to one node and one build of its histories. Never co
 A DID that changed can stop matching, and a DID the app has not seen can start to. The feed lists every DID that changed, so the app tests each against its own rule, as the example does, rather than asking `queryDocs` again for each page.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function findAndFollow({ keymaster, gatekeeper, log }: Book) {
     const alice = await keymaster.createId('Alice');
@@ -1104,7 +1104,7 @@ function zip<A, B>(as: A[], bs: B[]): [A, B][] {
 }
 ```
 
-*`03-identity/find-and-follow.ts`*
+*`identity/find-and-follow.ts`*
 
 Output:
 
@@ -1152,7 +1152,7 @@ Version 2 of did:cid:…1 : {
 
 **It needs** chapter 3: creating an identity and resolving a DID. The examples are given a Keymaster with a new wallet, and the node.
 
-**Examples:** `pointer.ts`, `content.ts` and `files.ts`, all in `examples/04-pointers/`, run in-process. `pointer.py` is `pointer.ts` in Python, run against a node.
+**Examples:** `pointer.ts`, `content.ts` and `files.ts`, all in `examples/pointers/`, run in-process. `pointer.py` is `pointer.ts` in Python, run against a node.
 
 ## A DID as a pointer
 
@@ -1168,7 +1168,7 @@ An identity is one kind of DID. An *asset* is the other: a DID with no keys of i
 `transferAsset(did, identity)` gives the asset to another controller, who signs its updates from then on. `revokeDID(did)` deletes it: it resolves as deactivated and takes no more updates. An asset created with `validUntil` is removed by the node's garbage collection after that time, which suits data that should not outlive its use, such as a challenge.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // A publisher keeps one DID that names its app's latest release. The DID
 // never changes; each release is a new version of it, signed by the
@@ -1224,7 +1224,7 @@ export default async function pointer({ keymaster, newKeymaster, gatekeeper, log
 }
 ```
 
-*`04-pointers/pointer.ts`*
+*`pointers/pointer.ts`*
 
 Output:
 
@@ -1304,7 +1304,7 @@ async def pointer(book: Book) -> None:
 run(pointer)
 ```
 
-*`04-pointers/pointer.py`*
+*`pointers/pointer.py`*
 
 Output:
 
@@ -1349,7 +1349,7 @@ The node that stores content pins it, so its IPFS keeps it. Another node can rea
 Content on IPFS is as public as data on a DID: anyone who has the CID reads it. Encrypt it first if it is private (chapter 7).
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Content stored on the node's IPFS is named by its CID, which is derived
 // from the bytes: the same bytes always have the same CID, and a CID always
@@ -1389,7 +1389,7 @@ export default async function content({ keymaster, newKeymaster, gatekeeper, log
 }
 ```
 
-*`04-pointers/content.ts`*
+*`pointers/content.ts`*
 
 Output:
 
@@ -1421,9 +1421,9 @@ import { Readable } from 'node:stream';
 import GatekeeperClient from '@didcid/clients/gatekeeper';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
 import type Gatekeeper from '@didcid/gatekeeper';
-import { createGatekeeperApp } from '../../../../services/gatekeeper/server/src/gatekeeper-api.ts';
-import config from '../../../../services/gatekeeper/server/src/config.js';
-import type { Book } from '../book.js';
+import { createGatekeeperApp } from '../../../../../../services/gatekeeper/server/src/gatekeeper-api.ts';
+import config from '../../../../../../services/gatekeeper/server/src/config.js';
+import type { Book } from '../../../../lib/book.js';
 
 // A file asset is a DID that names a file stored by CID, with its name, type
 // and size. The file is uploaded as a stream, and read back whole or a byte
@@ -1495,7 +1495,7 @@ async function serve(gatekeeper: GatekeeperInterface): Promise<{ url: string, cl
 }
 ```
 
-*`04-pointers/files.ts`*
+*`pointers/files.ts`*
 
 Output:
 
@@ -1517,7 +1517,7 @@ Download: 200 application/octet-stream save as readings.csv 6790 bytes
 
 **It needs** chapter 3, and a Keymaster with an identity of the app's own. The last example needs a node running Herald; the others are given a Keymaster.
 
-**Examples:** `challenge.ts` and `web-login.ts`, run in-process, and `herald-oidc.ts`, run against a node, all in `examples/05-sign-in/`. `challenge.py` is `challenge.ts` in Python, run against a node.
+**Examples:** `challenge.ts` and `web-login.ts`, run in-process, and `herald-oidc.ts`, run against a node, all in `examples/sign-in/`. `challenge.py` is `challenge.ts` in Python, run against a node.
 
 ## Challenge and response
 
@@ -1532,7 +1532,7 @@ An app proves who a user is by asking their wallet. It never stores a password, 
 `verifyResponse` does not know which browser or session the challenge was given to, and anyone who sees a challenge can answer it. The app has to check that the challenge in the answer is one it gave to the browser that is signing in. The next section shows how.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function challenge({ keymaster, newKeymaster, log }: Book) {
     // The app has an identity of its own, in its own wallet.
@@ -1570,7 +1570,7 @@ export default async function challenge({ keymaster, newKeymaster, log }: Book) 
 }
 ```
 
-*`05-sign-in/challenge.ts`*
+*`sign-in/challenge.ts`*
 
 Output:
 
@@ -1631,7 +1631,7 @@ async def challenge(book: Book) -> None:
 run(challenge)
 ```
 
-*`05-sign-in/challenge.py`*
+*`sign-in/challenge.py`*
 
 Output:
 
@@ -1663,7 +1663,7 @@ The example below is a whole app in three routes: `GET /challenge` gives the bro
 import express from 'express';
 import { randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // A web app that signs users in with their wallets, in three routes:
 //
@@ -1819,7 +1819,7 @@ export default async function webLogin({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`05-sign-in/web-login.ts`*
+*`sign-in/web-login.ts`*
 
 Output:
 
@@ -1866,7 +1866,7 @@ Discovery is at `/names/oauth/.well-known/openid-configuration`.
 
 ```ts
 import { createHash, randomBytes, webcrypto } from 'node:crypto';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // An app that already speaks OpenID Connect signs a user in through the
 // node's Herald, which handles the challenge and the wallet's answer and gives
@@ -1966,7 +1966,7 @@ export default async function heraldOidc({ keymaster, log, stack }: Book) {
 }
 ```
 
-*`05-sign-in/herald-oidc.ts`*
+*`sign-in/herald-oidc.ts`*
 
 Output:
 
@@ -2001,7 +2001,7 @@ To sign the user in again, the app asks for a new answer to a new challenge. To 
 
 **It needs** chapters 3 and 5: a credential is presented by answering a challenge. The examples are given Keymasters on one node, one for each party.
 
-**Examples:** `issue-and-verify.ts`, `revoke.ts`, `past-time.ts` and `schema-versions.ts`, all run in-process, in `examples/06-credentials/`. `issue-and-verify.py` is `issue-and-verify.ts` in Python, run against a node.
+**Examples:** `issue-and-verify.ts`, `revoke.ts`, `past-time.ts` and `schema-versions.ts`, all run in-process, in `examples/credentials/`. `issue-and-verify.py` is `issue-and-verify.ts` in Python, run against a node.
 
 ## Three parties
 
@@ -2028,7 +2028,7 @@ The holder's wallet takes the credential with `acceptCredential(did)`, which ref
 A holder can also list a credential on their own DID with `publishCredential(did)`, so that anyone resolving the DID sees it. Without `{ reveal: true }` the claims are left out, but the rest of the credential, including its issuer and schema, is public. That entry keeps the original proof, which was made over the claims, so it no longer verifies: it is a public listing of the subject, issuer and schema, not a credential anyone can check. A verifier who needs proof asks for the credential with a challenge. `unpublishCredential(did)` takes it off again.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // An issuer, a holder and a verifier, each with a wallet of their own.
 export default async function issueAndVerify({ keymaster, newKeymaster, log }: Book) {
@@ -2095,7 +2095,7 @@ export default async function issueAndVerify({ keymaster, newKeymaster, log }: B
 }
 ```
 
-*`06-credentials/issue-and-verify.ts`*
+*`credentials/issue-and-verify.ts`*
 
 Output:
 
@@ -2193,7 +2193,7 @@ async def issue_and_verify(book: Book) -> None:
 run(issue_and_verify)
 ```
 
-*`06-credentials/issue-and-verify.py`*
+*`credentials/issue-and-verify.py`*
 
 Output:
 
@@ -2242,7 +2242,7 @@ The issuer changes a credential with `updateCredential(did, credential)`, which 
 `revokeCredential(did)` deletes the credential's DID. Nobody can read it after that, and a presentation of it no longer verifies. On a chain registry the deletion takes effect once it is anchored, and until then `listRevocations()` lists it as pending.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function revoke({ keymaster, newKeymaster, log }: Book) {
     const issuer = keymaster;
@@ -2292,7 +2292,7 @@ export default async function revoke({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`06-credentials/revoke.ts`*
+*`credentials/revoke.ts`*
 
 Output:
 
@@ -2310,7 +2310,7 @@ Waiting to be anchored: []
 `verifyResponse(response, { versionTime })` resolves the response, the challenge and each credential as they were at that time. An issuer's signature is checked, as always, against the key the issuer had when it signed. A verifier that recorded when it checked a presentation can check it again later and get the same answer, even if the credential has since been revoked. A credential that was valid then is reported as valid then; whether that is what the app wants to know is the app's decision.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 20));
 
@@ -2352,7 +2352,7 @@ export default async function pastTime({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`06-credentials/past-time.ts`*
+*`credentials/past-time.ts`*
 
 Output:
 
@@ -2373,7 +2373,7 @@ A credential names its schema by DID, in `credentialSchema.id`, and a request ma
 The same holds for any JSON an app stores, in public data, assets or vault items: whatever reads it later may find versions written by an older app. Put a version number in each stored document, as Memeplex's feed and collection documents start with `"feed": 1` and `"collection": 1` (chapter 10), and have the reader handle every version it can still find, or rewrite old documents when it next writes them.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // An issuer changes the kind of credential it issues: first by adding a field
 // to its schema, then by moving to a new schema.
@@ -2435,7 +2435,7 @@ export default async function schemaVersions({ keymaster, newKeymaster, log }: B
 }
 ```
 
-*`06-credentials/schema-versions.ts`*
+*`credentials/schema-versions.ts`*
 
 Output:
 
@@ -2466,7 +2466,7 @@ A credential can also be sent as a DIDComm message: `sendCredentialDidComm(did, 
 
 **It needs** chapter 3. The examples are given Keymasters on one node, one for each party.
 
-**Examples:** `members-only.ts`, `poll.ts` and `file.ts`, all run in-process, in `examples/07-shared-data/`. `members-only.py` is `members-only.ts` in Python, run against a node.
+**Examples:** `members-only.ts`, `poll.ts` and `file.ts`, all run in-process, in `examples/shared-data/`. `members-only.py` is `members-only.ts` in Python, run against a node.
 
 ## What is public
 
@@ -2489,7 +2489,7 @@ What the node, and anyone reading the vault's DID, can see: the vault's public k
 `removeVaultMember` takes the member off the member list and takes their copy of the key out of the vault's current version. It does not change the vault's key, and earlier versions of the vault still hold the copy, so a former member who reads an earlier version can still decrypt items added afterwards. `rotateVaultKey(vault)` closes that: it gives the vault a new key pair, encrypts every item, the item list and the member list again to the new public key, stores each item's ciphertext again, and gives a copy of the new private key to the owner and each current member, all in one new version of the vault. A former member can then read what the vault held up to the rotation, and nothing added after it. A rotation stores every item again, so an app that removes several members at once rotates once, after the last removal. The wallets rotate after each Remove, and `removePollVoter` rotates the poll's key itself.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // A club keeps a list of its members in a group and shares a vault with them.
 export default async function membersOnly({ keymaster, newKeymaster, log }: Book) {
@@ -2556,7 +2556,7 @@ export default async function membersOnly({ keymaster, newKeymaster, log }: Book
 }
 ```
 
-*`07-shared-data/members-only.ts`*
+*`shared-data/members-only.ts`*
 
 Output:
 
@@ -2661,7 +2661,7 @@ async def members_only(book: Book) -> None:
 run(members_only)
 ```
 
-*`07-shared-data/members-only.py`*
+*`shared-data/members-only.py`*
 
 Output:
 
@@ -2713,7 +2713,7 @@ Who sees what:
 - anyone else sees that the voters created encrypted ballots, and nothing of what they say.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // A poll with three voters. The poll is a vault whose members are its voters.
 export default async function poll({ keymaster, newKeymaster, log }: Book) {
@@ -2773,7 +2773,7 @@ export default async function poll({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`07-shared-data/poll.ts`*
+*`shared-data/poll.ts`*
 
 Output:
 
@@ -2813,7 +2813,7 @@ Chapter 4 covers files stored by CID: file assets (`createFile`, `createFileStre
 The bytes are stored as they are, not encrypted: anyone with the CID can read them. Encrypt private data before storing it, or keep it in a vault. A Keymaster service accepts a binary upload, such as an image, up to `ARCHON_KEYMASTER_UPLOAD_LIMIT`, 10 MB unless its operator sets it.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function file({ keymaster, log }: Book) {
     await keymaster.createId('Alice');
@@ -2844,7 +2844,7 @@ export default async function file({ keymaster, log }: Book) {
 }
 ```
 
-*`07-shared-data/file.ts`*
+*`shared-data/file.ts`*
 
 Output:
 
@@ -2868,7 +2868,7 @@ Bob decrypts: The gate code is 4321.
 
 **It needs** chapters 3 and 7: a dmail is a vault. The DIDComm example needs a node that runs the DIDComm relay behind its Drawbridge.
 
-**Examples:** `dmail.ts`, run in-process, and `didcomm.ts`, run against a node, in `examples/08-messaging/`. `dmail.py` is `dmail.ts` in Python, run against a node.
+**Examples:** `dmail.ts`, run in-process, and `didcomm.ts`, run against a node, in `examples/messaging/`. `dmail.py` is `dmail.ts` in Python, run against a node.
 
 ## Dmail
 
@@ -2895,7 +2895,7 @@ A notice reaches the recipient only if the recipient's node has it. A notice on 
 - What is public: the dmail's DID and its controller, which is the sender; when each version was made; how many identities hold the key; the notice, which names the recipients and the dmail. So anyone who can read the node can see who wrote to whom, and when.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Alice sends Bob a dmail, Bob finds it through his notices, reads it and
 // replies.
@@ -2958,7 +2958,7 @@ export default async function dmail({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`08-messaging/dmail.ts`*
+*`messaging/dmail.ts`*
 
 Output:
 
@@ -3060,7 +3060,7 @@ async def dmail(book: Book) -> None:
 run(dmail)
 ```
 
-*`08-messaging/dmail.py`*
+*`messaging/dmail.py`*
 
 Output:
 
@@ -3117,7 +3117,7 @@ A node's DIDComm relay keeps a mailbox for each DID. Anyone can deposit an envel
 What the relay sees: the key each envelope is for, its size and when it arrived; an authcrypt envelope also names the sender's key in its header. It cannot read the message.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Alice sends Bob a DIDComm message through the node's relay, and Bob fetches
 // it from his mailbox there.
@@ -3175,7 +3175,7 @@ export default async function didcomm({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`08-messaging/didcomm.ts`*
+*`messaging/didcomm.ts`*
 
 Output:
 
@@ -3216,7 +3216,7 @@ An identity can receive through a mediator instead of its own node: it publishes
 
 **It needs** chapter 3, and chapter 8 for payments to a DID. Every example needs a node with Drawbridge: Lightning needs the node's Lightning service, and Cashu its mint, or another mint.
 
-**Examples:** `cashu.ts` and `cashu-to-did.ts`, run against a node, and `lightning.ts` and `l402.ts`, which run against regtest Lightning in `tests/cashu-regtest` rather than in the book's tests, in `examples/09-payments/`. `cashu.py` is `cashu.ts` in Python, run against a node.
+**Examples:** `cashu.ts` and `cashu-to-did.ts`, run against a node, and `lightning.ts` and `l402.ts`, which run against regtest Lightning in `tests/cashu-regtest` rather than in the book's tests, in `examples/payments/`. `cashu.py` is `cashu.ts` in Python, run against a node.
 
 ## Lightning
 
@@ -3234,7 +3234,7 @@ A node's Drawbridge can offer Lightning wallets, kept by the node's Lightning se
 A name registered with Herald (chapter 5) is a Lightning address: Herald answers LUD-06 requests for `name@domain` with invoices from the Lightning service the name's DID publishes. It also takes Nostr zaps (NIP-57) to the name when the name's DID publishes a Nostr key (chapter 3), its Lightning wallet is on the node, and the node runs the Lightning mediator with an invoice key for Herald. Herald then asks the mediator for an invoice that commits to the sender's zap request, and once it is paid signs the zap receipt with a key of its own and sends it to the relays the request names. Herald watches a zap for payment only until its invoice expires or for 10 minutes, whichever comes first, and keeps the zaps it watches in memory only. A zap paid after that, or after Herald restarts, reaches the wallet but gets no receipt.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Bob invoices Alice, Alice checks the invoice and pays it, and Bob publishes
 // his Lightning endpoint so that anyone can zap his DID.
@@ -3302,7 +3302,7 @@ async function aliceAgrees(amount: number) {
 }
 ```
 
-*`09-payments/lightning.ts`*
+*`payments/lightning.ts`*
 
 This example is not run by the book's tests: the test stack runs no Lightning node. `tests/cashu-regtest/run.sh`, which is not part of CI, runs it against regtest Lightning instead.
 
@@ -3318,7 +3318,7 @@ The `402` answer names the price, `amountSat`, and the ways it can be paid, `acc
 The Keymaster's Gatekeeper client does not pay a `402` itself. An app that pays a node does it around its own requests, as below, and stops at a budget. An `X-DID` header only labels the payment in the node's records; it authenticates nothing.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Lightning payments not settled yet, by payment hash, with the macaroon each
 // one pays for. A real app keeps these where they survive a restart.
@@ -3448,7 +3448,7 @@ export default async function l402({ keymaster, stack, log }: Book) {
 }
 ```
 
-*`09-payments/l402.ts`*
+*`payments/l402.ts`*
 
 This example is not run by the book's tests: the test stack's Drawbridge does not charge for its API. `tests/cashu-regtest/run.sh`, which is not part of CI, runs it against a regtest node whose Drawbridge does, paying once by Lightning and once with Cashu.
 
@@ -3485,7 +3485,7 @@ A NUT-18 payment request (`creqA…`, or `creqB…`) names an amount and the min
 ```ts
 import { PaymentRequest } from '@cashu/cashu-ts';
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Alice buys ecash from her node's mint, gives some to Bob, pays Bob's
 // payment request, and recovers her ecash from her recovery phrase.
@@ -3571,7 +3571,7 @@ async function aliceAgrees(amount: number) {
 }
 ```
 
-*`09-payments/cashu.ts`*
+*`payments/cashu.ts`*
 
 Output:
 
@@ -3710,7 +3710,7 @@ async def alice_agrees(amount: int) -> bool:
 run(cashu)
 ```
 
-*`09-payments/cashu.py`*
+*`payments/cashu.py`*
 
 Output:
 
@@ -3756,7 +3756,7 @@ The recipient's `listCashuMessages()` lists the payments in the mailbox, with th
 
 ```ts
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Alice pays Bob by his DID: ecash locked to Bob's key, delivered to his
 // DIDComm mailbox.
@@ -3820,7 +3820,7 @@ async function fund(wallet: Keymaster, amount: number) {
 }
 ```
 
-*`09-payments/cashu-to-did.ts`*
+*`payments/cashu-to-did.ts`*
 
 Output:
 
@@ -3852,7 +3852,7 @@ Alice: {
 
 **It needs** chapter 3, and chapter 7 for content stored on the node. Publishing for real needs a node that anchors on one of the chains Memeplex permits, and reading needs a node that runs the Memeplex indexer behind its Drawbridge.
 
-**Examples:** `own-post.ts`, `client-grant.ts` and `status.ts`, all run in-process, in `examples/10-publishing/`. `own-post.py` is `own-post.ts` in Python, run against a node.
+**Examples:** `own-post.ts`, `client-grant.ts` and `status.ts`, all run in-process, in `examples/publishing/`. `own-post.py` is `own-post.ts` in Python, run against a node.
 
 ## The model
 
@@ -3876,7 +3876,7 @@ An object counts only once a block on its registry anchors it, and only on these
 
 Anything published on another registry, a testnet, `local`, `hyperswarm` or `pin`, is never attributed. The reason is that attribution compares positions on one chain: an object under a grant counts only where its block comes after the grant's creation and before the grant ended, and a publisher can backdate the time it signs but cannot put an operation in an earlier block. Until its block is found, an object is pending: the node shares it at once, but a reader that follows the rules does not show it as the author's. Do not take `didDocumentMetadata.confirmed` as a sign that an object counts: it is `true` for every creation from the start, anchored or not.
 
-The examples run on a node in their own process, which has no chain. Each one anchors what it publishes itself with `anchor` from [`node.ts`](../../book/examples/10-publishing/node.ts), which puts the operations waiting for `BTC:mainnet` in a new block, as the node's chain mediator does when it finds its batch. On a real node, the mediator does this, and an operation waits for the next batch that the mediator anchors.
+The examples run on a node in their own process, which has no chain. Each one anchors what it publishes itself with `anchor` from [`node.ts`](source/examples/publishing/node.ts), which puts the operations waiting for `BTC:mainnet` in a new block, as the node's chain mediator does when it finds its batch. On a real node, the mediator does this, and an operation waits for the next batch that the mediator anchors.
 
 ## Publishing as yourself
 
@@ -3891,7 +3891,7 @@ The `body` option carries the text of a post or a paper, in Markdown. Keymaster 
 ```ts
 import { attribute } from '@didcid/memeplex';
 import type { ResolvedVersion } from '@didcid/memeplex';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 import { REGISTRY, anchor } from './node.js';
 
 // Alice publishes an article under her own key, edits it and withdraws it,
@@ -3947,7 +3947,7 @@ export default async function ownPost({ keymaster, gatekeeper, log }: Book) {
 }
 ```
 
-*`10-publishing/own-post.ts`*
+*`publishing/own-post.ts`*
 
 Output:
 
@@ -4042,7 +4042,7 @@ async def own_post(book: Book) -> None:
 run(own_post)
 ```
 
-*`10-publishing/own-post.py`*
+*`publishing/own-post.py`*
 
 Output:
 
@@ -4081,7 +4081,7 @@ A client publishes for a user under a grant: an asset that the user creates and 
 import { attribute, namedGrants } from '@didcid/memeplex';
 import type { ResolvedVersion } from '@didcid/memeplex';
 import { MemeplexClient } from '@didcid/memeplex/client';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 import { anchor } from './node.js';
 
 // A client asks Alice for a grant, publishes a post for her under it, and
@@ -4156,7 +4156,7 @@ export default async function clientGrant({ keymaster, newKeymaster, gatekeeper,
 }
 ```
 
-*`10-publishing/client-grant.ts`*
+*`publishing/client-grant.ts`*
 
 Output:
 
@@ -4230,7 +4230,7 @@ import Keymaster from '@didcid/keymaster';
 import CipherNode from '@didcid/cipher/node';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import { IndexerClient } from '@didcid/memeplex/client';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 import { REGISTRY, anchor, startIndexer } from './node.js';
 
 // Alice publishes a post and continues it, and reads what counts from the
@@ -4280,7 +4280,7 @@ export default async function status({ gatekeeper, log }: Book) {
 }
 ```
 
-*`10-publishing/status.ts`*
+*`publishing/status.ts`*
 
 Output:
 
@@ -4314,7 +4314,7 @@ Memepool is a Memeplex client run as a service, with pages for reading and writi
 
 **It needs** chapters 3 and 6. The MCP example needs a node with Drawbridge; the agent's identity example is given a Keymaster.
 
-**Examples:** `agent-identity.ts`, run in-process, and `mcp.ts`, run against a node, in `examples/11-agents/`. `agent-identity.py` is `agent-identity.ts` in Python, run against a node.
+**Examples:** `agent-identity.ts`, run in-process, and `mcp.ts`, run against a node, in `examples/agents/`. `agent-identity.py` is `agent-identity.ts` in Python, run against a node.
 
 ## An agent's own DID
 
@@ -4331,7 +4331,7 @@ Where the agent acts for a user, the user gives it something it can show, signed
 A person or an organization that runs an agent says so in a credential to the agent's DID, as any issuer does. Anyone who needs to know asks the agent for it with a challenge, and the agent answers with its own key. When the operator stops running the agent, it revokes the credential.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // An organization runs an AI agent. The agent has an identity of its own, in
 // its own wallet, and a credential from the organization says who operates
@@ -4385,7 +4385,7 @@ export default async function agentIdentity({ keymaster, newKeymaster, log }: Bo
 }
 ```
 
-*`11-agents/agent-identity.ts`*
+*`agents/agent-identity.ts`*
 
 Output:
 
@@ -4456,7 +4456,7 @@ async def agent_identity(book: Book) -> None:
 run(agent_identity)
 ```
 
-*`11-agents/agent-identity.py`*
+*`agents/agent-identity.py`*
 
 Output:
 
@@ -4518,7 +4518,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // An agent's MCP client starts Archon's MCP server, as an agent host does from
 // its configuration, creates the agent's identity with it, and starts it
@@ -4585,7 +4585,7 @@ export default async function mcp({ stack, log }: Book) {
 }
 ```
 
-*`11-agents/mcp.ts`*
+*`agents/mcp.ts`*
 
 Output:
 
@@ -4618,7 +4618,7 @@ The example starts the server with `npx --no`, which runs the copy installed wit
 
 ## Loading this book
 
-The book is built for agents too. `docs/book/built/llms.txt` lists each chapter with one line on what it covers and its address, following the llms.txt convention, so an agent can load only the chapter it needs. `docs/book/built/archon-book.md` is the whole book in one file. Both are on the docs site, and both state the version of Archon the examples were checked against.
+The book is built for agents too. `docs/books/building-apps/llms.txt` lists each chapter with one line on what it covers and its address, following the llms.txt convention, so an agent can load only the chapter it needs. `docs/books/building-apps/building-apps.md` is the whole book in one file. Both are on the docs site, and both state the version of Archon the examples were checked against.
 
 
 # 12. Running it in production
@@ -4627,7 +4627,7 @@ The book is built for agents too. `docs/book/built/llms.txt` lists each chapter 
 
 **It needs** chapter 2. Running a node needs a Linux host with Docker Compose and a checkout of the repository.
 
-**Examples:** none. The chapter shows configuration and commands; `tests/book/production.test.ts` checks every setting, profile and file it names against `sample.env` and `docker/compose`.
+**Examples:** none. The chapter shows configuration and commands; `tests/books/production.test.ts` checks every setting, profile and file it names against `sample.env` and `docker/compose`.
 
 The [deployment guide](../../deployment.md) is the full reference for running a node. This chapter covers what an app's developer needs to decide.
 
@@ -4770,7 +4770,7 @@ The `@didcid/*` packages an app uses carry versions of their own, published with
 
 **Needs:** chapters 5 to 10. The paid API and the paying agent need a node with a Cashu mint, such as the test stack the book's examples run against (see [Reading the examples](README.md#reading-the-examples)).
 
-**Examples:** `community.ts` in `examples/13-community/`, `site.ts` in `examples/13-publishing/`, `notary.ts` in `examples/13-notary/`, `provenance.ts` in `examples/13-provenance/`, `file-sharing.ts` in `examples/13-file-sharing/`, `vote.ts` in `examples/13-vote/`, `messaging.ts` in `examples/13-messaging/` and `exchange.ts` in `examples/13-exchange/`, run in-process; `paid-api.ts` in `examples/13-paid-api/` and `agent.ts` in `examples/13-agent/`, run against the test stack. `community.py`, `notary.py` and `vote.py` are the community, the notary and the vote in Python, run against a node; the other apps use the same calls under their Python names, which the earlier chapters' Python examples show, except the paid API and the agent, whose server is an Express app, and the publishing site, which uses the TypeScript Memeplex client library. Each file holds the app and, as its default export, a run of it that checks what it does. Grafana needs no file: it is configured with settings, which `tests/book/grafana.test.ts` checks against Herald and against the settings Grafana 10.4 has.
+**Examples:** `community.ts` in `examples/worked-examples/community/`, `site.ts` in `examples/worked-examples/publishing/`, `notary.ts` in `examples/worked-examples/notary/`, `provenance.ts` in `examples/worked-examples/provenance/`, `file-sharing.ts` in `examples/worked-examples/file-sharing/`, `vote.ts` in `examples/worked-examples/vote/`, `messaging.ts` in `examples/worked-examples/messaging/` and `exchange.ts` in `examples/worked-examples/exchange/`, run in-process; `paid-api.ts` in `examples/worked-examples/paid-api/` and `agent.ts` in `examples/worked-examples/agent/`, run against the test stack. `community.py`, `notary.py` and `vote.py` are the community, the notary and the vote in Python, run against a node; the other apps use the same calls under their Python names, which the earlier chapters' Python examples show, except the paid API and the agent, whose server is an Express app, and the publishing site, which uses the TypeScript Memeplex client library. Each file holds the app and, as its default export, a run of it that checks what it does. Grafana needs no file: it is configured with settings, which `tests/books/grafana.test.ts` checks against Herald and against the settings Grafana 10.4 has.
 
 Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates an asset (a challenge, a credential, a vault, a dmail) and `identity` or the identity's name when it acts on one (checking an answer, binding a credential, a vault's items, sending dmail, receiving ecash), so that nothing changes if the app later shares a Keymaster service with other callers (chapter 12). Some calls still take no identity and act as the current one, such as `removeVaultMember` and `rotateVaultKey`, which the community uses to expel a member; an app that uses them on a shared service is exposed to another caller changing the current identity, which is why each app here has a wallet of its own.
 
@@ -4785,7 +4785,7 @@ Ending a membership revokes the credential, so it no longer matches at sign-in, 
 ```ts
 import { randomBytes } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // A community that admits members with a credential it issues. Members sign
 // in with the credential, read the vault the community shares with them, and
@@ -4990,7 +4990,7 @@ export default async function community({ keymaster, newKeymaster, log }: Book) 
 }
 ```
 
-*`13-community/community.ts`*
+*`worked-examples/community/community.ts`*
 
 Output:
 
@@ -5237,7 +5237,7 @@ async def community(book: Book) -> None:
 run(community)
 ```
 
-*`13-community/community.py`*
+*`worked-examples/community/community.py`*
 
 Output:
 
@@ -5273,7 +5273,7 @@ import express from 'express';
 import { PaymentRequest, getTokenMetadata } from '@cashu/cashu-ts';
 import type Keymaster from '@didcid/keymaster';
 import type { Challenge } from '@didcid/clients/keymaster-types';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // An API that charges for each call in ecash from its node's mint:
 //
@@ -5510,7 +5510,7 @@ export async function fund(wallet: Keymaster, amount: number) {
 }
 ```
 
-*`13-paid-api/paid-api.ts`*
+*`worked-examples/paid-api/paid-api.ts`*
 
 Output:
 
@@ -5533,15 +5533,15 @@ A token is a bearer instrument, so it travels only over HTTPS and is never logge
 
 The site is a Memeplex client (chapter 10) with an identity of its own. A user signs in, the site shows them a grant request as a link, and their wallet creates the grant on a registry the request lists. The site finds a signed-in user's grants with `grantsFrom`, keeps those in force that allow posts (`liveGrants`, `allows`), and publishes under the earliest. The user is the author of what the site publishes; the site holds it until it hands it over.
 
-A grant counts from when its creation is anchored, and a post is listed from when its own creation is anchored and the indexer has read it. On a node, the chain mediator anchors and the indexer reads the node's changes every few seconds; the example does both itself with `anchor` and `startIndexer` from [`node.ts`](../../book/examples/10-publishing/node.ts).
+A grant counts from when its creation is anchored, and a post is listed from when its own creation is anchored and the indexer has read it. On a node, the chain mediator anchors and the indexer reads the node's changes every few seconds; the example does both itself with `anchor` and `startIndexer` from [`node.ts`](source/examples/publishing/node.ts).
 
 ```ts
 import { randomBytes } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import { IndexerClient, MemeplexClient, allows, liveGrants } from '@didcid/memeplex/client';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
-import type { Book } from '../book.js';
-import { anchor, startIndexer } from '../10-publishing/node.js';
+import type { Book } from '../../../../../lib/book.js';
+import { anchor, startIndexer } from '../../publishing/node.js';
 
 // A publishing site: a Memeplex client with an identity of its own. Users sign
 // in with their wallets and grant the site the right to publish posts for
@@ -5694,7 +5694,7 @@ export default async function site({ keymaster, newKeymaster, gatekeeper, log }:
 }
 ```
 
-*`13-publishing/site.ts`*
+*`worked-examples/publishing/site.ts`*
 
 Output:
 
@@ -5717,14 +5717,14 @@ A site that keeps running needs what the example leaves out: a store for session
 
 A DID anchored on a chain gives an app a time that nobody can move earlier, including whoever created the DID. A version's `didDocumentMetadata.timestamp.upperBound` is the block that anchored it (chapter 3), so whatever that version holds existed by that block. The notary uses this to prove that a document existed by a given time without anyone having to trust the notary: the user stamps the document by creating an asset that holds its SHA-256 hash on `BTC:mainnet`, and anyone with the document and the stamp's DID checks it on a node of their own. A node answers what its own stored history says, so a checker who asks someone else's node trusts that node; running one's own node removes that trust, since it reads the anchoring block from the chain.
 
-The check reads the stamp's first version, the creation, with `versionSequence: 1`. The asset's controller can change it later, but every version is kept, so a later change gets a later block and leaves the first version's time as it was. The check does not rely on `confirmed`, because a creation counts as confirmed from the start; a stamp that no block has anchored yet has no upper bound, and proves nothing about time until it has one. The example anchors the stamp itself with `anchor` from [`node.ts`](../../book/examples/10-publishing/node.ts); on a node, the chain mediator anchors it in its next batch, which on Bitcoin takes as long as the node takes to fill and confirm a batch.
+The check reads the stamp's first version, the creation, with `versionSequence: 1`. The asset's controller can change it later, but every version is kept, so a later change gets a later block and leaves the first version's time as it was. The check does not rely on `confirmed`, because a creation counts as confirmed from the start; a stamp that no block has anchored yet has no upper bound, and proves nothing about time until it has one. The example anchors the stamp itself with `anchor` from [`node.ts`](source/examples/publishing/node.ts); on a node, the chain mediator anchors it in its next batch, which on Bitcoin takes as long as the node takes to fill and confirm a batch.
 
 ```ts
 import { createHash } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
-import type { Book } from '../book.js';
-import { anchor } from '../10-publishing/node.js';
+import type { Book } from '../../../../../lib/book.js';
+import { anchor } from '../../publishing/node.js';
 
 // The chain whose blocks give the time. A version's upper bound is the block
 // that anchored it, so the stamp must be created on a chain registry.
@@ -5824,7 +5824,7 @@ export default async function notary({ keymaster, newKeymaster, gatekeeper, log 
 }
 ```
 
-*`13-notary/notary.ts`*
+*`worked-examples/notary/notary.ts`*
 
 Output:
 
@@ -5954,7 +5954,7 @@ async def notary(book: Book) -> None:
 run(notary)
 ```
 
-*`13-notary/notary.py`*
+*`worked-examples/notary/notary.py`*
 
 Output:
 
@@ -5990,7 +5990,7 @@ An update replaces the asset's data as a whole component, and `mergeData` replac
 ```ts
 import type Keymaster from '@didcid/keymaster';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // One step in an item's life, as the holder at that step wrote it.
 export interface Record {
@@ -6105,7 +6105,7 @@ export default async function provenance({ keymaster, newKeymaster, gatekeeper, 
 }
 ```
 
-*`13-provenance/provenance.ts`*
+*`worked-examples/provenance/provenance.ts`*
 
 Output:
 
@@ -6156,7 +6156,7 @@ The folder runs on a wallet of its own, like the community, because `removeVault
 
 ```ts
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // A shared folder: a vault that its owner fills with files and shares with
 // other identities, who read it from their own wallets. Only the owner adds
@@ -6295,7 +6295,7 @@ export default async function fileSharing({ keymaster, newKeymaster, gatekeeper,
 }
 ```
 
-*`13-file-sharing/file-sharing.ts`*
+*`worked-examples/file-sharing/file-sharing.ts`*
 
 Output:
 
@@ -6376,7 +6376,7 @@ A member votes with `votePoll`, which makes the ballot an asset of the member's,
 
 ```ts
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // A club's election: the club keeps its members in a group, and a vote is a
 // poll whose voters are the members when it opens. The organiser, a member
@@ -6522,7 +6522,7 @@ export default async function clubVote({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`13-vote/vote.ts`*
+*`worked-examples/vote/vote.ts`*
 
 Output:
 
@@ -6692,7 +6692,7 @@ async def club_vote(book: Book) -> None:
 run(club_vote)
 ```
 
-*`13-vote/vote.py`*
+*`worked-examples/vote/vote.py`*
 
 Output:
 
@@ -6735,7 +6735,7 @@ A group chat is a group (chapter 7) owned by whoever starts it, whose members ar
 
 ```ts
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // A messenger: each user runs it on their own wallet, on their own device,
 // and it talks only to a node. There is no messaging server. A message is a
@@ -6899,7 +6899,7 @@ export default async function messaging({ newKeymaster, gatekeeper, log }: Book)
 }
 ```
 
-*`13-messaging/messaging.ts`*
+*`worked-examples/messaging/messaging.ts`*
 
 Output:
 
@@ -6953,7 +6953,7 @@ The exchange takes the listing off before it awaits the payment, so two buyers a
 import { randomUUID } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // How the exchange is paid. A real exchange takes ecash with receiveCashu or
 // a Lightning payment (chapter 9), as the paid API does; the example passes
@@ -7323,7 +7323,7 @@ export default async function exchange({ keymaster, newKeymaster, gatekeeper, lo
 }
 ```
 
-*`13-exchange/exchange.ts`*
+*`worked-examples/exchange/exchange.ts`*
 
 Output:
 
@@ -7372,8 +7372,8 @@ The agent checks each payment against its budget before it pays, and counts the 
 
 ```ts
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
-import { fund, startApi } from '../13-paid-api/paid-api.js';
+import type { Book } from '../../../../../lib/book.js';
+import { fund, startApi } from '../paid-api/paid-api.js';
 
 // An AI agent that pays for an API in ecash from a wallet of its own, within
 // a budget its owner set. The owner states in a credential that it stands
@@ -7492,7 +7492,7 @@ export default async function payingAgent({ keymaster, newKeymaster, log }: Book
 }
 ```
 
-*`13-agent/agent.ts`*
+*`worked-examples/agent/agent.ts`*
 
 Output:
 
@@ -7531,7 +7531,7 @@ The example keeps the budget and the record in memory, so a restart forgets what
 
 **It needs** chapters 1 to 10. It collects what they say about security in one place and adds no new calls.
 
-**Examples:** `claims.ts`, run in-process, in `examples/14-security/`. `claims.py` is `claims.ts` in Python, run against a node.
+**Examples:** `claims.ts`, run in-process, in `examples/security/`. `claims.py` is `claims.ts` in Python, run against a node.
 
 ## What anyone can do
 
@@ -7555,7 +7555,7 @@ A DID's controller can still sign two competing updates. Nodes choose between th
 The example shows three of these. Mallory writes Alice's name on her own DID, lists Alice in a group of hers, and answers an app's challenge and transfers the response to Alice. None of it is Alice's doing, and none of it makes Alice the one who answered.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // What anyone can write to a node, and what it does and does not prove.
 export default async function claims({ keymaster, newKeymaster, log }: Book) {
@@ -7593,7 +7593,7 @@ export default async function claims({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`14-security/claims.ts`*
+*`security/claims.ts`*
 
 Output:
 
@@ -7650,7 +7650,7 @@ async def claims(book: Book) -> None:
 run(claims)
 ```
 
-*`14-security/claims.py`*
+*`security/claims.py`*
 
 Output:
 

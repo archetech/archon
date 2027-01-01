@@ -1,4 +1,4 @@
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function aliases({ keymaster, newKeymaster, log }: Book) {
     // Bob is another user, with a wallet of his own.

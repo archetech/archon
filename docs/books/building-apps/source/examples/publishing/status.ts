@@ -2,7 +2,7 @@ import Keymaster from '@didcid/keymaster';
 import CipherNode from '@didcid/cipher/node';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import { IndexerClient } from '@didcid/memeplex/client';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 import { REGISTRY, anchor, startIndexer } from './node.js';
 
 // Alice publishes a post and continues it, and reads what counts from the

@@ -1,5 +1,5 @@
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // A shared folder: a vault that its owner fills with files and shares with
 // other identities, who read it from their own wallets. Only the owner adds

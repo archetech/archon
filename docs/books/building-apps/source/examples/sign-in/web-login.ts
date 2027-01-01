@@ -1,7 +1,7 @@
 import express from 'express';
 import { randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // A web app that signs users in with their wallets, in three routes:
 //

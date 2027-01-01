@@ -1,7 +1,7 @@
 import { attribute, namedGrants } from '@didcid/memeplex';
 import type { ResolvedVersion } from '@didcid/memeplex';
 import { MemeplexClient } from '@didcid/memeplex/client';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 import { anchor } from './node.js';
 
 // A client asks Alice for a grant, publishes a post for her under it, and

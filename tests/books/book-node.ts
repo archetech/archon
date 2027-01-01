@@ -31,7 +31,7 @@ export class BookNode extends Gatekeeper {
 }
 
 // BTC:mainnet is there for the examples that anchor what they publish on it
-// themselves, as its mediator would (10-publishing/node.ts).
+// themselves, as its mediator would (publishing/node.ts).
 export function newBookNode(ipfs: MemoryClient): BookNode {
     return new BookNode({ db: new DbJsonMemory('book'), ipfs, registries: ['local', 'hyperswarm', 'BTC:mainnet'] });
 }

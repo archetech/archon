@@ -1,4 +1,4 @@
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function challenge({ keymaster, newKeymaster, log }: Book) {
     // The app has an identity of its own, in its own wallet.

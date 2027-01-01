@@ -1,4 +1,4 @@
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function findAndFollow({ keymaster, gatekeeper, log }: Book) {
     const alice = await keymaster.createId('Alice');

@@ -1,4 +1,4 @@
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function revoke({ keymaster, newKeymaster, log }: Book) {
     const issuer = keymaster;

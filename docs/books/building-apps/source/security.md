@@ -1,10 +1,10 @@
-# 14. Security
+# Security
 
 **At the end of this chapter** you know what an app on Archon should assume about the people who use it and the data it reads, and you have a list of what an app must get right, each with the chapter that explains it.
 
 **It needs** chapters 1 to 10. It collects what they say about security in one place and adds no new calls.
 
-**Examples:** `claims.ts`, run in-process, in `examples/14-security/`. `claims.py` is `claims.ts` in Python, run against a node.
+**Examples:** `claims.ts`, run in-process, in `examples/security/`. `claims.py` is `claims.ts` in Python, run against a node.
 
 ## What anyone can do
 
@@ -27,11 +27,11 @@ A DID's controller can still sign two competing updates. Nodes choose between th
 
 The example shows three of these. Mallory writes Alice's name on her own DID, lists Alice in a group of hers, and answers an app's challenge and transfers the response to Alice. None of it is Alice's doing, and none of it makes Alice the one who answered.
 
-<!-- example: 14-security/claims.ts -->
+<!-- example: security/claims.ts -->
 
 In Python:
 
-<!-- example: 14-security/claims.py -->
+<!-- example: security/claims.py -->
 
 ## What an app must get right
 

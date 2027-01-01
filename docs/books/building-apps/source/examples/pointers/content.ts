@@ -1,4 +1,4 @@
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Content stored on the node's IPFS is named by its CID, which is derived
 // from the bytes: the same bytes always have the same CID, and a CID always

@@ -1,10 +1,10 @@
-# 10. Publishing: Memeplex
+# Publishing: Memeplex
 
 **At the end of this chapter** you can publish on Memeplex, Archon's publishing protocol: as yourself, under your own key, and as a client that publishes for its users under grants they give it. You will know when a publication counts, and how to read what counts back from an indexer.
 
 **It needs** chapter 3, and chapter 7 for content stored on the node. Publishing for real needs a node that anchors on one of the chains Memeplex permits, and reading needs a node that runs the Memeplex indexer behind its Drawbridge.
 
-**Examples:** `own-post.ts`, `client-grant.ts` and `status.ts`, all run in-process, in `examples/10-publishing/`. `own-post.py` is `own-post.ts` in Python, run against a node.
+**Examples:** `own-post.ts`, `client-grant.ts` and `status.ts`, all run in-process, in `examples/publishing/`. `own-post.py` is `own-post.ts` in Python, run against a node.
 
 ## The model
 
@@ -28,7 +28,7 @@ An object counts only once a block on its registry anchors it, and only on these
 
 Anything published on another registry, a testnet, `local`, `hyperswarm` or `pin`, is never attributed. The reason is that attribution compares positions on one chain: an object under a grant counts only where its block comes after the grant's creation and before the grant ended, and a publisher can backdate the time it signs but cannot put an operation in an earlier block. Until its block is found, an object is pending: the node shares it at once, but a reader that follows the rules does not show it as the author's. Do not take `didDocumentMetadata.confirmed` as a sign that an object counts: it is `true` for every creation from the start, anchored or not.
 
-The examples run on a node in their own process, which has no chain. Each one anchors what it publishes itself with `anchor` from [`node.ts`](../book/examples/10-publishing/node.ts), which puts the operations waiting for `BTC:mainnet` in a new block, as the node's chain mediator does when it finds its batch. On a real node, the mediator does this, and an operation waits for the next batch that the mediator anchors.
+The examples run on a node in their own process, which has no chain. Each one anchors what it publishes itself with `anchor` from [`node.ts`](examples/publishing/node.ts), which puts the operations waiting for `BTC:mainnet` in a new block, as the node's chain mediator does when it finds its batch. On a real node, the mediator does this, and an operation waits for the next batch that the mediator anchors.
 
 ## Publishing as yourself
 
@@ -40,13 +40,13 @@ Keymaster's Memeplex commands act as the wallet's current identity, or as the id
 
 The `body` option carries the text of a post or a paper, in Markdown. Keymaster stores it on the node, exactly as given, and the object's `content` refers to it as `{ cid, type, bytes }`. The same option carries the JSON document of a feed or a collection (see Kinds). For a paper, the `pdf` and `source` options carry the files' bytes in base64; each is stored on the node, and its type is taken from its bytes (`paperFileType` in `@didcid/memeplex`): a PDF, and LaTeX or a gzip archive for the source. What is stored is checked first, so nothing is stored for an object that would be refused, and the node pins what it stores.
 
-<!-- example: 10-publishing/own-post.ts -->
+<!-- example: publishing/own-post.ts -->
 
 The verifier attributes the longest run of versions, from the creation on, that satisfy its checks. A version that waits for its block leaves it and the versions after it pending; a version that fails a check ends attribution there, and the earlier versions stay attributed. The publication shows its last attributed version.
 
 The verifier is a TypeScript package, so a Python app reads its verdict from the node's indexer, with `memeplex_status` (see Reading, below). The indexer has nothing for an object until its creation is anchored. The example runs against the book's test node, which anchors on request, as `node.ts` does for the TypeScript examples:
 
-<!-- example: 10-publishing/own-post.py -->
+<!-- example: publishing/own-post.py -->
 
 ## Publishing for users, as a client
 
@@ -57,7 +57,7 @@ A client publishes for a user under a grant: an asset that the user creates and 
 3. **The client finds it.** The wallet sends nothing back. The client finds the grants that name its request with `findGrants` from `@didcid/memeplex/client`, or a signed-in user's grants with `grantsFrom`. Anyone who saw the link could create a grant that names it, so the client checks whose grant it is before it publishes anything.
 4. **The client publishes.** `memeplexPublish(object, { grant })` publishes for the grant's user, on the grant's registry. It refuses a grant that is to another identity, revoked, or not anchored yet, and a kind the grant does not allow.
 
-<!-- example: 10-publishing/client-grant.ts -->
+<!-- example: publishing/client-grant.ts -->
 
 A grant's actions are `memeplex:post` (posts and papers), `memeplex:reply`, `memeplex:rate`, `memeplex:tag`, `memeplex:feed` and `memeplex:collection`. A grant with none listed allows every kind. The user can narrow it or give it an expiry with `updateGrant`, and ends it with `revokeGrant`. The scope limits what the client creates; permission to create an object includes permission to edit and withdraw it while the grant is in force. Revocation takes effect at the block that anchors it. Expiry is compared with block times, which a chain does not keep strictly in order, so it is approximate. Nothing published before either is affected.
 
@@ -94,7 +94,7 @@ Some meanings are conventions of readers, not kinds:
 - **`mentions`** list the DIDs of the users a post, paper or reply mentions, so that each can be told.
 - **`passage`** on a response names the passage of the target version it is about, by byte offsets into the target's text and a quote of it.
 
-Each of these is a claim by whoever publishes it and attributes nothing to anyone else. The full list of fields is in [the reference](../plans/memeplex-reference-1436.md).
+Each of these is a claim by whoever publishes it and attributes nothing to anyone else. The full list of fields is in [the reference](../../../plans/memeplex-reference-1436.md).
 
 ## Reading
 
@@ -102,7 +102,7 @@ The Memeplex indexer (the `memeplex` Compose profile) reads every object and gra
 
 `memeplexStatus(did)` asks the node's indexer, through Drawbridge, what it makes of an object: its `state` (`published`, `withdrawn`, `pending` or `none`), each version with whether it is attributed, the index of the version shown (`current`) and the object as published, and for a publication with continuations its `chain` and `head`. It is `null` until the object's creation is anchored, because the indexer lists nothing before that, and it throws when the node runs no indexer. The Keymaster must be connected to the node's Drawbridge (`DrawbridgeClient`). The example serves the indexer from its own process, with `startIndexer` from `node.ts`.
 
-<!-- example: 10-publishing/status.ts -->
+<!-- example: publishing/status.ts -->
 
 ## Running a site
 

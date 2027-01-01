@@ -1,5 +1,5 @@
 import { createHash, randomBytes, webcrypto } from 'node:crypto';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // An app that already speaks OpenID Connect signs a user in through the
 // node's Herald, which handles the challenge and the wallet's answer and gives

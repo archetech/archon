@@ -4,7 +4,7 @@ import path from 'node:path';
 import Keymaster from '@didcid/keymaster';
 import WalletJson from '@didcid/keymaster/wallet/json';
 import CipherNode from '@didcid/cipher/node';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // A Keymaster library in the app's own process, with its wallet in a JSON file.
 export default async function library({ gatekeeper, log }: Book) {

@@ -1,10 +1,10 @@
-# 7. Shared data: groups, vaults and polls
+# Shared data: groups, vaults and polls
 
 **At the end of this chapter** you can keep a list of members, share private data with some identities and not others, encrypt data for one identity, run a poll, and store files.
 
 **It needs** chapter 3. The examples are given Keymasters on one node, one for each party.
 
-**Examples:** `members-only.ts`, `poll.ts` and `file.ts`, all run in-process, in `examples/07-shared-data/`. `members-only.py` is `members-only.ts` in Python, run against a node.
+**Examples:** `members-only.ts`, `poll.ts` and `file.ts`, all run in-process, in `examples/shared-data/`. `members-only.py` is `members-only.ts` in Python, run against a node.
 
 ## What is public
 
@@ -26,11 +26,11 @@ What the node, and anyone reading the vault's DID, can see: the vault's public k
 
 `removeVaultMember` takes the member off the member list and takes their copy of the key out of the vault's current version. It does not change the vault's key, and earlier versions of the vault still hold the copy, so a former member who reads an earlier version can still decrypt items added afterwards. `rotateVaultKey(vault)` closes that: it gives the vault a new key pair, encrypts every item, the item list and the member list again to the new public key, stores each item's ciphertext again, and gives a copy of the new private key to the owner and each current member, all in one new version of the vault. A former member can then read what the vault held up to the rotation, and nothing added after it. A rotation stores every item again, so an app that removes several members at once rotates once, after the last removal. The wallets rotate after each Remove, and `removePollVoter` rotates the poll's key itself.
 
-<!-- example: 07-shared-data/members-only.ts -->
+<!-- example: shared-data/members-only.ts -->
 
 In Python:
 
-<!-- example: 07-shared-data/members-only.py -->
+<!-- example: shared-data/members-only.py -->
 
 ## Encrypting for one identity
 
@@ -50,7 +50,7 @@ Who sees what:
 - a voter sees their own ballot, which voters have voted (the poll's items are filed by voter), and the results once published;
 - anyone else sees that the voters created encrypted ballots, and nothing of what they say.
 
-<!-- example: 07-shared-data/poll.ts -->
+<!-- example: shared-data/poll.ts -->
 
 ## Files and images
 
@@ -58,4 +58,4 @@ Chapter 4 covers files stored by CID: file assets (`createFile`, `createFileStre
 
 The bytes are stored as they are, not encrypted: anyone with the CID can read them. Encrypt private data before storing it, or keep it in a vault. A Keymaster service accepts a binary upload, such as an image, up to `ARCHON_KEYMASTER_UPLOAD_LIMIT`, 10 MB unless its operator sets it.
 
-<!-- example: 07-shared-data/file.ts -->
+<!-- example: shared-data/file.ts -->

@@ -1,4 +1,4 @@
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 20));
 

@@ -6,7 +6,7 @@
 
 **It needs** chapters 3 and 6. The MCP example needs a node with Drawbridge; the agent's identity example is given a Keymaster.
 
-**Examples:** `agent-identity.ts`, run in-process, and `mcp.ts`, run against a node, in `examples/11-agents/`. `agent-identity.py` is `agent-identity.ts` in Python, run against a node.
+**Examples:** `agent-identity.ts`, run in-process, and `mcp.ts`, run against a node, in `examples/agents/`. `agent-identity.py` is `agent-identity.ts` in Python, run against a node.
 
 ## An agent's own DID
 
@@ -23,7 +23,7 @@ Where the agent acts for a user, the user gives it something it can show, signed
 A person or an organization that runs an agent says so in a credential to the agent's DID, as any issuer does. Anyone who needs to know asks the agent for it with a challenge, and the agent answers with its own key. When the operator stops running the agent, it revokes the credential.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // An organization runs an AI agent. The agent has an identity of its own, in
 // its own wallet, and a credential from the organization says who operates
@@ -77,7 +77,7 @@ export default async function agentIdentity({ keymaster, newKeymaster, log }: Bo
 }
 ```
 
-*`11-agents/agent-identity.ts`*
+*`agents/agent-identity.ts`*
 
 Output:
 
@@ -148,7 +148,7 @@ async def agent_identity(book: Book) -> None:
 run(agent_identity)
 ```
 
-*`11-agents/agent-identity.py`*
+*`agents/agent-identity.py`*
 
 Output:
 
@@ -210,7 +210,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // An agent's MCP client starts Archon's MCP server, as an agent host does from
 // its configuration, creates the agent's identity with it, and starts it
@@ -277,7 +277,7 @@ export default async function mcp({ stack, log }: Book) {
 }
 ```
 
-*`11-agents/mcp.ts`*
+*`agents/mcp.ts`*
 
 Output:
 
@@ -310,4 +310,4 @@ The example starts the server with `npx --no`, which runs the copy installed wit
 
 ## Loading this book
 
-The book is built for agents too. `docs/book/built/llms.txt` lists each chapter with one line on what it covers and its address, following the llms.txt convention, so an agent can load only the chapter it needs. `docs/book/built/archon-book.md` is the whole book in one file. Both are on the docs site, and both state the version of Archon the examples were checked against.
+The book is built for agents too. `docs/books/building-apps/llms.txt` lists each chapter with one line on what it covers and its address, following the llms.txt convention, so an agent can load only the chapter it needs. `docs/books/building-apps/building-apps.md` is the whole book in one file. Both are on the docs site, and both state the version of Archon the examples were checked against.

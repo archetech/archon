@@ -1,4 +1,4 @@
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Alice sends Bob a dmail, Bob finds it through his notices, reads it and
 // replies.

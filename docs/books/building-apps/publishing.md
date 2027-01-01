@@ -6,7 +6,7 @@
 
 **It needs** chapter 3, and chapter 7 for content stored on the node. Publishing for real needs a node that anchors on one of the chains Memeplex permits, and reading needs a node that runs the Memeplex indexer behind its Drawbridge.
 
-**Examples:** `own-post.ts`, `client-grant.ts` and `status.ts`, all run in-process, in `examples/10-publishing/`. `own-post.py` is `own-post.ts` in Python, run against a node.
+**Examples:** `own-post.ts`, `client-grant.ts` and `status.ts`, all run in-process, in `examples/publishing/`. `own-post.py` is `own-post.ts` in Python, run against a node.
 
 ## The model
 
@@ -30,7 +30,7 @@ An object counts only once a block on its registry anchors it, and only on these
 
 Anything published on another registry, a testnet, `local`, `hyperswarm` or `pin`, is never attributed. The reason is that attribution compares positions on one chain: an object under a grant counts only where its block comes after the grant's creation and before the grant ended, and a publisher can backdate the time it signs but cannot put an operation in an earlier block. Until its block is found, an object is pending: the node shares it at once, but a reader that follows the rules does not show it as the author's. Do not take `didDocumentMetadata.confirmed` as a sign that an object counts: it is `true` for every creation from the start, anchored or not.
 
-The examples run on a node in their own process, which has no chain. Each one anchors what it publishes itself with `anchor` from [`node.ts`](../../book/examples/10-publishing/node.ts), which puts the operations waiting for `BTC:mainnet` in a new block, as the node's chain mediator does when it finds its batch. On a real node, the mediator does this, and an operation waits for the next batch that the mediator anchors.
+The examples run on a node in their own process, which has no chain. Each one anchors what it publishes itself with `anchor` from [`node.ts`](source/examples/publishing/node.ts), which puts the operations waiting for `BTC:mainnet` in a new block, as the node's chain mediator does when it finds its batch. On a real node, the mediator does this, and an operation waits for the next batch that the mediator anchors.
 
 ## Publishing as yourself
 
@@ -45,7 +45,7 @@ The `body` option carries the text of a post or a paper, in Markdown. Keymaster 
 ```ts
 import { attribute } from '@didcid/memeplex';
 import type { ResolvedVersion } from '@didcid/memeplex';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 import { REGISTRY, anchor } from './node.js';
 
 // Alice publishes an article under her own key, edits it and withdraws it,
@@ -101,7 +101,7 @@ export default async function ownPost({ keymaster, gatekeeper, log }: Book) {
 }
 ```
 
-*`10-publishing/own-post.ts`*
+*`publishing/own-post.ts`*
 
 Output:
 
@@ -196,7 +196,7 @@ async def own_post(book: Book) -> None:
 run(own_post)
 ```
 
-*`10-publishing/own-post.py`*
+*`publishing/own-post.py`*
 
 Output:
 
@@ -235,7 +235,7 @@ A client publishes for a user under a grant: an asset that the user creates and 
 import { attribute, namedGrants } from '@didcid/memeplex';
 import type { ResolvedVersion } from '@didcid/memeplex';
 import { MemeplexClient } from '@didcid/memeplex/client';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 import { anchor } from './node.js';
 
 // A client asks Alice for a grant, publishes a post for her under it, and
@@ -310,7 +310,7 @@ export default async function clientGrant({ keymaster, newKeymaster, gatekeeper,
 }
 ```
 
-*`10-publishing/client-grant.ts`*
+*`publishing/client-grant.ts`*
 
 Output:
 
@@ -384,7 +384,7 @@ import Keymaster from '@didcid/keymaster';
 import CipherNode from '@didcid/cipher/node';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import { IndexerClient } from '@didcid/memeplex/client';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 import { REGISTRY, anchor, startIndexer } from './node.js';
 
 // Alice publishes a post and continues it, and reads what counts from the
@@ -434,7 +434,7 @@ export default async function status({ gatekeeper, log }: Book) {
 }
 ```
 
-*`10-publishing/status.ts`*
+*`publishing/status.ts`*
 
 Output:
 

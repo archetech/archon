@@ -1,5 +1,5 @@
 # The services' settings for the test stack, which start-node-ci and
-# tests/book/start-stack.sh share: a service recreated by one with other
+# tests/books/start-stack.sh share: a service recreated by one with other
 # settings than the other gave it would lose them. Both set
 # ARCHON_GATEKEEPER_FLAVOR and ARCHON_KEYMASTER_FLAVOR before sourcing it.
 
@@ -36,7 +36,7 @@ export ARCHON_KEYMASTER_GATEKEEPER_URL=http://drawbridge:4222
 export ARCHON_DIDCOMM_URL=http://didcomm:4236
 export ARCHON_DIDCOMM_TOR_PROXY=
 
-# The book's stack examples (tests/book/stack.test.ts) use the node mint from
+# The book's stack examples (tests/books/stack.test.ts) use the node mint from
 # in-process wallets, without the admin key, as a user's wallet does, and
 # several of them in one minute.
 export ARCHON_DRAWBRIDGE_CASHU_PER_SOURCE=1200

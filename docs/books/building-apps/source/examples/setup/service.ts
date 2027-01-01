@@ -1,5 +1,5 @@
 import KeymasterClient from '@didcid/clients/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // The same through a Keymaster service. The service holds the wallet; the app
 // calls it with the service's admin key, which it reads from its

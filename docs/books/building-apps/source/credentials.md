@@ -1,10 +1,10 @@
-# 6. Credentials
+# Credentials
 
 **At the end of this chapter** you can issue a credential to a user, hold one in a wallet, ask a user to present credentials and check what they present, update and revoke a credential, check a presentation as of a past time, and change a kind of credential while credentials of the old kind are still held.
 
 **It needs** chapters 3 and 5: a credential is presented by answering a challenge. The examples are given Keymasters on one node, one for each party.
 
-**Examples:** `issue-and-verify.ts`, `revoke.ts`, `past-time.ts` and `schema-versions.ts`, all run in-process, in `examples/06-credentials/`. `issue-and-verify.py` is `issue-and-verify.ts` in Python, run against a node.
+**Examples:** `issue-and-verify.ts`, `revoke.ts`, `past-time.ts` and `schema-versions.ts`, all run in-process, in `examples/credentials/`. `issue-and-verify.py` is `issue-and-verify.ts` in Python, run against a node.
 
 ## Three parties
 
@@ -30,11 +30,11 @@ The holder's wallet takes the credential with `acceptCredential(did)`, which ref
 
 A holder can also list a credential on their own DID with `publishCredential(did)`, so that anyone resolving the DID sees it. Without `{ reveal: true }` the claims are left out, but the rest of the credential, including its issuer and schema, is public. That entry keeps the original proof, which was made over the claims, so it no longer verifies: it is a public listing of the subject, issuer and schema, not a credential anyone can check. A verifier who needs proof asks for the credential with a challenge. `unpublishCredential(did)` takes it off again.
 
-<!-- example: 06-credentials/issue-and-verify.ts -->
+<!-- example: credentials/issue-and-verify.ts -->
 
 In Python:
 
-<!-- example: 06-credentials/issue-and-verify.py -->
+<!-- example: credentials/issue-and-verify.py -->
 
 ## Asking for credentials
 
@@ -59,13 +59,13 @@ The issuer changes a credential with `updateCredential(did, credential)`, which 
 
 `revokeCredential(did)` deletes the credential's DID. Nobody can read it after that, and a presentation of it no longer verifies. On a chain registry the deletion takes effect once it is anchored, and until then `listRevocations()` lists it as pending.
 
-<!-- example: 06-credentials/revoke.ts -->
+<!-- example: credentials/revoke.ts -->
 
 ## As of a past time
 
 `verifyResponse(response, { versionTime })` resolves the response, the challenge and each credential as they were at that time. An issuer's signature is checked, as always, against the key the issuer had when it signed. A verifier that recorded when it checked a presentation can check it again later and get the same answer, even if the credential has since been revoked. A credential that was valid then is reported as valid then; whether that is what the app wants to know is the app's decision.
 
-<!-- example: 06-credentials/past-time.ts -->
+<!-- example: credentials/past-time.ts -->
 
 ## Changing a kind of credential
 
@@ -77,7 +77,7 @@ A credential names its schema by DID, in `credentialSchema.id`, and a request ma
 
 The same holds for any JSON an app stores, in public data, assets or vault items: whatever reads it later may find versions written by an older app. Put a version number in each stored document, as Memeplex's feed and collection documents start with `"feed": 1` and `"collection": 1` (chapter 10), and have the reader handle every version it can still find, or rewrite old documents when it next writes them.
 
-<!-- example: 06-credentials/schema-versions.ts -->
+<!-- example: credentials/schema-versions.ts -->
 
 ## Over DIDComm
 

@@ -4,9 +4,9 @@ import { Readable } from 'node:stream';
 import GatekeeperClient from '@didcid/clients/gatekeeper';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
 import type Gatekeeper from '@didcid/gatekeeper';
-import { createGatekeeperApp } from '../../../../services/gatekeeper/server/src/gatekeeper-api.ts';
-import config from '../../../../services/gatekeeper/server/src/config.js';
-import type { Book } from '../book.js';
+import { createGatekeeperApp } from '../../../../../../services/gatekeeper/server/src/gatekeeper-api.ts';
+import config from '../../../../../../services/gatekeeper/server/src/config.js';
+import type { Book } from '../../../../lib/book.js';
 
 // A file asset is a DID that names a file stored by CID, with its name, type
 // and size. The file is uploaded as a stream, and read back whole or a byte

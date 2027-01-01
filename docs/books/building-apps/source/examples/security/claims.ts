@@ -1,4 +1,4 @@
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // What anyone can write to a node, and what it does and does not prove.
 export default async function claims({ keymaster, newKeymaster, log }: Book) {

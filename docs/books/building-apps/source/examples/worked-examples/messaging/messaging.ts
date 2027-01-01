@@ -1,5 +1,5 @@
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // A messenger: each user runs it on their own wallet, on their own device,
 // and it talks only to a node. There is no messaging server. A message is a

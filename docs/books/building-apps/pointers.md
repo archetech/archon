@@ -6,7 +6,7 @@
 
 **It needs** chapter 3: creating an identity and resolving a DID. The examples are given a Keymaster with a new wallet, and the node.
 
-**Examples:** `pointer.ts`, `content.ts` and `files.ts`, all in `examples/04-pointers/`, run in-process. `pointer.py` is `pointer.ts` in Python, run against a node.
+**Examples:** `pointer.ts`, `content.ts` and `files.ts`, all in `examples/pointers/`, run in-process. `pointer.py` is `pointer.ts` in Python, run against a node.
 
 ## A DID as a pointer
 
@@ -22,7 +22,7 @@ An identity is one kind of DID. An *asset* is the other: a DID with no keys of i
 `transferAsset(did, identity)` gives the asset to another controller, who signs its updates from then on. `revokeDID(did)` deletes it: it resolves as deactivated and takes no more updates. An asset created with `validUntil` is removed by the node's garbage collection after that time, which suits data that should not outlive its use, such as a challenge.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // A publisher keeps one DID that names its app's latest release. The DID
 // never changes; each release is a new version of it, signed by the
@@ -78,7 +78,7 @@ export default async function pointer({ keymaster, newKeymaster, gatekeeper, log
 }
 ```
 
-*`04-pointers/pointer.ts`*
+*`pointers/pointer.ts`*
 
 Output:
 
@@ -158,7 +158,7 @@ async def pointer(book: Book) -> None:
 run(pointer)
 ```
 
-*`04-pointers/pointer.py`*
+*`pointers/pointer.py`*
 
 Output:
 
@@ -203,7 +203,7 @@ The node that stores content pins it, so its IPFS keeps it. Another node can rea
 Content on IPFS is as public as data on a DID: anyone who has the CID reads it. Encrypt it first if it is private (chapter 7).
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Content stored on the node's IPFS is named by its CID, which is derived
 // from the bytes: the same bytes always have the same CID, and a CID always
@@ -243,7 +243,7 @@ export default async function content({ keymaster, newKeymaster, gatekeeper, log
 }
 ```
 
-*`04-pointers/content.ts`*
+*`pointers/content.ts`*
 
 Output:
 
@@ -275,9 +275,9 @@ import { Readable } from 'node:stream';
 import GatekeeperClient from '@didcid/clients/gatekeeper';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
 import type Gatekeeper from '@didcid/gatekeeper';
-import { createGatekeeperApp } from '../../../../services/gatekeeper/server/src/gatekeeper-api.ts';
-import config from '../../../../services/gatekeeper/server/src/config.js';
-import type { Book } from '../book.js';
+import { createGatekeeperApp } from '../../../../../../services/gatekeeper/server/src/gatekeeper-api.ts';
+import config from '../../../../../../services/gatekeeper/server/src/config.js';
+import type { Book } from '../../../../lib/book.js';
 
 // A file asset is a DID that names a file stored by CID, with its name, type
 // and size. The file is uploaded as a stream, and read back whole or a byte
@@ -349,7 +349,7 @@ async function serve(gatekeeper: GatekeeperInterface): Promise<{ url: string, cl
 }
 ```
 
-*`04-pointers/files.ts`*
+*`pointers/files.ts`*
 
 Output:
 

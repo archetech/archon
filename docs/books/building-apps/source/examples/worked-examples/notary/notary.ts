@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
-import type { Book } from '../book.js';
-import { anchor } from '../10-publishing/node.js';
+import type { Book } from '../../../../../lib/book.js';
+import { anchor } from '../../publishing/node.js';
 
 // The chain whose blocks give the time. A version's upper bound is the block
 // that anchored it, so the stamp must be created on a chain registry.

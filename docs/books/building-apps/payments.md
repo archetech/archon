@@ -6,7 +6,7 @@
 
 **It needs** chapter 3, and chapter 8 for payments to a DID. Every example needs a node with Drawbridge: Lightning needs the node's Lightning service, and Cashu its mint, or another mint.
 
-**Examples:** `cashu.ts` and `cashu-to-did.ts`, run against a node, and `lightning.ts` and `l402.ts`, which run against regtest Lightning in `tests/cashu-regtest` rather than in the book's tests, in `examples/09-payments/`. `cashu.py` is `cashu.ts` in Python, run against a node.
+**Examples:** `cashu.ts` and `cashu-to-did.ts`, run against a node, and `lightning.ts` and `l402.ts`, which run against regtest Lightning in `tests/cashu-regtest` rather than in the book's tests, in `examples/payments/`. `cashu.py` is `cashu.ts` in Python, run against a node.
 
 ## Lightning
 
@@ -24,7 +24,7 @@ A node's Drawbridge can offer Lightning wallets, kept by the node's Lightning se
 A name registered with Herald (chapter 5) is a Lightning address: Herald answers LUD-06 requests for `name@domain` with invoices from the Lightning service the name's DID publishes. It also takes Nostr zaps (NIP-57) to the name when the name's DID publishes a Nostr key (chapter 3), its Lightning wallet is on the node, and the node runs the Lightning mediator with an invoice key for Herald. Herald then asks the mediator for an invoice that commits to the sender's zap request, and once it is paid signs the zap receipt with a key of its own and sends it to the relays the request names. Herald watches a zap for payment only until its invoice expires or for 10 minutes, whichever comes first, and keeps the zaps it watches in memory only. A zap paid after that, or after Herald restarts, reaches the wallet but gets no receipt.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Bob invoices Alice, Alice checks the invoice and pays it, and Bob publishes
 // his Lightning endpoint so that anyone can zap his DID.
@@ -92,7 +92,7 @@ async function aliceAgrees(amount: number) {
 }
 ```
 
-*`09-payments/lightning.ts`*
+*`payments/lightning.ts`*
 
 This example is not run by the book's tests: the test stack runs no Lightning node. `tests/cashu-regtest/run.sh`, which is not part of CI, runs it against regtest Lightning instead.
 
@@ -108,7 +108,7 @@ The `402` answer names the price, `amountSat`, and the ways it can be paid, `acc
 The Keymaster's Gatekeeper client does not pay a `402` itself. An app that pays a node does it around its own requests, as below, and stops at a budget. An `X-DID` header only labels the payment in the node's records; it authenticates nothing.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Lightning payments not settled yet, by payment hash, with the macaroon each
 // one pays for. A real app keeps these where they survive a restart.
@@ -238,7 +238,7 @@ export default async function l402({ keymaster, stack, log }: Book) {
 }
 ```
 
-*`09-payments/l402.ts`*
+*`payments/l402.ts`*
 
 This example is not run by the book's tests: the test stack's Drawbridge does not charge for its API. `tests/cashu-regtest/run.sh`, which is not part of CI, runs it against a regtest node whose Drawbridge does, paying once by Lightning and once with Cashu.
 
@@ -275,7 +275,7 @@ A NUT-18 payment request (`creqA…`, or `creqB…`) names an amount and the min
 ```ts
 import { PaymentRequest } from '@cashu/cashu-ts';
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Alice buys ecash from her node's mint, gives some to Bob, pays Bob's
 // payment request, and recovers her ecash from her recovery phrase.
@@ -361,7 +361,7 @@ async function aliceAgrees(amount: number) {
 }
 ```
 
-*`09-payments/cashu.ts`*
+*`payments/cashu.ts`*
 
 Output:
 
@@ -500,7 +500,7 @@ async def alice_agrees(amount: int) -> bool:
 run(cashu)
 ```
 
-*`09-payments/cashu.py`*
+*`payments/cashu.py`*
 
 Output:
 
@@ -546,7 +546,7 @@ The recipient's `listCashuMessages()` lists the payments in the mailbox, with th
 
 ```ts
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Alice pays Bob by his DID: ecash locked to Bob's key, delivered to his
 // DIDComm mailbox.
@@ -610,7 +610,7 @@ async function fund(wallet: Keymaster, amount: number) {
 }
 ```
 
-*`09-payments/cashu-to-did.ts`*
+*`payments/cashu-to-did.ts`*
 
 Output:
 

@@ -1,4 +1,4 @@
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 export default async function createAndResolve({ keymaster, log }: Book) {
     // Without a registry, the identity is created on the Keymaster's default

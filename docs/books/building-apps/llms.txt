@@ -6,21 +6,21 @@ The examples were checked against Archon 0.17.0.
 
 ## Chapters
 
-- [1. What a decentralized app is on Archon](01-decentralized-apps.md): DIDs as accounts the user owns, nodes and registries, agents and assets, and what an app keeps.
-- [2. Setup](02-setup.md): choosing a node and a Keymaster, wallet storage and the packages.
-- [3. Identity](03-identity.md): creating and resolving identities, names in a wallet, public data, keys, backups and repair.
-- [4. Data](04-pointers.md): a DID as a pointer to data that only its controller can change, and storing, reading, streaming and downloading content by CID.
-- [5. Sign-in](05-sign-in.md): challenges and responses, getting a challenge to a wallet, Herald and sessions.
-- [6. Credentials](06-credentials.md): schemas, issuing, holding, asking for, revoking and verifying credentials.
-- [7. Shared data](07-shared-data.md): groups, vaults, encryption for one DID, polls, files and images.
-- [8. Messaging](08-messaging.md): dmail and DIDComm, and when to use each.
-- [9. Payments](09-payments.md): Lightning, L402 and Cashu.
-- [10. Publishing](10-publishing.md): Memeplex objects, grants, kinds and reading them back.
-- [11. Agents](11-agents.md): an AI agent's own identity, the MCP server and what an agent should not do.
-- [12. Running it in production](12-production.md): nodes, Drawbridge, Compose profiles, backups, monitoring and upgrades.
-- [13. Worked examples](13-worked-examples.md): a credential-gated community, a paid API and a publishing site.
-- [14. Security](14-security.md): what anyone can do on a node, and what an app must get right.
+- [1. What a decentralized app is on Archon](decentralized-apps.md): DIDs as accounts the user owns, nodes and registries, agents and assets, and what an app keeps.
+- [2. Setup](setup.md): choosing a node and a Keymaster, wallet storage and the packages.
+- [3. Identity](identity.md): creating and resolving identities, names in a wallet, public data, keys, backups and repair.
+- [4. Data](pointers.md): a DID as a pointer to data that only its controller can change, and storing, reading, streaming and downloading content by CID.
+- [5. Sign-in](sign-in.md): challenges and responses, getting a challenge to a wallet, Herald and sessions.
+- [6. Credentials](credentials.md): schemas, issuing, holding, asking for, revoking and verifying credentials.
+- [7. Shared data](shared-data.md): groups, vaults, encryption for one DID, polls, files and images.
+- [8. Messaging](messaging.md): dmail and DIDComm, and when to use each.
+- [9. Payments](payments.md): Lightning, L402 and Cashu.
+- [10. Publishing](publishing.md): Memeplex objects, grants, kinds and reading them back.
+- [11. Agents](agents.md): an AI agent's own identity, the MCP server and what an agent should not do.
+- [12. Running it in production](production.md): nodes, Drawbridge, Compose profiles, backups, monitoring and upgrades.
+- [13. Worked examples](worked-examples.md): a credential-gated community, a paid API and a publishing site.
+- [14. Security](security.md): what anyone can do on a node, and what an app must get right.
 
 ## Optional
 
-- [The whole book in one file](archon-book.md)
+- [The whole book in one file](building-apps.md)

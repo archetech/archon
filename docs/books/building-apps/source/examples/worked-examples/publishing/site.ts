@@ -2,8 +2,8 @@ import { randomBytes } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import { IndexerClient, MemeplexClient, allows, liveGrants } from '@didcid/memeplex/client';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
-import type { Book } from '../book.js';
-import { anchor, startIndexer } from '../10-publishing/node.js';
+import type { Book } from '../../../../../lib/book.js';
+import { anchor, startIndexer } from '../../publishing/node.js';
 
 // A publishing site: a Memeplex client with an identity of its own. Users sign
 // in with their wallets and grant the site the right to publish posts for

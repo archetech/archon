@@ -1,10 +1,10 @@
-# 8. Messaging: dmail and DIDComm
+# Messaging: dmail and DIDComm
 
 **At the end of this chapter** you can send private messages between identities: dmail, which is stored on the node, and DIDComm, which is delivered through a relay and reaches software outside Archon. You will know what each keeps private and what it leaves public.
 
 **It needs** chapters 3 and 7: a dmail is a vault. The DIDComm example needs a node that runs the DIDComm relay behind its Drawbridge.
 
-**Examples:** `dmail.ts`, run in-process, and `didcomm.ts`, run against a node, in `examples/08-messaging/`. `dmail.py` is `dmail.ts` in Python, run against a node.
+**Examples:** `dmail.ts`, run in-process, and `didcomm.ts`, run against a node, in `examples/messaging/`. `dmail.py` is `dmail.ts` in Python, run against a node.
 
 ## Dmail
 
@@ -30,11 +30,11 @@ A notice reaches the recipient only if the recipient's node has it. A notice on 
 - The subject, body, attachments, and the list of recipients are encrypted to the vault's key, which only the sender and the recipients hold. Every recipient sees every other recipient, `cc` included; there is no blind copy.
 - What is public: the dmail's DID and its controller, which is the sender; when each version was made; how many identities hold the key; the notice, which names the recipients and the dmail. So anyone who can read the node can see who wrote to whom, and when.
 
-<!-- example: 08-messaging/dmail.ts -->
+<!-- example: messaging/dmail.ts -->
 
 In Python:
 
-<!-- example: 08-messaging/dmail.py -->
+<!-- example: messaging/dmail.py -->
 
 ## DIDComm
 
@@ -56,7 +56,7 @@ A node's DIDComm relay keeps a mailbox for each DID. Anyone can deposit an envel
 
 What the relay sees: the key each envelope is for, its size and when it arrived; an authcrypt envelope also names the sender's key in its header. It cannot read the message.
 
-<!-- example: 08-messaging/didcomm.ts -->
+<!-- example: messaging/didcomm.ts -->
 
 The test node's public address is `https://mint.invalid`, so that is the endpoint the identities publish.
 

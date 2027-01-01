@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // A community that admits members with a credential it issues. Members sign
 // in with the credential, read the vault the community shares with them, and

@@ -1,4 +1,4 @@
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // An issuer, a holder and a verifier, each with a wallet of their own.
 export default async function issueAndVerify({ keymaster, newKeymaster, log }: Book) {

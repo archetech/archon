@@ -6,7 +6,7 @@
 
 **Needs:** chapters 5 to 10. The paid API and the paying agent need a node with a Cashu mint, such as the test stack the book's examples run against (see [Reading the examples](README.md#reading-the-examples)).
 
-**Examples:** `community.ts` in `examples/13-community/`, `site.ts` in `examples/13-publishing/`, `notary.ts` in `examples/13-notary/`, `provenance.ts` in `examples/13-provenance/`, `file-sharing.ts` in `examples/13-file-sharing/`, `vote.ts` in `examples/13-vote/`, `messaging.ts` in `examples/13-messaging/` and `exchange.ts` in `examples/13-exchange/`, run in-process; `paid-api.ts` in `examples/13-paid-api/` and `agent.ts` in `examples/13-agent/`, run against the test stack. `community.py`, `notary.py` and `vote.py` are the community, the notary and the vote in Python, run against a node; the other apps use the same calls under their Python names, which the earlier chapters' Python examples show, except the paid API and the agent, whose server is an Express app, and the publishing site, which uses the TypeScript Memeplex client library. Each file holds the app and, as its default export, a run of it that checks what it does. Grafana needs no file: it is configured with settings, which `tests/book/grafana.test.ts` checks against Herald and against the settings Grafana 10.4 has.
+**Examples:** `community.ts` in `examples/worked-examples/community/`, `site.ts` in `examples/worked-examples/publishing/`, `notary.ts` in `examples/worked-examples/notary/`, `provenance.ts` in `examples/worked-examples/provenance/`, `file-sharing.ts` in `examples/worked-examples/file-sharing/`, `vote.ts` in `examples/worked-examples/vote/`, `messaging.ts` in `examples/worked-examples/messaging/` and `exchange.ts` in `examples/worked-examples/exchange/`, run in-process; `paid-api.ts` in `examples/worked-examples/paid-api/` and `agent.ts` in `examples/worked-examples/agent/`, run against the test stack. `community.py`, `notary.py` and `vote.py` are the community, the notary and the vote in Python, run against a node; the other apps use the same calls under their Python names, which the earlier chapters' Python examples show, except the paid API and the agent, whose server is an Express app, and the publishing site, which uses the TypeScript Memeplex client library. Each file holds the app and, as its default export, a run of it that checks what it does. Grafana needs no file: it is configured with settings, which `tests/books/grafana.test.ts` checks against Herald and against the settings Grafana 10.4 has.
 
 Each app runs on a wallet of its own, so its current identity is its own. It still names that identity wherever Keymaster lets it, as `controller` when it creates an asset (a challenge, a credential, a vault, a dmail) and `identity` or the identity's name when it acts on one (checking an answer, binding a credential, a vault's items, sending dmail, receiving ecash), so that nothing changes if the app later shares a Keymaster service with other callers (chapter 12). Some calls still take no identity and act as the current one, such as `removeVaultMember` and `rotateVaultKey`, which the community uses to expel a member; an app that uses them on a shared service is exposed to another caller changing the current identity, which is why each app here has a wallet of its own.
 
@@ -21,7 +21,7 @@ Ending a membership revokes the credential, so it no longer matches at sign-in, 
 ```ts
 import { randomBytes } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // A community that admits members with a credential it issues. Members sign
 // in with the credential, read the vault the community shares with them, and
@@ -226,7 +226,7 @@ export default async function community({ keymaster, newKeymaster, log }: Book) 
 }
 ```
 
-*`13-community/community.ts`*
+*`worked-examples/community/community.ts`*
 
 Output:
 
@@ -473,7 +473,7 @@ async def community(book: Book) -> None:
 run(community)
 ```
 
-*`13-community/community.py`*
+*`worked-examples/community/community.py`*
 
 Output:
 
@@ -509,7 +509,7 @@ import express from 'express';
 import { PaymentRequest, getTokenMetadata } from '@cashu/cashu-ts';
 import type Keymaster from '@didcid/keymaster';
 import type { Challenge } from '@didcid/clients/keymaster-types';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // An API that charges for each call in ecash from its node's mint:
 //
@@ -746,7 +746,7 @@ export async function fund(wallet: Keymaster, amount: number) {
 }
 ```
 
-*`13-paid-api/paid-api.ts`*
+*`worked-examples/paid-api/paid-api.ts`*
 
 Output:
 
@@ -769,15 +769,15 @@ A token is a bearer instrument, so it travels only over HTTPS and is never logge
 
 The site is a Memeplex client (chapter 10) with an identity of its own. A user signs in, the site shows them a grant request as a link, and their wallet creates the grant on a registry the request lists. The site finds a signed-in user's grants with `grantsFrom`, keeps those in force that allow posts (`liveGrants`, `allows`), and publishes under the earliest. The user is the author of what the site publishes; the site holds it until it hands it over.
 
-A grant counts from when its creation is anchored, and a post is listed from when its own creation is anchored and the indexer has read it. On a node, the chain mediator anchors and the indexer reads the node's changes every few seconds; the example does both itself with `anchor` and `startIndexer` from [`node.ts`](../../book/examples/10-publishing/node.ts).
+A grant counts from when its creation is anchored, and a post is listed from when its own creation is anchored and the indexer has read it. On a node, the chain mediator anchors and the indexer reads the node's changes every few seconds; the example does both itself with `anchor` and `startIndexer` from [`node.ts`](source/examples/publishing/node.ts).
 
 ```ts
 import { randomBytes } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import { IndexerClient, MemeplexClient, allows, liveGrants } from '@didcid/memeplex/client';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
-import type { Book } from '../book.js';
-import { anchor, startIndexer } from '../10-publishing/node.js';
+import type { Book } from '../../../../../lib/book.js';
+import { anchor, startIndexer } from '../../publishing/node.js';
 
 // A publishing site: a Memeplex client with an identity of its own. Users sign
 // in with their wallets and grant the site the right to publish posts for
@@ -930,7 +930,7 @@ export default async function site({ keymaster, newKeymaster, gatekeeper, log }:
 }
 ```
 
-*`13-publishing/site.ts`*
+*`worked-examples/publishing/site.ts`*
 
 Output:
 
@@ -953,14 +953,14 @@ A site that keeps running needs what the example leaves out: a store for session
 
 A DID anchored on a chain gives an app a time that nobody can move earlier, including whoever created the DID. A version's `didDocumentMetadata.timestamp.upperBound` is the block that anchored it (chapter 3), so whatever that version holds existed by that block. The notary uses this to prove that a document existed by a given time without anyone having to trust the notary: the user stamps the document by creating an asset that holds its SHA-256 hash on `BTC:mainnet`, and anyone with the document and the stamp's DID checks it on a node of their own. A node answers what its own stored history says, so a checker who asks someone else's node trusts that node; running one's own node removes that trust, since it reads the anchoring block from the chain.
 
-The check reads the stamp's first version, the creation, with `versionSequence: 1`. The asset's controller can change it later, but every version is kept, so a later change gets a later block and leaves the first version's time as it was. The check does not rely on `confirmed`, because a creation counts as confirmed from the start; a stamp that no block has anchored yet has no upper bound, and proves nothing about time until it has one. The example anchors the stamp itself with `anchor` from [`node.ts`](../../book/examples/10-publishing/node.ts); on a node, the chain mediator anchors it in its next batch, which on Bitcoin takes as long as the node takes to fill and confirm a batch.
+The check reads the stamp's first version, the creation, with `versionSequence: 1`. The asset's controller can change it later, but every version is kept, so a later change gets a later block and leaves the first version's time as it was. The check does not rely on `confirmed`, because a creation counts as confirmed from the start; a stamp that no block has anchored yet has no upper bound, and proves nothing about time until it has one. The example anchors the stamp itself with `anchor` from [`node.ts`](source/examples/publishing/node.ts); on a node, the chain mediator anchors it in its next batch, which on Bitcoin takes as long as the node takes to fill and confirm a batch.
 
 ```ts
 import { createHash } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
-import type { Book } from '../book.js';
-import { anchor } from '../10-publishing/node.js';
+import type { Book } from '../../../../../lib/book.js';
+import { anchor } from '../../publishing/node.js';
 
 // The chain whose blocks give the time. A version's upper bound is the block
 // that anchored it, so the stamp must be created on a chain registry.
@@ -1060,7 +1060,7 @@ export default async function notary({ keymaster, newKeymaster, gatekeeper, log 
 }
 ```
 
-*`13-notary/notary.ts`*
+*`worked-examples/notary/notary.ts`*
 
 Output:
 
@@ -1190,7 +1190,7 @@ async def notary(book: Book) -> None:
 run(notary)
 ```
 
-*`13-notary/notary.py`*
+*`worked-examples/notary/notary.py`*
 
 Output:
 
@@ -1226,7 +1226,7 @@ An update replaces the asset's data as a whole component, and `mergeData` replac
 ```ts
 import type Keymaster from '@didcid/keymaster';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // One step in an item's life, as the holder at that step wrote it.
 export interface Record {
@@ -1341,7 +1341,7 @@ export default async function provenance({ keymaster, newKeymaster, gatekeeper, 
 }
 ```
 
-*`13-provenance/provenance.ts`*
+*`worked-examples/provenance/provenance.ts`*
 
 Output:
 
@@ -1392,7 +1392,7 @@ The folder runs on a wallet of its own, like the community, because `removeVault
 
 ```ts
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // A shared folder: a vault that its owner fills with files and shares with
 // other identities, who read it from their own wallets. Only the owner adds
@@ -1531,7 +1531,7 @@ export default async function fileSharing({ keymaster, newKeymaster, gatekeeper,
 }
 ```
 
-*`13-file-sharing/file-sharing.ts`*
+*`worked-examples/file-sharing/file-sharing.ts`*
 
 Output:
 
@@ -1612,7 +1612,7 @@ A member votes with `votePoll`, which makes the ballot an asset of the member's,
 
 ```ts
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // A club's election: the club keeps its members in a group, and a vote is a
 // poll whose voters are the members when it opens. The organiser, a member
@@ -1758,7 +1758,7 @@ export default async function clubVote({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`13-vote/vote.ts`*
+*`worked-examples/vote/vote.ts`*
 
 Output:
 
@@ -1928,7 +1928,7 @@ async def club_vote(book: Book) -> None:
 run(club_vote)
 ```
 
-*`13-vote/vote.py`*
+*`worked-examples/vote/vote.py`*
 
 Output:
 
@@ -1971,7 +1971,7 @@ A group chat is a group (chapter 7) owned by whoever starts it, whose members ar
 
 ```ts
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // A messenger: each user runs it on their own wallet, on their own device,
 // and it talks only to a node. There is no messaging server. A message is a
@@ -2135,7 +2135,7 @@ export default async function messaging({ newKeymaster, gatekeeper, log }: Book)
 }
 ```
 
-*`13-messaging/messaging.ts`*
+*`worked-examples/messaging/messaging.ts`*
 
 Output:
 
@@ -2189,7 +2189,7 @@ The exchange takes the listing off before it awaits the payment, so two buyers a
 import { randomUUID } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // How the exchange is paid. A real exchange takes ecash with receiveCashu or
 // a Lightning payment (chapter 9), as the paid API does; the example passes
@@ -2559,7 +2559,7 @@ export default async function exchange({ keymaster, newKeymaster, gatekeeper, lo
 }
 ```
 
-*`13-exchange/exchange.ts`*
+*`worked-examples/exchange/exchange.ts`*
 
 Output:
 
@@ -2608,8 +2608,8 @@ The agent checks each payment against its budget before it pays, and counts the 
 
 ```ts
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
-import { fund, startApi } from '../13-paid-api/paid-api.js';
+import type { Book } from '../../../../../lib/book.js';
+import { fund, startApi } from '../paid-api/paid-api.js';
 
 // An AI agent that pays for an API in ecash from a wallet of its own, within
 // a budget its owner set. The owner states in a credential that it stands
@@ -2728,7 +2728,7 @@ export default async function payingAgent({ keymaster, newKeymaster, log }: Book
 }
 ```
 
-*`13-agent/agent.ts`*
+*`worked-examples/agent/agent.ts`*
 
 Output:
 

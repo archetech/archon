@@ -6,7 +6,7 @@
 
 **It needs** chapter 2. Running a node needs a Linux host with Docker Compose and a checkout of the repository.
 
-**Examples:** none. The chapter shows configuration and commands; `tests/book/production.test.ts` checks every setting, profile and file it names against `sample.env` and `docker/compose`.
+**Examples:** none. The chapter shows configuration and commands; `tests/books/production.test.ts` checks every setting, profile and file it names against `sample.env` and `docker/compose`.
 
 The [deployment guide](../../deployment.md) is the full reference for running a node. This chapter covers what an app's developer needs to decide.
 

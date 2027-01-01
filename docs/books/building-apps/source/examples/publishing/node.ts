@@ -5,8 +5,8 @@ import DrawbridgeClient from '@didcid/clients/drawbridge';
 import type { GatekeeperEvent, GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
 import { MemeplexIndex } from '@didcid/memeplex';
 import type { ResolvedVersion } from '@didcid/memeplex';
-import { Sync } from '../../../../services/memeplex-indexer/src/sync.ts';
-import { createIndexerApp } from '../../../../services/memeplex-indexer/src/api.ts';
+import { Sync } from '../../../../../../services/memeplex-indexer/src/sync.ts';
+import { createIndexerApp } from '../../../../../../services/memeplex-indexer/src/api.ts';
 
 // What a node does for this chapter's examples, which they do themselves
 // because they run on a node in their own process: anchoring on a chain, which

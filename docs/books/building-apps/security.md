@@ -6,7 +6,7 @@
 
 **It needs** chapters 1 to 10. It collects what they say about security in one place and adds no new calls.
 
-**Examples:** `claims.ts`, run in-process, in `examples/14-security/`. `claims.py` is `claims.ts` in Python, run against a node.
+**Examples:** `claims.ts`, run in-process, in `examples/security/`. `claims.py` is `claims.ts` in Python, run against a node.
 
 ## What anyone can do
 
@@ -30,7 +30,7 @@ A DID's controller can still sign two competing updates. Nodes choose between th
 The example shows three of these. Mallory writes Alice's name on her own DID, lists Alice in a group of hers, and answers an app's challenge and transfers the response to Alice. None of it is Alice's doing, and none of it makes Alice the one who answered.
 
 ```ts
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // What anyone can write to a node, and what it does and does not prove.
 export default async function claims({ keymaster, newKeymaster, log }: Book) {
@@ -68,7 +68,7 @@ export default async function claims({ keymaster, newKeymaster, log }: Book) {
 }
 ```
 
-*`14-security/claims.ts`*
+*`security/claims.ts`*
 
 Output:
 
@@ -125,7 +125,7 @@ async def claims(book: Book) -> None:
 run(claims)
 ```
 
-*`14-security/claims.py`*
+*`security/claims.py`*
 
 Output:
 

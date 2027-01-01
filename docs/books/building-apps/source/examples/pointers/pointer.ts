@@ -1,4 +1,4 @@
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // A publisher keeps one DID that names its app's latest release. The DID
 // never changes; each release is a new version of it, signed by the

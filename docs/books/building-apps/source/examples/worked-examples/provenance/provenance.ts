@@ -1,6 +1,6 @@
 import type Keymaster from '@didcid/keymaster';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // One step in an item's life, as the holder at that step wrote it.
 export interface Record {

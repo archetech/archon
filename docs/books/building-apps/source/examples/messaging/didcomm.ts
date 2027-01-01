@@ -1,4 +1,4 @@
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Alice sends Bob a DIDComm message through the node's relay, and Bob fetches
 // it from his mailbox there.

@@ -1,5 +1,5 @@
 import type Keymaster from '@didcid/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Alice pays Bob by his DID: ecash locked to Bob's key, delivered to his
 // DIDComm mailbox.

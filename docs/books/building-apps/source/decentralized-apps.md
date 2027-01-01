@@ -1,4 +1,4 @@
-# 1. What a decentralized app is on Archon
+# What a decentralized app is on Archon
 
 **At the end of this chapter** you know the model the rest of the book relies on: what a DID is, what a node and a registry do, the difference between an agent and an asset, what an app keeps and what it never keeps, and which chapter covers each part an app may need.
 
@@ -22,7 +22,7 @@ Each DID names a registry, where its operations are ordered:
 - `hyperswarm` relays the DID's operations to the other nodes connected over the Hyperswarm network, at no cost, with best-effort delivery.
 - A chain registry, such as `BTC:mainnet`, shares the operations the same way and also anchors each one in a transaction on that chain, which gives it a position every node agrees on. It costs a fee and takes as long as the chain takes.
 
-A version of a DID is *confirmed* when it and every version before it arrived from the DID's registry: on `hyperswarm`, when a peer has shared them back; on a chain, when the chain has anchored them. Only a chain registry anchors. Confirmed is not final. A node that later learns of a competing operation chooses between the two by rules every node applies, and its answer can change. [One History, Everywhere](../presentations/convergence.html) explains how nodes agree.
+A version of a DID is *confirmed* when it and every version before it arrived from the DID's registry: on `hyperswarm`, when a peer has shared them back; on a chain, when the chain has anchored them. Only a chain registry anchors. Confirmed is not final. A node that later learns of a competing operation chooses between the two by rules every node applies, and its answer can change. [One History, Everywhere](../../../presentations/convergence.html) explains how nodes agree.
 
 ## Agents and assets
 

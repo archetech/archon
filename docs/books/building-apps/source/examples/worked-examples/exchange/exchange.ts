@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type Keymaster from '@didcid/keymaster';
 import type { GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../../lib/book.js';
 
 // How the exchange is paid. A real exchange takes ecash with receiveCashu or
 // a Lightning payment (chapter 9), as the paid API does; the example passes

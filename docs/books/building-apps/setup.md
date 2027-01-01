@@ -6,7 +6,7 @@
 
 **It needs** chapter 1, and Node.js 22.13 or later, or Python 3.12 or later for the Python examples. `library.ts` and `testing.ts` make their own node in the process; `library.py` needs a running node, and `service.ts` and `service.py` a running node with a Keymaster service.
 
-**Examples:** `library.ts` and `testing.ts`, run in-process, and `library.py`, `service.ts` and `service.py`, run against a node, all in `examples/02-setup/`.
+**Examples:** `library.ts` and `testing.ts`, run in-process, and `library.py`, `service.ts` and `service.py`, run against a node, all in `examples/setup/`.
 
 ## Which node
 
@@ -37,7 +37,7 @@ import path from 'node:path';
 import Keymaster from '@didcid/keymaster';
 import WalletJson from '@didcid/keymaster/wallet/json';
 import CipherNode from '@didcid/cipher/node';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // A Keymaster library in the app's own process, with its wallet in a JSON file.
 export default async function library({ gatekeeper, log }: Book) {
@@ -86,7 +86,7 @@ export default async function library({ gatekeeper, log }: Book) {
 }
 ```
 
-*`02-setup/library.ts`*
+*`setup/library.ts`*
 
 Output:
 
@@ -161,7 +161,7 @@ async def library(book: Book) -> None:
 run(library)
 ```
 
-*`02-setup/library.py`*
+*`setup/library.py`*
 
 Output:
 
@@ -182,7 +182,7 @@ After a restart: [
 
 ```ts
 import KeymasterClient from '@didcid/clients/keymaster';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // The same through a Keymaster service. The service holds the wallet; the app
 // calls it with the service's admin key, which it reads from its
@@ -218,7 +218,7 @@ export default async function service({ log }: Book) {
 }
 ```
 
-*`02-setup/service.ts`*
+*`setup/service.ts`*
 
 Output:
 
@@ -263,7 +263,7 @@ keymaster.remove_id("Example app")
 print("Current identity put back:", keymaster.get_current_id() == before)
 ```
 
-*`02-setup/service.py`*
+*`setup/service.py`*
 
 Output:
 
@@ -314,7 +314,7 @@ An app's tests do not need a running node, Docker or a chain. A Gatekeeper can r
 
 Each test makes a new node, so tests do not see each other's DIDs, and a second user, or a second device of one user, is another Keymaster on the same node.
 
-One thing a node does needs doing in the test. An update on `hyperswarm`, the default registry, is pending until the node's Hyperswarm mediator has shared it and merged it back, which a running node does within seconds; a test node has no mediator. The example's node merges each update back as soon as it is made, so a test reads its own updates as confirmed, as an app does on a running node a few seconds later. The book's own examples run on such a node (`tests/book/examples.test.ts`).
+One thing a node does needs doing in the test. An update on `hyperswarm`, the default registry, is pending until the node's Hyperswarm mediator has shared it and merged it back, which a running node does within seconds; a test node has no mediator. The example's node merges each update back as soon as it is made, so a test reads its own updates as confirmed, as an app does on a running node a few seconds later. The book's own examples run on such a node (`tests/books/examples.test.ts`).
 
 ```ts
 import assert from 'node:assert/strict';
@@ -325,7 +325,7 @@ import Keymaster from '@didcid/keymaster';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import CipherNode from '@didcid/cipher/node';
 import type { GatekeeperEvent, Operation } from '@didcid/clients/gatekeeper-types';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // The code under test: an app function that gives an identity a display name,
 // and one that reads another identity's name from its DID.
@@ -402,7 +402,7 @@ export default async function testing({ log }: Book) {
 }
 ```
 
-*`02-setup/testing.ts`*
+*`setup/testing.ts`*
 
 Output:
 
@@ -413,7 +413,7 @@ And her change to it: Alice
 
 The example checks its results with `node:assert`, which throws on a failure, so the same checks work inside any test runner: call the function from a test, as the book's own tests call each example's default export.
 
-Anchoring is the other thing a test does itself. A test node has no chain mediator, so nothing on a chain registry is ever anchored unless the test anchors it, by adding a block and importing the operations waiting for the registry as that block's receipts. Memeplex needs this, because it attributes objects only on the mainnets it permits and a grant is valid only there: add `BTC:mainnet` to the node's `registries` and anchor what the test publishes. Chapter 10's examples do so with `anchor` in `examples/10-publishing/node.ts`. Do not add a test registry to make a grant valid elsewhere; the verifier would not accept it.
+Anchoring is the other thing a test does itself. A test node has no chain mediator, so nothing on a chain registry is ever anchored unless the test anchors it, by adding a block and importing the operations waiting for the registry as that block's receipts. Memeplex needs this, because it attributes objects only on the mainnets it permits and a grant is valid only there: add `BTC:mainnet` to the node's `registries` and anchor what the test publishes. Chapter 10's examples do so with `anchor` in `examples/publishing/node.ts`. Do not add a test registry to make a grant valid elsewhere; the verifier would not accept it.
 
 An app that talks to a Keymaster service or a Drawbridge over HTTP is tested against the test stack instead, as the book's stack examples are; the book's README says how to start it.
 

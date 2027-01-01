@@ -1,4 +1,4 @@
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // An issuer changes the kind of credential it issues: first by adding a field
 // to its schema, then by moving to a new schema.

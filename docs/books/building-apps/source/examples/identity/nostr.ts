@@ -1,5 +1,5 @@
 import CipherNode from '@didcid/cipher/node';
-import type { Book } from '../book.js';
+import type { Book } from '../../../../lib/book.js';
 
 // Two identities get Nostr keys, publish them on their DIDs, sign an event
 // and exchange a NIP-44 message.

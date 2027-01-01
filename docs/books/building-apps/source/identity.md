@@ -1,10 +1,10 @@
-# 3. Identity
+# Identity
 
 **At the end of this chapter** you can create an identity, read it back at any version, give DIDs names in a wallet, publish data on an identity, back up a wallet and recover it from its recovery phrase, check that a wallet can still sign for an identity, use an identity on Nostr, and find DIDs by their public data and follow the changes to them on a node.
 
 **It needs** a Keymaster with a wallet, connected to a node. Chapter 2 explains how to get one; the examples here are given one.
 
-**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts`, `nostr.ts` and `find-and-follow.ts`, all in `examples/03-identity/`. `create-and-resolve.py` is `create-and-resolve.ts` in Python, run against a node.
+**Examples:** `create-and-resolve.ts`, `aliases.ts`, `backup-and-recover.ts`, `repair.ts`, `nostr.ts` and `find-and-follow.ts`, all in `examples/identity/`. `create-and-resolve.py` is `create-and-resolve.ts` in Python, run against a node.
 
 ## Creating an identity
 
@@ -36,11 +36,11 @@ Every version of the history the node has accepted stays readable. A version tha
 - `versionId`: the version whose operation has that content identifier;
 - `confirm: true`: the latest confirmed version.
 
-<!-- example: 03-identity/create-and-resolve.ts -->
+<!-- example: identity/create-and-resolve.ts -->
 
 In Python:
 
-<!-- example: 03-identity/create-and-resolve.py -->
+<!-- example: identity/create-and-resolve.py -->
 
 ## Public data
 
@@ -60,7 +60,7 @@ A name is at most 32 characters by default, contains no slash and no unprintable
 
 A wallet can hold several identities, for example one for personal use and one for work. Each is created with `createId`, and the newest is the current one. `listIds()` lists them by name, `getCurrentId()` returns the current one, and `setCurrentId(name)` changes it. The current identity is the one that signs and acts when a method is not told which identity to use. A Keymaster service has one wallet, so every caller of the service shares its current identity; chapter 2 comes back to this.
 
-<!-- example: 03-identity/aliases.ts -->
+<!-- example: identity/aliases.ts -->
 
 ## Backups and recovery
 
@@ -73,7 +73,7 @@ The phrase recovers the keys but not the rest of the wallet: which identities it
 
 A backup reflects the wallet when it was made. Make a new one after creating an identity or adding names the user would want back.
 
-<!-- example: 03-identity/backup-and-recover.ts -->
+<!-- example: identity/backup-and-recover.ts -->
 
 ## Keys
 
@@ -81,7 +81,7 @@ A backup reflects the wallet when it was made. Make a new one after creating an 
 
 A DID document can end up in a state where the wallet cannot sign for it, for example when a document edited by hand no longer lists its signing key under `capabilityInvocation`. `checkDID(did)` reports such problems as `issues`, says whether the wallet can fix them (`canRepair`) and, if it can, the change it would make (`changes`). `repairDID(did)` makes that change. A healthy identity has no issues. For the wallet as a whole, `checkWallet()` counts the DIDs it holds that no longer resolve or were deleted, and `fixWallet()` removes the deleted ones.
 
-<!-- example: 03-identity/repair.ts -->
+<!-- example: identity/repair.ts -->
 
 ## Nostr
 
@@ -96,7 +96,7 @@ A name registered with Herald (chapter 5) also works as a Nostr address: Herald 
 
 The published key is a claim like any other public data (chapter 14): it says which Nostr key the identity uses, and an event signed by that key was signed by whoever holds it, which after `exportNsec` includes the Nostr client it was given to.
 
-<!-- example: 03-identity/nostr.ts -->
+<!-- example: identity/nostr.ts -->
 
 ## Finding DIDs and following changes
 
@@ -122,4 +122,4 @@ Sequences and epochs belong to one node and one build of its histories. Never co
 
 A DID that changed can stop matching, and a DID the app has not seen can start to. The feed lists every DID that changed, so the app tests each against its own rule, as the example does, rather than asking `queryDocs` again for each page.
 
-<!-- example: 03-identity/find-and-follow.ts -->
+<!-- example: identity/find-and-follow.ts -->
