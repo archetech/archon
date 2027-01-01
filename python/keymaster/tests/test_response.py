@@ -792,6 +792,18 @@ def _expiring_challenge(testbed, monkeypatch):
     return km, bob, challenge_did, clock
 
 
+def test_an_expiry_that_cannot_be_read_counts_as_passed(testbed):
+    km = testbed.keymaster
+    run(km.create_id("Victor"))
+    run(km.create_id("Bob"))
+    run(km.set_current_id("Victor"))
+    challenge_did = run(km.create_challenge({}, {"validUntil": "2099-12-31T23:59:60Z"}))
+    run(km.set_current_id("Bob"))
+
+    with pytest.raises(KeymasterError, match="Invalid parameter: challenge expired"):
+        run(km.create_response(challenge_did))
+
+
 def test_create_response_refuses_an_expired_challenge(testbed, monkeypatch):
     km, _, challenge_did, clock = _expiring_challenge(testbed, monkeypatch)
     clock["now"] = _at(6)

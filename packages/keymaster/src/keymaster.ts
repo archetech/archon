@@ -4661,8 +4661,11 @@ export default class Keymaster implements KeymasterInterface {
             return false;
         }
 
+        // An expiry that cannot be read, such as a leap second, which the
+        // Gatekeeper accepts and Date.parse does not, counts as passed.
+        const end = Date.parse(validUntil);
         const now = at === undefined ? Date.now() : Date.parse(at);
-        return now > Date.parse(validUntil);
+        return Number.isNaN(end) || now > end;
     }
 
     // Who answered a challenge: the controller of the response, when the

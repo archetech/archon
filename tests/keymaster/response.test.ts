@@ -1240,6 +1240,26 @@ describe('challenge expiry', () => {
         return { bob, challenge };
     }
 
+    it('treats an expiry it cannot read as passed', async () => {
+        await keymaster.createId('Victor');
+        await keymaster.createId('Bob');
+        await keymaster.setCurrentId('Victor');
+        const challenge = await keymaster.createChallenge({});
+        await keymaster.setCurrentId('Bob');
+
+        // This Keymaster creates no leap-second expiry, but the Gatekeeper
+        // accepts one from another client.
+        const resolve = keymaster.resolveDID.bind(keymaster);
+        jest.spyOn(keymaster, 'resolveDID').mockImplementation(async (did, options) => {
+            const doc = await resolve(did, options);
+            return did === challenge
+                ? { ...doc, didDocumentRegistration: { ...doc.didDocumentRegistration!, validUntil: '2099-12-31T23:59:60Z' } }
+                : doc;
+        });
+
+        await expect(keymaster.createResponse(challenge)).rejects.toThrow('Invalid parameter: challenge expired');
+    });
+
     it('refuses to answer an expired challenge', async () => {
         const { challenge } = await challengeFor(5);
         jest.setSystemTime(new Date(at(6)));

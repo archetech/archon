@@ -5855,10 +5855,12 @@ class Keymaster:
         valid_until = (challenge_doc.get("didDocumentRegistration") or {}).get("validUntil")
         if not valid_until:
             return False
+        # An expiry that cannot be read, such as a leap second, which the
+        # Gatekeeper accepts, counts as passed.
         try:
             end = cls._parse_version_time(valid_until)
         except ValueError:
-            return False
+            return True
         now = dt.datetime.fromtimestamp(time.time(), dt.timezone.utc) if at is None else cls._parse_version_time(at)
         return now > end
 
