@@ -1136,3 +1136,52 @@ describe('verifyResponse historical', () => {
         expect((await verifyAt(response, 40)).match).toBe(false);
     });
 });
+
+describe('challenge expiry', () => {
+    const T0 = '2026-09-01T00:00:00.000Z';
+    const at = (minutes: number) => new Date(Date.parse(T0) + minutes * 60_000).toISOString();
+
+    beforeEach(() => {
+        jest.useFakeTimers({
+            now: new Date(T0),
+            doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval',
+                'setTimeout', 'clearTimeout', 'queueMicrotask', 'hrtime', 'performance'],
+        });
+    });
+
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
+    async function challengeFor(minutes: number) {
+        await keymaster.createId('Victor');
+        const bob = await keymaster.createId('Bob');
+        await keymaster.setCurrentId('Victor');
+        const challenge = await keymaster.createChallenge({}, { validUntil: at(minutes) });
+        await keymaster.setCurrentId('Bob');
+        return { bob, challenge };
+    }
+
+    it('refuses to answer an expired challenge', async () => {
+        const { challenge } = await challengeFor(5);
+        jest.setSystemTime(new Date(at(6)));
+
+        await expect(keymaster.createResponse(challenge)).rejects.toThrow('Invalid parameter: challenge expired');
+    });
+
+    it('does not match a response verified after the challenge expired', async () => {
+        const { bob, challenge } = await challengeFor(5);
+        const response = await keymaster.createResponse(challenge);
+        await keymaster.setCurrentId('Victor');
+
+        expect((await keymaster.verifyResponse(response)).match).toBe(true);
+
+        jest.setSystemTime(new Date(at(6)));
+        const late = await keymaster.verifyResponse(response);
+        expect(late.match).toBe(false);
+        expect(late.responder).toBe(bob);
+
+        // A verification as of a time before the expiry still matches.
+        expect((await keymaster.verifyResponse(response, { versionTime: at(1) })).match).toBe(true);
+    });
+});

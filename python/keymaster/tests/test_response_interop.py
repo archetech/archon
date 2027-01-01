@@ -8,8 +8,10 @@ tests/keymaster/generate-response-interop-vectors.mjs produces (#1300).
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime
 import json
 from pathlib import Path
+import time
 from typing import Any
 
 import pytest
@@ -53,6 +55,9 @@ def verifier(monkeypatch) -> Keymaster:
         passphrase=FIXTURE["passphrase"],
     )
     run(keymaster.set_current_id(DIRECTION["verifier"]["name"]))
+    # The fixture's challenges expired long ago; verify as of when it was made.
+    recorded = datetime.fromisoformat(FIXTURE["recordedAt"].replace("Z", "+00:00")).timestamp()
+    monkeypatch.setattr(time, "time", lambda: recorded)
     return keymaster
 
 

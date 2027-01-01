@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime
 import json
+import time
 
 import pytest
 
@@ -773,3 +775,42 @@ def test_verify_response_does_not_repeat_a_responder_its_contents_name(testbed):
     assert verify["match"] is False
     assert "responder" not in verify
 
+
+
+def _expiring_challenge(testbed, monkeypatch):
+    # Victor's challenge is valid until minute 5; Bob answers at minute 1.
+    km = testbed.keymaster
+    testbed.gatekeeper.historical = True
+    testbed.gatekeeper.now = _at(0)
+    clock = {"now": _at(1)}
+    monkeypatch.setattr(time, "time", lambda: datetime.fromisoformat(clock["now"].replace("Z", "+00:00")).timestamp())
+    run(km.create_id("Victor"))
+    bob = run(km.create_id("Bob"))
+    run(km.set_current_id("Victor"))
+    challenge_did = run(km.create_challenge({}, {"validUntil": _at(5)}))
+    run(km.set_current_id("Bob"))
+    return km, bob, challenge_did, clock
+
+
+def test_create_response_refuses_an_expired_challenge(testbed, monkeypatch):
+    km, _, challenge_did, clock = _expiring_challenge(testbed, monkeypatch)
+    clock["now"] = _at(6)
+
+    with pytest.raises(KeymasterError, match="Invalid parameter: challenge expired"):
+        run(km.create_response(challenge_did))
+
+
+def test_verify_response_does_not_match_after_the_challenge_expired(testbed, monkeypatch):
+    km, bob, challenge_did, clock = _expiring_challenge(testbed, monkeypatch)
+    response_did = run(km.create_response(challenge_did))
+    run(km.set_current_id("Victor"))
+
+    assert run(km.verify_response(response_did))["match"] is True
+
+    clock["now"] = _at(6)
+    late = run(km.verify_response(response_did))
+    assert late["match"] is False
+    assert late["responder"] == bob
+
+    # A verification as of a time before the expiry still matches.
+    assert run(km.verify_response(response_did, {"versionTime": _at(2)}))["match"] is True
