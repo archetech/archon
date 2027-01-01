@@ -3,6 +3,27 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [0.9.0](https://github.com/archetech/archon/compare/@didcid/cipher@0.8.0...@didcid/cipher@0.9.0) (2027-01-01)
+
+
+### Bug Fixes
+
+* **keymaster:** encrypt wallets with at least 100,000 PBKDF2 iterations outside test mode ([#2269](https://github.com/archetech/archon/issues/2269)) ([eab2087](https://github.com/archetech/archon/commit/eab2087c2e598a27da5281dd9c73868a4838fe1f))
+
+
+### Features
+
+* **herald:** support Nostr zaps (NIP-57) to name@domain ([#2335](https://github.com/archetech/archon/issues/2335)) ([49aa0bc](https://github.com/archetech/archon/commit/49aa0bc54742a80a5a11cae18a01bc9db80860b3)), closes [#2332](https://github.com/archetech/archon/issues/2332)
+
+
+### Performance Improvements
+
+* **gatekeeper:** remember recent signature verification results ([#2285](https://github.com/archetech/archon/issues/2285)) ([5ab797f](https://github.com/archetech/archon/commit/5ab797fc3ed422e5e784d325c74b2e937614a4b5)), closes [#1651](https://github.com/archetech/archon/issues/1651)
+
+
+
+
+
 # [0.8.0](https://github.com/archetech/archon/compare/@didcid/cipher@0.7.0...@didcid/cipher@0.8.0) (2026-12-18)
 
 **Note:** Version bump only for package @didcid/cipher

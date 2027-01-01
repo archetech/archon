@@ -3,6 +3,31 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [0.3.0](https://github.com/archetech/archon/compare/@didcid/memeplex@0.2.0...@didcid/memeplex@0.3.0) (2027-01-01)
+
+
+### Bug Fixes
+
+* **memeplex:** bound collection contents, walks and find results in the indexer ([#2251](https://github.com/archetech/archon/issues/2251)) ([f3031d7](https://github.com/archetech/archon/commit/f3031d77b8c8a0536c5174eebdc7147571f081ec))
+* **memepool:** batch and keep card reads, and wait out a 429 ([#2311](https://github.com/archetech/archon/issues/2311)) ([51bb20a](https://github.com/archetech/archon/commit/51bb20a306ad80f6701989a1da52324816900424))
+
+
+### Features
+
+* **keymaster:** publish Memeplex collections and feeds ([#2352](https://github.com/archetech/archon/issues/2352)) ([28c41d8](https://github.com/archetech/archon/commit/28c41d8cb5d5f94cc76b6266f35c4e62fe960c63))
+* **keymaster:** store a Memeplex paper's PDF and source ([#2353](https://github.com/archetech/archon/issues/2353)) ([9413042](https://github.com/archetech/archon/commit/94130420ff91595ac9f685f88c4abcf2ce905eca)), closes [#2351](https://github.com/archetech/archon/issues/2351)
+* **memepool:** let a user pin publications to their profile ([#2301](https://github.com/archetech/archon/issues/2301)) ([e6c5ec4](https://github.com/archetech/archon/commit/e6c5ec408c26dc9332884c6082216a7d3b1fbc5e)), closes [#2299](https://github.com/archetech/archon/issues/2299)
+* **memepool:** show short posts' thumbnails in a collection, and name Previous and Next by entry title ([#2300](https://github.com/archetech/archon/issues/2300)) ([8f19c61](https://github.com/archetech/archon/commit/8f19c619d057c9549c830878388be0f8df4d972c)), closes [#2298](https://github.com/archetech/archon/issues/2298)
+
+
+### Performance Improvements
+
+* **memeplex:** find publications through a word and tag index instead of scanning the index ([#2263](https://github.com/archetech/archon/issues/2263)) ([86958ab](https://github.com/archetech/archon/commit/86958ab4ae65631590ed67599ba0b70d2300576c)), closes [#2253](https://github.com/archetech/archon/issues/2253)
+
+
+
+
+
 # 0.2.0 (2026-12-18)
 
 

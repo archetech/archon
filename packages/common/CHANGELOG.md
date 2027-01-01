@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [0.8.0](https://github.com/archetech/archon/compare/@didcid/common@0.7.0...@didcid/common@0.8.0) (2027-01-01)
+
+
+### Bug Fixes
+
+* **tor:** retry a failed onion probe on a new circuit ([#2294](https://github.com/archetech/archon/issues/2294)) ([e723d19](https://github.com/archetech/archon/commit/e723d19b1ac8f48019ddd50950e73e294fee8a15))
+
+
+
+
+
 # [0.7.0](https://github.com/archetech/archon/compare/@didcid/common@0.6.0...@didcid/common@0.7.0) (2026-12-18)
 
 

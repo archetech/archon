@@ -3,6 +3,43 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [0.11.0](https://github.com/archetech/archon/compare/@didcid/keymaster@0.10.0...@didcid/keymaster@0.11.0) (2027-01-01)
+
+
+### Bug Fixes
+
+* **herald:** act as Herald without changing the Keymaster's current identity ([#2378](https://github.com/archetech/archon/issues/2378)) ([2764c6d](https://github.com/archetech/archon/commit/2764c6da5ea9e93d5f8fc68e618f65fe7154d3a2))
+* **herald:** create and verify sign-in challenges as Herald ([#2364](https://github.com/archetech/archon/issues/2364)) ([9113436](https://github.com/archetech/archon/commit/9113436463b1f05baadc39f860c70df9fc5711e1))
+* **herald:** read only unread Dmail in the email poll ([#2424](https://github.com/archetech/archon/issues/2424)) ([12e020a](https://github.com/archetech/archon/commit/12e020a3f5c6bbbd5b7f4f92eac21a19b243bd30)), closes [#2408](https://github.com/archetech/archon/issues/2408)
+* **keymaster:** add rotateVaultKey so a removed vault member cannot read later items ([#2370](https://github.com/archetech/archon/issues/2370)) ([ff2be87](https://github.com/archetech/archon/commit/ff2be87d9b5ebc5e348b6feadf7165c5ccd9cfac)), closes [#2361](https://github.com/archetech/archon/issues/2361)
+* **keymaster:** count only the ballots of a poll's current voters ([#2453](https://github.com/archetech/archon/issues/2453)) ([249e331](https://github.com/archetech/archon/commit/249e331cfb90e06c30c60549a8e75b082674ca85))
+* **keymaster:** decode a Cashu payment request's bytes alike in both ports ([#2247](https://github.com/archetech/archon/issues/2247)) ([4e403d8](https://github.com/archetech/archon/commit/4e403d8263577c729faa14964e45339d77f47d1d)), closes [#1902](https://github.com/archetech/archon/issues/1902)
+* **keymaster:** give each identity a Nostr key of its own, derived by NIP-06 ([#2449](https://github.com/archetech/archon/issues/2449)) ([36df483](https://github.com/archetech/archon/commit/36df4836a2a5b8ad36378fd6d8ed75efa7020414)), closes [#2434](https://github.com/archetech/archon/issues/2434)
+* **keymaster:** keep wallet entries that do not resolve in fixWallet ([#2308](https://github.com/archetech/archon/issues/2308)) ([9cee4a5](https://github.com/archetech/archon/commit/9cee4a520c81a01872c886fae3e34f25248b6fc2)), closes [#2307](https://github.com/archetech/archon/issues/2307)
+* **keymaster:** refuse a NIP-44 plaintext with a lone surrogate ([#2347](https://github.com/archetech/archon/issues/2347)) ([40afd1e](https://github.com/archetech/archon/commit/40afd1e0c74e73686ec82ecab8b57d56b55c6fa4))
+* **keymaster:** refuse an expired challenge ([#2450](https://github.com/archetech/archon/issues/2450)) ([b1b69ec](https://github.com/archetech/archon/commit/b1b69ec640c668fe9363041de3dcc9ed09af9186)), closes [#2431](https://github.com/archetech/archon/issues/2431)
+* **keymaster:** reject a signed DIDComm message whose sender is not its signer ([#2258](https://github.com/archetech/archon/issues/2258)) ([ccc6514](https://github.com/archetech/archon/commit/ccc6514fe9af3124ebd4a8f93f520fbabce5f6e7))
+* **keymaster:** report owned assets the wallet is missing, and offer Fix for them ([#2330](https://github.com/archetech/archon/issues/2330)) ([4ccdd05](https://github.com/archetech/archon/commit/4ccdd05083f4d532a15699a53c8d5fe8d3e3d903)), closes [#2329](https://github.com/archetech/archon/issues/2329)
+* **keymaster:** report why a wallet recovery failed, and find keys rotated after the backup ([#2452](https://github.com/archetech/archon/issues/2452)) ([429894f](https://github.com/archetech/archon/commit/429894fdc2e6efbc6df76af7553705c74c3e25b5)), closes [#2432](https://github.com/archetech/archon/issues/2432) [#2433](https://github.com/archetech/archon/issues/2433)
+* **keymaster:** save wallets atomically, and limit request bodies ([#2322](https://github.com/archetech/archon/issues/2322)) ([99d1d06](https://github.com/archetech/archon/commit/99d1d068cf31fde66dee71242a801203ca5cbe6e)), closes [#2304](https://github.com/archetech/archon/issues/2304)
+* **keymaster:** send the node mint the upstream key and bound what an added mint can charge and send ([#2255](https://github.com/archetech/archon/issues/2255)) ([b2bed06](https://github.com/archetech/archon/commit/b2bed06c87388e2431345ab047008a514f5586c3))
+* **keymaster:** take a Dmail's sender and a ballot's voter from the asset's creator, and check a credential's subject ([#2447](https://github.com/archetech/archon/issues/2447)) ([42ee328](https://github.com/archetech/archon/commit/42ee328e0e4f14478334645d281ec73245bf213f))
+
+
+### Features
+
+* **gatekeeper:** index assets by controller ([#2323](https://github.com/archetech/archon/issues/2323)) ([a3d8e1b](https://github.com/archetech/archon/commit/a3d8e1b868d8de749024f37be0f727d443c6977f))
+* **keymaster:** add NIP-44 v2 encryption and decryption for Nostr identities ([#2341](https://github.com/archetech/archon/issues/2341)) ([e07e346](https://github.com/archetech/archon/commit/e07e346a874147617a73314099695ab00dbadd74)), closes [#239](https://github.com/archetech/archon/issues/239)
+* **keymaster:** back up wallets without owned lists, and rebuild them on recovery ([#2325](https://github.com/archetech/archon/issues/2325)) ([0be7806](https://github.com/archetech/archon/commit/0be78061105cc5a63f005dbd727e5633ec67e96f)), closes [#2304](https://github.com/archetech/archon/issues/2304)
+* **keymaster:** keep browser wallets' owned assets in IndexedDB ([#2327](https://github.com/archetech/archon/issues/2327)) ([8eceb6f](https://github.com/archetech/archon/commit/8eceb6f87fe4eeb74f7efdb09bbf856ee92e8912))
+* **keymaster:** keep owned assets in a store of their own ([#2326](https://github.com/archetech/archon/issues/2326)) ([7c2037f](https://github.com/archetech/archon/commit/7c2037f116785b18a541b253476279400cfe407c)), closes [#2304](https://github.com/archetech/archon/issues/2304) [#2304](https://github.com/archetech/archon/issues/2304) [#2304](https://github.com/archetech/archon/issues/2304)
+* **keymaster:** publish Memeplex collections and feeds ([#2352](https://github.com/archetech/archon/issues/2352)) ([28c41d8](https://github.com/archetech/archon/commit/28c41d8cb5d5f94cc76b6266f35c4e62fe960c63))
+* **keymaster:** store a Memeplex paper's PDF and source ([#2353](https://github.com/archetech/archon/issues/2353)) ([9413042](https://github.com/archetech/archon/commit/94130420ff91595ac9f685f88c4abcf2ce905eca)), closes [#2351](https://github.com/archetech/archon/issues/2351)
+
+
+
+
+
 # [0.10.0](https://github.com/archetech/archon/compare/@didcid/keymaster@0.9.0...@didcid/keymaster@0.10.0) (2026-12-18)
 
 
