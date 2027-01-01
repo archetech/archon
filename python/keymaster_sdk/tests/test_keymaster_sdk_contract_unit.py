@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from pathlib import Path
 import requests
 import sys
@@ -683,3 +685,8 @@ def test_list_dmail_sends_the_identity_and_tag(monkeypatch):
         ("GET", "http://unit.test/api/v1/dmail", {"params": {}}),
         ("GET", "http://unit.test/api/v1/dmail", {"params": {"identity": "Herald", "tag": "unread"}}),
     ]
+
+    for bad in (None, "", 5):
+        with pytest.raises(sdk.KeymasterError, match="Invalid parameter: tag"):
+            sdk.list_dmail({"tag": bad})
+    assert len(calls) == 2

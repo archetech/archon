@@ -773,8 +773,12 @@ def revoke_did(did):
 
 def list_dmail(options=None):
     params = _identity(options)
-    tag = (options or {}).get("tag")
-    if tag is not None:
+    # A tag that is given must be a non-empty string; None would be left out of
+    # the query and read the whole mailbox.
+    if options and "tag" in options:
+        tag = options["tag"]
+        if not isinstance(tag, str) or tag == "":
+            raise KeymasterError("Invalid parameter: tag")
         params["tag"] = tag
     response = proxy_request("GET", f"{_keymaster_api}/dmail", params=params)
     return response["dmail"]
