@@ -411,6 +411,8 @@ export default class Keymaster implements KeymasterInterface {
             maxAliasLength: this.maxAliasLength,
             decryptVault: vault => this.decryptVault(vault),
             generateSaltedId: (vault, memberDID) => this.generateSaltedId(vault, memberDID),
+            decryptResolvedJSON: (doc, identity) => this.decryptResolvedJSON(doc, identity),
+            resolveVersions: dids => this.gatekeeper.resolveVersions(dids),
         });
         this.didcomm = new DidComm(this, {
             loadStoredWallet: () => this.loadStoredWallet(),

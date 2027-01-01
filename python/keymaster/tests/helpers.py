@@ -150,6 +150,17 @@ class FakeGatekeeper:
                 "didDocumentMetadata": {},
             }
         options = options or {}
+        version_id = options.get("versionId")
+        if version_id:
+            # Each version is found by its ID, as Gatekeeper finds it, whether
+            # or not the test opts in to historical resolution.
+            for version in self.history.get(did, []):
+                if version["didDocumentMetadata"].get("versionId") == version_id:
+                    return deepcopy(version)
+            return {
+                "didResolutionMetadata": {"error": "notFound"},
+                "didDocumentMetadata": {},
+            }
         version_time = options.get("versionTime")
         version_sequence = options.get("versionSequence")
         if not self.historical or (not version_time and not version_sequence):
