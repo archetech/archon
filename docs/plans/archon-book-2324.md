@@ -68,15 +68,15 @@ The docs site is GitHub Pages from `docs/`, which renders Markdown. `docs/index.
 
 ### On Memeplex
 
-The book is published as a Memeplex collection: each chapter is an article (a `post` with a title, whose body is the chapter's built Markdown), and the collection lists the chapters, with headings for its parts. Entries name chapters without a `version`, so the collection follows each chapter's latest version. Each chapter states `part-of` the collection, so the indexer shows each chapter as published in the book, with Previous and Next.
+The book is published as a Memeplex collection: each chapter is an article (a `post` with a title, whose body is the chapter's built Markdown), and the collection lists the chapters in the book's order. The book has no parts, so the list has no headings. Entries name chapters without a `version`, so the collection follows each chapter's latest version. Each chapter states `part-of` the collection, so the indexer shows each chapter as published in the book, with Previous and Next.
 
-`scripts/publish-book.mjs` does this with a Keymaster, as the author:
+`scripts/publish-book.mjs <book> <release tag>` does this through a Keymaster service, with `memeplexPublish` and `memeplexEdit`. It reads the built book from the release's tag, so the version the book says it was checked against is a released one, and it makes each link to a file outside the book absolute: to the docs site for an HTML page, and otherwise to that tag on GitHub.
 
-1. it publishes each chapter that has no DID yet as an article with Keymaster's `memeplexPublish`, under the author's own key and with no grant, on a permitted registry; this stores the chapter's Markdown as the article's body;
-2. it builds the collection document from `docs/book/README.md`'s table of contents and the chapters' DIDs, checks it with `readCollectionOrWhy` from `@didcid/memeplex` and stops on any problem it reports, because the client library checks only the collection object and the indexer ignores a document that breaks a rule; it stores the document on the node and publishes or edits the collection with `publishOwn` and `editOwn` from `@didcid/memeplex/client`, with `content` set to the reference `{ cid, type: "application/json", bytes }` of the stored document; neither Keymaster publishes a collection yet (#2350), and once one does, this step uses `memeplexPublish` too;
-3. it edits each chapter with `memeplexEdit`, giving all its fields, its Markdown as the body and a `part-of` relation to the collection's current version, since an edit replaces every field of the object; a chapter that has not changed and already states `part-of` is left alone.
+1. It publishes each chapter that has no DID yet, under the author's own key and with no grant, on `BTC:mainnet`. The chapter's heading is the article's title, its line in the contents is the summary, and the rest is the body. What the title page says about the book (how to read the examples, and the license) is an article before the first chapter, "About this book"; as the collection's `text` it would be shown in place of the contents.
+2. It publishes the collection, or edits it if it has changed: the line under the book's title is its summary, and the articles' DIDs are its entries.
+3. It edits each chapter to state `part-of` the collection's current version. An object that is already as it should be is left alone.
 
-It keeps the DIDs it published in `docs/book/published.json`, so a later run edits the same objects instead of creating new ones. It runs by hand for a release, not in CI, because publishing anchors operations on a chain and is signed with the author's key.
+It keeps the author and the DIDs in `docs/books/<book>/source/published.json`, so a later run edits the same objects instead of creating new ones, and one that stopped part way can be run again. It runs by hand for a release, not in CI, because publishing anchors operations on a chain and is signed with the author's key.
 
 ## Chapters
 
@@ -257,7 +257,7 @@ The four open questions in #2324, with a recommendation for each:
 
 - **TypeScript only, or TypeScript and Python side by side?** Recommended: TypeScript in every chapter, and Python next to it where the Python SDK (`python/keymaster_sdk`) does the same. The Python SDK is a client of a Keymaster service, so its examples run only against the test stack. Showing both doubles every example, but it shows that the two Keymasters are drop-in replacements for each other.
 - **One book, or a short guide for agents and a longer book for humans?** Recommended: one book. Chapter 10 is for agents, and `llms.txt` lets an agent load only what it needs. Two texts that cover the same ground drift apart, and an agent cannot tell which one is current.
-- **Who is named as the author: a person, or a group DID?** This decides whose key signs the Memeplex publication in step 9. It is not needed before then.
+- **Who is named as the author: a person, or a group DID?** Decided: Archetech's DID, which also publishes the Memeplex schemas. Its key signs the Memeplex publication in step 9.
 - **Under an open license, and which?** Recommended: the text under CC BY 4.0, and the examples under the repository's MIT license, so that code copied from the book into an app carries the same license as the code it calls.
 
 ## Limits

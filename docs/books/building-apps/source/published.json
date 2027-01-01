@@ -1,0 +1,22 @@
+{
+    "chapters": {
+        "decentralized-apps": "did:cid:bagaaieraabk6sxe5ugu5s4lzfcoxns4k2bc2npck6nveebjpwuha6wauv74a",
+        "setup": "did:cid:bagaaieraziqg7ayvvkp6g7j5lzq3ho6pk3fgk7yvj6bbdnvp34oktqiy2qma",
+        "identity": "did:cid:bagaaieras4c725usi6tgeqgpuvrfxm6wv5rmtjga7yaa5dheoeyemmgck6ea",
+        "pointers": "did:cid:bagaaierarzcxkl3na66sssr33357rpmz4utmfg7kdt6b7pq3c5meah3mo7ka",
+        "sign-in": "did:cid:bagaaierayz5a6xq3z6q2qrsqpsh3oq4r4wrvetleozc37s7zo4bwhtn2t7sq",
+        "credentials": "did:cid:bagaaierac7672zs7vxh7nwp256eqogijlh5es47z7ofvikrx3rzlo25h5i6a",
+        "shared-data": "did:cid:bagaaierapwbe7xxbdswtb7vzw2wrti4pgdejbh577hxgtlxjuxxvjk32h7aa",
+        "messaging": "did:cid:bagaaierayqekelucxiwlxojy3jor4tuhofzjyjuod35asmi2mgiyvoef5f4a",
+        "payments": "did:cid:bagaaierac45jrwtlqrqkmqgodrfn5k7ypajfgjziqjtq5s2tqhnlobrmmhqa",
+        "publishing": "did:cid:bagaaierafldinhx6pe3azfedowcqv6pfzc5zwyqr2jkmss7f6hu5ppvdzgia",
+        "agents": "did:cid:bagaaierakbqv762yb5i2llt2eofuioeeixwbpmdimo5otqv3ebentwud2cwa",
+        "production": "did:cid:bagaaieracreqwmmsbtcz4fdlmxzlmzm3q5xp7gzxyhnqs7jjptdwztnf4bnq",
+        "worked-examples": "did:cid:bagaaieraxdk7k4vf5r32x5uvmtmktrl6mw2owr6lqhqfobgmfkrqem422poa",
+        "security": "did:cid:bagaaieraolq4p274lnxgobaegiagx3vubeo4n3qqdoc6xzd6oxsf3lwvkzna",
+        "README": "did:cid:bagaaiera6vt5r2zbku4ebpmgfyabb36rrskqvne6lylwuaev7hktdvk2tgda"
+    },
+    "author": "did:cid:bagaaieraquda3n2yt5xvn3kez7bahkkcgbkueh3idejyoijn6xkslevosyqa",
+    "collection": "did:cid:bagaaierajgc7gdvcaxuydrahk5q3z3f5pus5lkj53zot5ggv2i7so73wkmjq",
+    "release": "v0.17.0"
+}
