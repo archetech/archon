@@ -314,6 +314,19 @@ describe('filecoin wallet pinning', () => {
         expect(JSON.parse(JSON.stringify(result))).toEqual(result);
     });
 
+    it('reports a failed attempt that another provider replaced in a complete upload', async () => {
+        const { wallet } = await configured();
+        executeUpload.mockResolvedValue(uploadResult({
+            failedAttempts: [{ providerId: 7n, role: 'secondary', error: 'provider unreachable', explicit: false }],
+        }));
+
+        const result = await wallet.pinCid(ROOT_CID);
+
+        expect(result.filecoin.complete).toBe(true);
+        expect(result.filecoin.copies).toEqual(bothCopies);
+        expect(result.filecoin.failed).toEqual([{ providerId: '7', role: 'secondary', error: 'provider unreachable' }]);
+    });
+
     it('funds Filecoin Pay first when the upload needs a deposit, and reports the submitted transaction', async () => {
         const execute = jest.fn(async ({ onHash }: { onHash: (hash: string) => void }) => {
             onHash('0xsubmitted');
