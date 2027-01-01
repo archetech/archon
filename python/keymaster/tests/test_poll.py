@@ -140,6 +140,33 @@ def test_poll_keeps_counting_votes_after_a_voter_is_removed():
         run(clients.voter.view_poll(poll_id))
 
 
+def test_removed_voter_ballot_is_not_counted():
+    clients = make_poll_clients()
+    run(clients.owner.create_id("Bob"))
+    alice = run(clients.voter.create_id("Alice"))
+    carol = run(clients.outsider.create_id("Carol"))
+    template = run(clients.owner.poll_template())
+    poll_id = run(clients.owner.create_poll(template))
+
+    run(clients.owner.add_poll_voter(poll_id, alice))
+    run(clients.owner.add_poll_voter(poll_id, carol))
+    run(clients.owner.update_poll(run(clients.voter.vote_poll(poll_id, 1))))
+    run(clients.owner.update_poll(run(clients.outsider.vote_poll(poll_id, 2))))
+    run(clients.owner.remove_poll_voter(poll_id, alice))
+
+    before = run(clients.owner.view_poll(poll_id))["results"]
+    assert before["votes"] == {"eligible": 2, "received": 1, "pending": 1}
+    assert before["final"] is False
+    assert before["tally"][1]["count"] == 0
+    assert [ballot["voter"] for ballot in before["ballots"]] == [carol]
+
+    run(clients.owner.update_poll(run(clients.owner.vote_poll(poll_id, 3))))
+
+    after = run(clients.owner.view_poll(poll_id))["results"]
+    assert after["votes"] == {"eligible": 2, "received": 2, "pending": 0}
+    assert after["final"] is True
+
+
 def test_poll_voter_management_rejects_non_poll_ids():
     testbed = make_testbed()
     keymaster = testbed.keymaster

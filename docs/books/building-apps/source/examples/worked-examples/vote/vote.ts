@@ -73,7 +73,7 @@ export class ClubVote {
 
     // A member who leaves the club before the vote closes. removePollVoter
     // also gives the poll a new key, so they cannot read ballots or results
-    // added afterwards.
+    // added afterwards, and a ballot they cast no longer counts.
     leave(member: string): Promise<boolean> {
         return this.inTurn(() => this.keymaster.removePollVoter(this.poll, member));
     }
