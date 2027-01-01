@@ -6,6 +6,7 @@ import { SignJWT, exportJWK, generateKeyPair, importJWK } from 'jose';
 import QRCode from 'qrcode';
 import { SERVICE_NAME, WALLET_URL } from '../config.js';
 import { escapeHtml, scriptJson } from '../poppy/pages.js';
+import type { OAuthClientRecord, OAuthClientStore } from '../db/interfaces.js';
 
 const DATA_DIR = process.env.ARCHON_HERALD_DATA_DIR || '/app/server/data';
 const JWT_KEY_PATH = process.env.ARCHON_HERALD_JWT_KEY_PATH || path.join(DATA_DIR, 'oauth-signing-key.json');
@@ -97,16 +98,29 @@ const authRedirects: Map<string, { url: string; expires_at: number }> = new Map(
 const MAX_STATE_LENGTH = 1024;
 const PENDING_AUTH_LIFETIME_MS = 10 * 60 * 1000;
 
-// Registered OAuth clients
-const clients: Map<string, OAuthClient> = new Map();
-
+// A sign-in client: the one configured in the environment, or one registered
+// through `POST /oauth/clients` and kept in Herald's database. Only the SHA-256
+// of a client's secret is kept.
 interface OAuthClient {
     client_id: string;
-    client_secret: string;
-    name: string;
+    secret_hash: string;
+    name?: string;
     redirect_uris: string[];
     // Sign in only users who hold a Herald name with a membership credential.
     members_only?: boolean;
+}
+
+function secretHash(secret: string): string {
+    return crypto.createHash('sha256').update(secret).digest('hex');
+}
+
+function secretMatches(client: OAuthClient, secret: unknown): boolean {
+    if (typeof secret !== 'string') {
+        return false;
+    }
+    const given = Buffer.from(secretHash(secret), 'hex');
+    const expected = Buffer.from(client.secret_hash, 'hex');
+    return given.length === expected.length && crypto.timingSafeEqual(given, expected);
 }
 
 interface AuthCode {
@@ -158,7 +172,7 @@ function configuredClient(): OAuthClient | null {
     }
     return {
         client_id,
-        client_secret,
+        secret_hash: secretHash(client_secret),
         name: process.env.ARCHON_HERALD_OAUTH_CLIENT_NAME || client_id,
         redirect_uris,
         members_only: process.env.ARCHON_HERALD_OAUTH_MEMBERS_ONLY === 'true',
@@ -166,9 +180,6 @@ function configuredClient(): OAuthClient | null {
 }
 
 const configured = configuredClient();
-if (configured) {
-    clients.set(configured.client_id, configured);
-}
 
 // The email address a token may state for a user: `<name>@<domain>`, for a
 // user who holds a Herald name, and only while the email bridge is on. Herald
@@ -221,9 +232,21 @@ function pkceVerifierMatches(verifier: unknown, challenge: string): boolean {
 }
 
 // Export for use by main server
-export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did: string) => any) {
+export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did: string) => any, store: OAuthClientStore) {
     // Get keymaster lazily (it may not be initialized yet)
     const keymaster = () => getKeymaster();
+
+    // The configured client's ID is its own: a registered client with the same
+    // ID, which a random ID makes unlikely, is never used.
+    async function findClient(clientId: unknown): Promise<OAuthClient | null> {
+        if (typeof clientId !== 'string' || !clientId) {
+            return null;
+        }
+        if (configured && clientId === configured.client_id) {
+            return configured;
+        }
+        return store.getOAuthClient(clientId);
+    }
     
     // Pending authorizations (challenge -> OAuth params)
     const pendingAuths: Map<string, {
@@ -301,7 +324,7 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
             }
 
             // Validate client
-            const client = clients.get(client_id as string);
+            const client = await findClient(client_id);
             if (!client) {
                 return res.status(400).json({
                     error: 'invalid_client',
@@ -502,7 +525,7 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
                 return res.status(400).json({ error: 'unknown_challenge' });
             }
 
-            if (clients.get(pending.client_id)?.members_only) {
+            if ((await findClient(pending.client_id))?.members_only) {
                 const member = await getMemberByDID(userDID);
                 if (!member || !member.credentialDid) {
                     return res.status(403).json({ 
@@ -603,8 +626,8 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
             }
 
             // Validate client credentials
-            const client = clients.get(client_id);
-            if (!client || client.client_secret !== client_secret) {
+            const client = await findClient(client_id);
+            if (!client || !secretMatches(client, client_secret)) {
                 console.log('Client auth failed:', { 
                     client_id, 
                     hasClient: !!client, 
@@ -785,11 +808,22 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
         });
     });
 
+    function publicClient(client: OAuthClient | OAuthClientRecord, isConfigured = false) {
+        return {
+            client_id: client.client_id,
+            name: client.name,
+            redirect_uris: client.redirect_uris,
+            members_only: !!client.members_only,
+            ...(isConfigured ? { configured: true } : { created_at: (client as OAuthClientRecord).created_at }),
+        };
+    }
+
     /**
-     * POST /oauth/clients (admin only - for future)
-     * Register a new OAuth client
+     * POST /oauth/clients (admin only)
+     * Register a sign-in client. The secret is returned once; Herald keeps
+     * only its hash.
      */
-    router.post('/clients', (req: Request, res: Response) => {
+    router.post('/clients', async (req: Request, res: Response) => {
         if (!requireAdminKey(req, res)) {
             return;
         }
@@ -806,16 +840,69 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
 
         const client_id = crypto.randomBytes(16).toString('hex');
         const client_secret = crypto.randomBytes(32).toString('hex');
-        
-        clients.set(client_id, {
+        const client: OAuthClientRecord = {
             client_id,
-            client_secret,
+            secret_hash: secretHash(client_secret),
             name,
             redirect_uris,
             members_only,
-        });
+            created_at: new Date().toISOString(),
+        };
+
+        try {
+            await store.setOAuthClient(client);
+        } catch (error) {
+            console.error('OAuth client registration failed:', error);
+            res.status(500).json({ error: 'Failed to store the client' });
+            return;
+        }
 
         res.json({ client_id, client_secret, name, redirect_uris, members_only });
+    });
+
+    /**
+     * GET /oauth/clients (admin only)
+     * List the sign-in clients, without their secrets.
+     */
+    router.get('/clients', async (req: Request, res: Response) => {
+        if (!requireAdminKey(req, res)) {
+            return;
+        }
+        try {
+            const registered = (await store.listOAuthClients())
+                .filter(client => client.client_id !== configured?.client_id)
+                .map(client => publicClient(client));
+            res.json({ clients: configured ? [publicClient(configured, true), ...registered] : registered });
+        } catch (error) {
+            console.error('OAuth client listing failed:', error);
+            res.status(500).json({ error: 'Failed to list clients' });
+        }
+    });
+
+    /**
+     * DELETE /oauth/clients/:id (admin only)
+     * Remove a registered sign-in client. Its tokens already issued stay valid
+     * until they expire.
+     */
+    router.delete('/clients/:id', async (req: Request, res: Response) => {
+        if (!requireAdminKey(req, res)) {
+            return;
+        }
+        const clientId = String(req.params.id);
+        if (configured && clientId === configured.client_id) {
+            res.status(409).json({ error: 'This client is configured by ARCHON_HERALD_OAUTH_CLIENT_ID; remove it there' });
+            return;
+        }
+        try {
+            if (!await store.deleteOAuthClient(clientId)) {
+                res.status(404).json({ error: 'Unknown client_id' });
+                return;
+            }
+            res.json({ ok: true });
+        } catch (error) {
+            console.error('OAuth client removal failed:', error);
+            res.status(500).json({ error: 'Failed to remove the client' });
+        }
     });
 
     return router;

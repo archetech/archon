@@ -4,6 +4,8 @@ import os from 'os';
 import path from 'path';
 import request from 'supertest';
 
+import { DbJson } from '../../services/herald/server/src/db/json.ts';
+
 // The worked examples chapter configures Grafana to sign users in through Herald with settings
 // rather than an example. This checks those settings: that each one is a
 // setting Grafana 10.4 has, that 10.4 is still the version the node runs, and
@@ -41,7 +43,7 @@ let app: express.Express;
 beforeAll(async () => {
     const { createOAuthRoutes } = await import('../../services/herald/server/src/oauth/index.ts');
     app = express();
-    app.use('/names/oauth', createOAuthRoutes(() => ({}), () => null));
+    app.use('/names/oauth', createOAuthRoutes(() => ({}), () => null, new DbJson(path.join(tmpDir, 'db.json'))));
 });
 
 afterAll(() => {

@@ -6,6 +6,8 @@ import path from 'node:path';
 import request from 'supertest';
 import { createLocalJWKSet, jwtVerify } from 'jose';
 
+import { DbJson } from '../../services/herald/server/src/db/json.ts';
+
 let directory: string;
 let previousKeyPath: string | undefined;
 beforeEach(() => {
@@ -38,7 +40,7 @@ async function freshApp() {
     app.use('/oauth', createOAuthRoutes(() => ({
         createChallenge: async () => 'did:cid:challenge',
         verifyResponse: async () => ({ match: true, challenge: 'did:cid:challenge', responder: 'did:cid:alice' }),
-    }), async () => ({ name: 'Alice', handle: 'alice' })));
+    }), async () => ({ name: 'Alice', handle: 'alice' }), new DbJson(path.join(directory, 'db.json'))));
     return app;
 }
 async function authorize(app: express.Express) {

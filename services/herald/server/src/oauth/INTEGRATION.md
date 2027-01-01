@@ -108,4 +108,6 @@ ARCHON_HERALD_OAUTH_REDIRECT_URIS=http://localhost:4000/callback
 ```
 
 Use a secret of your own (`openssl rand -hex 32`) anywhere other than your own machine, or
-register a client with `POST /oauth/clients` and the admin key.
+register a client with `POST /oauth/clients` and the admin key. A registered client is kept in
+Herald's database, so it survives a restart; `GET /oauth/clients` lists the clients and
+`DELETE /oauth/clients/<client_id>` removes one.
