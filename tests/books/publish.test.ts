@@ -28,18 +28,18 @@ describe.each(books().map((name: string) => [name, book(name)] as const))('the p
     it('names its DIDs in the book, and not in what it publishes', () => {
         // A book that is not published yet has no record, and names none.
         const record = existsSync(path.join(source.source, 'published.json')) ? JSON.parse(read('source/published.json')) : { chapters: {} };
-        const dids = { ...record.chapters, README: record.collection };
+        // The title page and the whole book name the collection.
+        const dids = { ...record.chapters, README: record.collection, [name]: record.collection };
 
+        for (const page of ['README', ...source.chapters(), name]) {
+            const did = dids[page];
+            const lines = read(`${page}.md`).match(/^\*Memeplex edition \(.*$/gm) ?? [];
+
+            expect(lines).toEqual(did ? [`*Memeplex edition (${record.release}): [${did}](https://4tress.org/memepool/p/${did})*`] : []);
+        }
         for (const { chapter, original, body } of published.chapters) {
-            const did = dids[chapter];
             const page = chapter === 'README' ? '' : `${chapter}.html`;
 
-            if (did) {
-                expect(read(`${chapter}.md`).endsWith(`\n*Memeplex edition (${record.release}): [${did}](https://4tress.org/memepool/p/${did})*\n`)).toBe(true);
-            }
-            else {
-                expect(read(`${chapter}.md`)).not.toContain('Memeplex edition (');
-            }
             expect(original).toBe(`https://archetech.com/archon/books/${name}/${page}`);
             expect(body).not.toContain('Memeplex edition (');
         }
