@@ -114,7 +114,13 @@ export async function startApi(keymaster: Keymaster, credentials?: Challenge['cr
         return next;
     };
     // Starts from what the wallet already holds, so only what redemptions
-    // add is counted.
+    // add is counted. A redemption already open, left by an earlier run,
+    // would change the balance later and be taken for a caller's payment,
+    // so the API does not start until it has settled.
+    const { open: left } = await keymaster.checkCashu(mint, NAME);
+    if (left > 0) {
+        throw new Error('the wallet has a redemption still open; settle it with checkCashu before starting');
+    }
     let counted = (await keymaster.getCashuBalance(mint, NAME)).spendable;
     let unsettled: string | undefined;   // the DID of the caller who paid
 
