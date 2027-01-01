@@ -8,12 +8,6 @@ import KeymasterUI from '../../../../packages/keymaster-ui/src/KeymasterUI.jsx';
 
 const ALICE = 'did:cid:alice';
 
-const clean = {
-    checked: 3, unresolved: 0, deleted: 0, ownedElsewhere: 0, ownedMissing: 0,
-    ownedUnchecked: [], ownedIncomplete: [], ownedStoreIncomplete: false,
-    backupSize: 1000, backupLimit: 65536,
-};
-
 const fns: Record<string, any> = {};
 // The component reads a great deal on mount that has nothing to do with Check.
 const keymaster = new Proxy(fns, {
@@ -43,11 +37,6 @@ beforeEach(() => {
             didDocumentData: {},
             didDocumentMetadata: { version: 1 },
             didDocumentRegistration: {},
-        })),
-        fixWallet: vi.fn(async () => ({
-            idsRemoved: 0, ownedRemoved: 0, heldRemoved: 0, aliasesRemoved: 0,
-            idsUnresolved: 0, ownedUnresolved: 0, heldUnresolved: 0, aliasesUnresolved: 0,
-            ownedElsewhere: 0, ownedAdded: 2,
         })),
     });
 });
