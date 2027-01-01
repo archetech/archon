@@ -727,7 +727,9 @@ export async function startApi(keymaster: Keymaster, credentials?: Challenge['cr
         turn = next.catch(() => undefined);
         return next;
     };
-    let counted = 0;
+    // Starts from what the wallet already holds, so only what redemptions
+    // add is counted.
+    let counted = (await keymaster.getCashuBalance(mint, NAME)).spendable;
     let unsettled: string | undefined;   // the DID of the caller who paid
 
     // Settles the unsettled redemption, if the mint now says how it ended,

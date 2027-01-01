@@ -58,6 +58,17 @@ export default async function l402({ keymaster, stack, log }: Book) {
         body: JSON.stringify({ where: { 'didDocumentData.name': { $in: ['Garden Club'] } } }),
     };
 
+    // A credential bought earlier is tried first, so that a request whose
+    // answer was lost is made again without paying again. One the node no
+    // longer accepts is answered 401 or 402.
+    for (const credential of await settledPayments(wallet)) {
+        const again = await fetch(url, { ...request, headers: { ...request.headers, authorization: credential } });
+        if (again.status !== 401 && again.status !== 402) {
+            log('Answer with a credential already bought:', again.status, await again.json());
+            return;
+        }
+    }
+
     const first = await fetch(url, request);
     if (first.status !== 402) {
         log('No payment needed:', first.status);

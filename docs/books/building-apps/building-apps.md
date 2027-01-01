@@ -3382,6 +3382,17 @@ export default async function l402({ keymaster, stack, log }: Book) {
         body: JSON.stringify({ where: { 'didDocumentData.name': { $in: ['Garden Club'] } } }),
     };
 
+    // A credential bought earlier is tried first, so that a request whose
+    // answer was lost is made again without paying again. One the node no
+    // longer accepts is answered 401 or 402.
+    for (const credential of await settledPayments(wallet)) {
+        const again = await fetch(url, { ...request, headers: { ...request.headers, authorization: credential } });
+        if (again.status !== 401 && again.status !== 402) {
+            log('Answer with a credential already bought:', again.status, await again.json());
+            return;
+        }
+    }
+
     const first = await fetch(url, request);
     if (first.status !== 402) {
         log('No payment needed:', first.status);
@@ -5520,7 +5531,9 @@ export async function startApi(keymaster: Keymaster, credentials?: Challenge['cr
         turn = next.catch(() => undefined);
         return next;
     };
-    let counted = 0;
+    // Starts from what the wallet already holds, so only what redemptions
+    // add is counted.
+    let counted = (await keymaster.getCashuBalance(mint, NAME)).spendable;
     let unsettled: string | undefined;   // the DID of the caller who paid
 
     // Settles the unsettled redemption, if the mint now says how it ended,
