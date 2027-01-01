@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals';
 import { readFileSync } from 'node:fs';
 import Keymaster from '@didcid/keymaster';
 import CipherNode from '@didcid/cipher/node';
@@ -39,6 +40,12 @@ beforeEach(async () => {
         passphrase: fixture.passphrase,
     });
     await keymaster.setCurrentId(direction.verifier.name);
+    // The fixture's challenges expired long ago; verify as of when it was made.
+    jest.spyOn(Date, 'now').mockReturnValue(Date.parse(fixture.recordedAt));
+});
+
+afterEach(() => {
+    jest.restoreAllMocks();
 });
 
 describe('Python responses verified by TypeScript', () => {

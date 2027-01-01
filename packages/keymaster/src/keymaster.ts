@@ -4406,7 +4406,9 @@ export default class Keymaster implements KeymasterInterface {
             throw new InvalidParameterError('requestor undefined');
         }
 
-        // TBD check challenge isValid for expired?
+        if (Keymaster.challengeExpired(doc)) {
+            throw new InvalidParameterError('challenge expired');
+        }
 
         // TBD test for VC expiry too
         const requests = challenge.credentials ?? [];
@@ -4563,7 +4565,8 @@ export default class Keymaster implements KeymasterInterface {
             throw new InvalidParameterError('responseDID not a valid challenge response');
         }
 
-        const result = this.assetData(await resolve(response.challenge, 'challenge'));
+        const challengeDoc = await resolve(response.challenge, 'challenge');
+        const result = this.assetData(challengeDoc);
         if (!result) {
             throw new InvalidParameterError('challenge not found');
         }
@@ -4651,9 +4654,28 @@ export default class Keymaster implements KeymasterInterface {
         if (responder !== undefined) {
             response.responder = responder;
         }
-        response.match = responder !== undefined && assigned.every(index => index >= 0);
+        response.match = responder !== undefined
+            && assigned.every(index => index >= 0)
+            && !Keymaster.challengeExpired(challengeDoc, versionTime);
 
         return response;
+    }
+
+    // A challenge can be answered, and its answers accepted, until its
+    // validUntil. The time checked is when the answer is verified (or the
+    // versionTime given), not the response's own creation time, which its
+    // author chooses.
+    private static challengeExpired(challengeDoc: DidCidDocument, at?: string): boolean {
+        const validUntil = challengeDoc.didDocumentRegistration?.validUntil;
+        if (!validUntil) {
+            return false;
+        }
+
+        // An expiry that cannot be read, such as a leap second, which the
+        // Gatekeeper accepts and Date.parse does not, counts as passed.
+        const end = Date.parse(validUntil);
+        const now = at === undefined ? Date.now() : Date.parse(at);
+        return Number.isNaN(end) || now > end;
     }
 
     // Who answered a challenge: the controller of the response, when the

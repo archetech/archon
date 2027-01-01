@@ -5592,6 +5592,8 @@ class Keymaster:
         requestor = doc.get("didDocument", {}).get("controller")
         if not requestor:
             raise KeymasterError("Invalid parameter: requestor undefined")
+        if self._challenge_expired(doc):
+            raise KeymasterError("Invalid parameter: challenge expired")
 
         requests = [
             request for request in (challenge.get("credentials") if isinstance(challenge.get("credentials"), list) else [])
@@ -5846,10 +5848,35 @@ class Keymaster:
         used = set(assigned)
 
         response["vps"] = [vp for index, vp in enumerate(accepted) if index in used]
-        response["match"] = responder is not None and all(index >= 0 for index in assigned)
+        response["match"] = (
+            responder is not None
+            and all(index >= 0 for index in assigned)
+            and not self._challenge_expired(challenge_doc, version_time)
+        )
         if responder is not None:
             response["responder"] = responder
         return response
+
+    @classmethod
+    def _challenge_expired(cls, challenge_doc: dict[str, Any], at: str | None = None) -> bool:
+        """A challenge can be answered, and its answers accepted, until its
+        validUntil. The time checked is when the answer is verified (or the
+        versionTime given), not the response's own creation time, which its
+        author chooses."""
+        import datetime as dt
+        import time
+
+        valid_until = (challenge_doc.get("didDocumentRegistration") or {}).get("validUntil")
+        if not valid_until:
+            return False
+        # An expiry that cannot be read, such as a leap second, which the
+        # Gatekeeper accepts, counts as passed.
+        try:
+            end = cls._parse_version_time(valid_until)
+        except ValueError:
+            return True
+        now = dt.datetime.fromtimestamp(time.time(), dt.timezone.utc) if at is None else cls._parse_version_time(at)
+        return now > end
 
     def _responder_of(self, response_doc: dict[str, Any]) -> str | None:
         """Who answered a challenge: the controller of the response, when the

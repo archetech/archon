@@ -1835,14 +1835,14 @@ Signed in as Alice: true
 Again with the same challenge: 401
 ```
 
-Those checks cover a stranger answering the user's challenge. They do not cover a challenge relayed to the user. Someone opens the app's `/challenge` in their own browser, which gets the cookie, and sends the link or QR code to Alice. If Alice's wallet answers it, the app records Alice as the responder, and the other browser, which asked, confirms Alice and is signed in as her. The wallet shows the callback, but it is the real app's address, so nothing there gives the relay away. This is a limit of any sign-in that a second device answers, not of this app. Three things reduce it: tell users to answer only a sign-in they started themselves; give the challenge a `description`, which the wallet shows, saying what answering does, as the example does; and give it a short `validUntil` instead of the default hour, so a relayed challenge has little time to be answered.
+Those checks cover a stranger answering the user's challenge. They do not cover a challenge relayed to the user. Someone opens the app's `/challenge` in their own browser, which gets the cookie, and sends the link or QR code to Alice. If Alice's wallet answers it, the app records Alice as the responder, and the other browser, which asked, confirms Alice and is signed in as her. The wallet shows the callback, but it is the real app's address, so nothing there gives the relay away. This is a limit of any sign-in that a second device answers, not of this app. Three things reduce it: tell users to answer only a sign-in they started themselves; give the challenge a `description`, which the wallet shows, saying what answering does (the example gives one); and give it a short `validUntil` instead of the default hour, so a relayed challenge has little time to be answered. Keymaster enforces `validUntil` on both sides: `createResponse` refuses a challenge that has expired, and `verifyResponse` reports no match once the challenge has expired, or at the `versionTime` it is given.
 
 A production app adds what the example leaves out for length:
 
 - **HTTPS.** The example runs on `127.0.0.1` over plain HTTP. A real app is served over HTTPS and sets its cookies with `secure`, so the browser never sends the session over an unencrypted connection.
 
 - **Limits.** `/challenge` creates an asset on the node for every request, and `/callback` waits for a response to arrive, so both need a rate limit.
-- **Expiry.** Drop challenges and answers that are older than the challenge's `validUntil`.
+- **Expiry.** Drop the challenges and answers the app keeps once the challenge's `validUntil` has passed. `verifyResponse` already refuses to match them, so this only keeps the store small.
 - **A store.** The example keeps challenges and sessions in maps. A real app keeps them where every instance of it can read them, as Memepool does (`services/memepool/src/api.ts`).
 - **A callback from another origin.** A web wallet posts from its own origin, so `/callback` answers a CORS preflight and allows any origin, without credentials.
 - **Carrying the answer by hand.** A user can also paste the response DID into the page, which posts it to `/login` itself.
@@ -7682,7 +7682,7 @@ Match: false | Responder: none
 ### Who the user is
 
 - **Take the user from a session, never from the request.** Sign-in ends in a session token in an `HttpOnly` cookie, served over HTTPS with `secure`, that expires. Every later request finds its user by that token. A DID in a request body, a query or a header such as `X-DID` authenticates nothing (chapters 5 and 9).
-- **Bind each challenge to the browser that asked for it, use it once, and let it expire.** Refuse a challenge that two identities answered, sign in only the identity the user confirms, and give the challenge a `description` and a short `validUntil`, because a challenge relayed to a user can still be answered by them for someone else (chapter 5).
+- **Bind each challenge to the browser that asked for it, use it once, and let it expire.** Refuse a challenge that two identities answered, sign in only the identity the user confirms, and give the challenge a `description` and a short `validUntil`, which Keymaster enforces, because a challenge relayed to a user can still be answered by them for someone else (chapter 5).
 - **Take the author of an asset from its first version, not from its controller.** `verifyResponse` reports a responder only for a response still at its first version, for the reason the example shows. Apply the same rule to any asset: the controller now may be whoever it was transferred to (chapters 1 and 5).
 - **Never hold users' keys.** Ask the user's wallet, or act under a credential or a grant the user gave (chapters 1, 10 and 11).
 

@@ -1027,6 +1027,12 @@ presented. `vps` holds the credentials in that pairing, and `match` is whether
 every request is met. `requested` and `fulfilled` are the responder's own
 counts, returned as sent.
 
+A challenge can be answered until its `validUntil` (an hour by default).
+`createResponse` refuses a challenge that has expired, and `verifyResponse`
+reports no match once the challenge has expired at the time of verification:
+now, or the `versionTime` given. The response's own creation time is not used,
+because its author sets it.
+
 An entry whose `vc` or `vp` is not a DID string is not counted. Python
 keymasters before #1300 embedded the credential itself as `vp`; nothing binds
 that copy to the credential DID, so such responses do not verify. Responses
