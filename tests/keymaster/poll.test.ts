@@ -324,6 +324,32 @@ describe('removePollVoter', () => {
         await expect(voter.viewPoll(pollDid)).rejects.toThrow('Invalid parameter: pollId');
     });
 
+    it('should not count the ballot of a removed voter', async () => {
+        await owner.createId('Bob');
+        const aliceDid = await voter.createId('Alice');
+        const carolDid = await outsider.createId('Carol');
+        const template = await owner.pollTemplate();
+        const pollDid = await owner.createPoll(template);
+
+        await owner.addPollVoter(pollDid, aliceDid);
+        await owner.addPollVoter(pollDid, carolDid);
+        await owner.updatePoll(await voter.votePoll(pollDid, 1));
+        await owner.updatePoll(await outsider.votePoll(pollDid, 2));
+        await owner.removePollVoter(pollDid, aliceDid);
+
+        const before = (await owner.viewPoll(pollDid)).results!;
+        expect(before.votes).toStrictEqual({ eligible: 2, received: 1, pending: 1 });
+        expect(before.final).toBe(false);
+        expect(before.tally[1].count).toBe(0);
+        expect(before.ballots!.map(b => b.voter)).toStrictEqual([carolDid]);
+
+        await owner.updatePoll(await owner.votePoll(pollDid, 3));
+
+        const after = (await owner.viewPoll(pollDid)).results!;
+        expect(after.votes).toStrictEqual({ eligible: 2, received: 2, pending: 0 });
+        expect(after.final).toBe(true);
+    });
+
     it('should throw on invalid poll id', async () => {
         const bobDid = await owner.createId('Bob');
 
@@ -1091,5 +1117,112 @@ describe('unpublishPoll', () => {
         catch (error: any) {
             expect(error.message).toBe(`Invalid parameter: ${pollDid}`);
         }
+    });
+});
+
+describe('who cast a ballot, and which version counts', () => {
+    async function pollWithAlice() {
+        const bobDid = await owner.createId('Bob');
+        const aliceDid = await voter.createId('Alice');
+        const template = await owner.pollTemplate();
+        const pollDid = await owner.createPoll(template);
+        await owner.addPollVoter(pollDid, aliceDid);
+        return { bobDid, aliceDid, pollDid, template };
+    }
+
+    function tallyOf(view: any): number[] {
+        return view.results.tally.map((entry: any) => entry.count);
+    }
+
+    it('refuses a ballot that another identity wrote and transferred to a voter', async () => {
+        const { bobDid, aliceDid, pollDid } = await pollWithAlice();
+        await owner.updatePoll(await voter.votePoll(pollDid, 1));
+
+        await outsider.createId('Mallory');
+        const forged = await outsider.encryptJSON({ poll: pollDid, vote: 2 }, bobDid);
+        await outsider.transferAsset(forged, aliceDid);
+
+        await expect(owner.updatePoll(forged)).rejects.toThrow('Invalid parameter: ballot');
+        expect(tallyOf(await owner.viewPoll(pollDid))).toStrictEqual([0, 1, 0, 0]);
+        expect((await owner.viewBallot(forged)).voter).toBeUndefined();
+    });
+
+    it('refuses a ballot whose controller changed and changed back', async () => {
+        const { pollDid } = await pollWithAlice();
+        const mallory = await outsider.createId('Mallory');
+        const ballot = await voter.votePoll(pollDid, 1);
+        await voter.transferAsset(ballot, mallory);
+        const aliceDid = (await voter.resolveDID('Alice')).didDocument!.id!;
+        await outsider.transferAsset(ballot, aliceDid);
+
+        await expect(owner.updatePoll(ballot)).rejects.toThrow('Invalid parameter: ballot');
+    });
+
+    it('counts the version recorded, not a later change to the ballot', async () => {
+        const { bobDid, pollDid } = await pollWithAlice();
+        const ballot = await voter.votePoll(pollDid, 1);
+        await owner.updatePoll(ballot);
+
+        const changed = await voter.resolveDID(await voter.encryptJSON({ poll: pollDid, vote: 2 }, bobDid));
+        const doc = await voter.resolveDID(ballot);
+        await voter.updateDID(ballot, { ...doc, didDocumentData: changed.didDocumentData });
+        expect((await owner.viewBallot(ballot)).vote).toBe(2);
+
+        expect(tallyOf(await owner.viewPoll(pollDid))).toStrictEqual([0, 1, 0, 0]);
+    });
+
+    it('keeps counting a ballot its voter deleted after it was recorded', async () => {
+        const { pollDid } = await pollWithAlice();
+        const ballot = await voter.votePoll(pollDid, 3);
+        await owner.updatePoll(ballot);
+        await voter.revokeDID(ballot);
+
+        expect(tallyOf(await owner.viewPoll(pollDid))).toStrictEqual([0, 0, 0, 1]);
+    });
+
+    it('refuses a deleted ballot', async () => {
+        const { pollDid } = await pollWithAlice();
+        const ballot = await voter.votePoll(pollDid, 1);
+        await voter.revokeDID(ballot);
+
+        await expect(owner.updatePoll(ballot)).rejects.toThrow('Invalid parameter: ballot');
+    });
+
+    it('records a new ballot when a voter votes again', async () => {
+        const { pollDid } = await pollWithAlice();
+        await owner.updatePoll(await voter.votePoll(pollDid, 1));
+        await owner.updatePoll(await voter.votePoll(pollDid, 2));
+
+        expect(tallyOf(await owner.viewPoll(pollDid))).toStrictEqual([0, 0, 1, 0]);
+    });
+
+    it('counts a ballot recorded before versions were stored at its current version', async () => {
+        const { aliceDid, pollDid } = await pollWithAlice();
+        const ballot = await voter.votePoll(pollDid, 2);
+        await owner.updatePoll(ballot);
+
+        const items = await owner.listVaultItems(pollDid);
+        const key = Object.keys(items).find(name => name !== 'poll' && name !== 'results')!;
+        const stored = JSON.parse((await owner.getVaultItem(pollDid, key))!.toString('utf-8'));
+        const { didDocumentMetadata } = await owner.resolveDID(ballot);
+        expect(stored).toStrictEqual({ ballot, versionId: didDocumentMetadata!.versionId });
+        await owner.addVaultItem(pollDid, key, Buffer.from(ballot, 'utf-8'));
+
+        const view = await owner.viewPoll(pollDid);
+        expect(tallyOf(view)).toStrictEqual([0, 0, 1, 0]);
+        expect(view.results!.ballots![0].voter).toBe(aliceDid);
+    });
+
+    it('leaves out a legacy ballot that can no longer be read', async () => {
+        const { pollDid } = await pollWithAlice();
+        const ballot = await voter.votePoll(pollDid, 2);
+        await owner.updatePoll(ballot);
+
+        const items = await owner.listVaultItems(pollDid);
+        const key = Object.keys(items).find(name => name !== 'poll' && name !== 'results')!;
+        await owner.addVaultItem(pollDid, key, Buffer.from(ballot, 'utf-8'));
+        await voter.revokeDID(ballot);
+
+        expect(tallyOf(await owner.viewPoll(pollDid))).toStrictEqual([0, 0, 0, 0]);
     });
 });

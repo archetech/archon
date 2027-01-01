@@ -11,6 +11,7 @@ import type {
     ViewBallotResult,
     ViewPollResult,
 } from '@didcid/keymaster/types';
+import type { DidCidDocument } from '@didcid/clients/gatekeeper-types';
 import type Keymaster from './keymaster.js';
 
 // The private members of the Keymaster that the poll code uses.
@@ -19,6 +20,44 @@ export interface PollInternals {
     readonly maxAliasLength: number;
     decryptVault(vault: Vault): Promise<unknown>;
     generateSaltedId(vault: Vault, memberDID: string): string;
+    decryptResolvedJSON(doc: DidCidDocument, identity?: string): Promise<unknown>;
+    resolveVersions(dids: string[]): Promise<DidCidDocument[][]>;
+}
+
+// A ballot's voter is whoever created its asset: the controller of its first
+// version. Its current controller is not, because an asset's owner can transfer
+// it to any identity without that identity's consent. Gatekeeper accepts each
+// update only when the previous version's controller signs it, so when every
+// version has the creator as its controller, the creator wrote every version.
+// A ballot whose controller has ever been anyone else is from no one.
+function voterOf(versions: DidCidDocument[]): string | undefined {
+    const creator = versions[0]?.didDocument?.controller;
+
+    if (typeof creator !== 'string' || creator === '') {
+        return undefined;
+    }
+
+    return versions.every(version => version.didDocument?.controller === creator) ? creator : undefined;
+}
+
+// What the poll stores for a recorded ballot: its DID and the version that was
+// recorded, which is the version counted. A poll recorded before versions were
+// stored holds the ballot's DID alone, and its current version is counted.
+interface RecordedBallot {
+    ballot: string;
+    versionId?: string;
+}
+
+function recordedBallot(text: string): RecordedBallot {
+    try {
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed.ballot === 'string' && typeof parsed.versionId === 'string') {
+            return { ballot: parsed.ballot, versionId: parsed.versionId };
+        }
+    }
+    catch { }
+
+    return { ballot: text };
 }
 
 export enum PollItems {
@@ -258,15 +297,29 @@ export class Polls {
                 continue;
             }
 
+            // Only the ballots of current voters count: a voter who was
+            // removed no longer counts as eligible, so neither does their ballot.
+            if (!keyToMember[itemName]) {
+                continue;
+            }
+
             const ballotBuffer = await this.keymaster.getVaultItem(pollId, itemName);
             if (!ballotBuffer) {
                 continue;
             }
 
-            const ballotDid = ballotBuffer.toString('utf-8');
-            const decrypted = await this.keymaster.decryptJSON(ballotDid) as { vote: number };
-            const vote = decrypted.vote;
-            const voterDID = keyToMember[itemName] || itemName;
+            const { ballot, versionId } = recordedBallot(ballotBuffer.toString('utf-8'));
+            let vote: number;
+            try {
+                const doc = await this.keymaster.resolveDID(ballot, versionId ? { versionId } : undefined);
+                const decrypted = await this.internals.decryptResolvedJSON(doc) as { vote: number };
+                vote = decrypted.vote;
+            }
+            catch {
+                // A ballot that can no longer be read is not counted.
+                continue;
+            }
+            const voterDID = keyToMember[itemName];
 
             if (results.ballots) {
                 results.ballots.push({
@@ -408,8 +461,9 @@ export class Polls {
     }
 
     async viewBallot(ballotDid: string): Promise<ViewBallotResult> {
-        const docBallot = await this.keymaster.resolveDID(ballotDid);
-        const voter = docBallot.didDocument?.controller;
+        const didBallot = await this.keymaster.lookupDID(ballotDid);
+        const [versions = []] = await this.internals.resolveVersions([didBallot]);
+        const voter = voterOf(versions);
 
         const result: ViewBallotResult = {
             poll: '',
@@ -440,12 +494,19 @@ export class Polls {
         const id = await this.keymaster.fetchIdInfo(identity);
 
         const didBallot = await this.keymaster.lookupDID(ballot);
-        const docBallot = await this.keymaster.resolveDID(ballot);
-        const didVoter = docBallot.didDocument!.controller!;
+        const [versions = []] = await this.internals.resolveVersions([didBallot]);
+        const didVoter = voterOf(versions);
+        const docBallot = versions[versions.length - 1];
+        const versionId = docBallot?.didDocumentMetadata?.versionId;
+
+        if (!didVoter || !docBallot || docBallot.didDocumentMetadata?.deactivated || !versionId) {
+            throw new InvalidParameterError('ballot');
+        }
+
         let dataBallot: { poll: string; vote: number };
 
         try {
-            dataBallot = await this.keymaster.decryptJSON(didBallot, identity) as { poll: string; vote: number };
+            dataBallot = await this.internals.decryptResolvedJSON(docBallot, identity) as { poll: string; vote: number };
 
             if (!dataBallot.poll || dataBallot.vote === undefined) {
                 throw new InvalidParameterError('ballot');
@@ -491,8 +552,10 @@ export class Polls {
             throw new InvalidParameterError('ballot.vote');
         }
 
-        // Store ballot DID as vault item keyed by voter's ballot key
-        const buffer = Buffer.from(didBallot, 'utf-8');
+        // Stored under the voter's ballot key, with the version recorded, so
+        // that a later change to the ballot does not change the count.
+        const recorded: RecordedBallot = { ballot: didBallot, versionId };
+        const buffer = Buffer.from(JSON.stringify(recorded), 'utf-8');
         await this.keymaster.addVaultItem(didPoll, voterBallotKey, buffer, identity);
 
         return true;

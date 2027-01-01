@@ -188,8 +188,8 @@ describe('an identity whose document names a key the wallet cannot derive', () =
     });
 
     it('cannot add, export or use a Nostr key', async () => {
-        await expect(keymaster.addNostr()).rejects.toThrow('Invalid parameter: id');
-        await expect(keymaster.exportNsec()).rejects.toThrow('Invalid parameter: id');
+        await expect(keymaster.addNostr()).rejects.toThrow('addProof: no keypair');
+        await expect(keymaster.exportNsec()).rejects.toThrow('Invalid parameter: no Nostr key');
         await expect(keymaster.signNostrEvent({
             created_at: 0,
             kind: 1,

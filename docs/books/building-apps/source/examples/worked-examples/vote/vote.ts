@@ -55,8 +55,10 @@ export class ClubVote {
         return next;
     }
 
-    // Records a ballot a member sent. updatePoll refuses a ballot from
-    // anyone who is not a voter, and any ballot after the deadline. A second
+    // Records a ballot a member sent. updatePoll takes the ballot's voter
+    // from the identity that created it, refuses a ballot that was ever
+    // controlled by anyone else, from anyone who is not a voter, and any
+    // ballot after the deadline, and counts the version it records. A second
     // ballot from the same voter replaces the first.
     // updatePoll records a ballot in the poll the ballot names, so the vote
     // first checks that it is this poll.
@@ -71,7 +73,7 @@ export class ClubVote {
 
     // A member who leaves the club before the vote closes. removePollVoter
     // also gives the poll a new key, so they cannot read ballots or results
-    // added afterwards.
+    // added afterwards, and a ballot they cast no longer counts.
     leave(member: string): Promise<boolean> {
         return this.inTurn(() => this.keymaster.removePollVoter(this.poll, member));
     }

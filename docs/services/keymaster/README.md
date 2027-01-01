@@ -1021,7 +1021,10 @@ equals the credential's. Verification counts a presented credential only when:
    that DID, or, for credentials issued before they carried an `id` (#948),
    the issuer controls the credential asset. A holder therefore cannot copy a
    revoked credential to a fresh asset;
-5. it meets a challenge request: its `credentialSchema` is the request's
+5. its `credentialSubject.id` is the responder. Anyone the holder presented a
+   credential to, or who read a copy published with `reveal`, could otherwise
+   present it as their own;
+6. it meets a challenge request: its `credentialSchema` is the request's
    schema and, when the request lists `issuers`, its issuer is among them.
 
 Requests and credentials are paired one to one: each request is met by at
@@ -1318,10 +1321,10 @@ identity’s secp256k1 key for signing and NIP-44 encryption.
 
 | Route | Behavior |
 | --- | --- |
-| `POST /api/v1/nostr` | Body: `{ "id"?: string }`. Generates Nostr keys for the named ID (or current). Returns `NostrKeys` (flat object: `{ npub, pubkey }`). |
+| `POST /api/v1/nostr` | Body: `{ "id"?: string }`. Derives a Nostr key for the named ID (or current) at the NIP-06 path `m/44'/1237'/<account>'/0/0`, apart from the ID's signing key. Returns `NostrKeys` (flat object: `{ npub, pubkey }`). |
 | `DELETE /api/v1/nostr` | Removes Nostr keys from the ID. |
 | `POST /api/v1/nostr/import` | Body: `{ "nsec": string, "id"?: string }`. Imports an externally-generated nsec. |
-| `POST /api/v1/nostr/nsec` | Body: `{ "id"?: string }`. Returns `{ "nsec": string }` (export). |
+| `POST /api/v1/nostr/nsec` | Body: `{ "id"?: string }`. Returns `{ "nsec": string }` (export). Refused when the ID has no Nostr key. |
 | `POST /api/v1/nostr/sign` | Body: `{ "event": NostrEvent, "id"?: string }`. Signs the event (Schnorr / BIP340) and returns the signed `NostrEvent` (flat object) with `id`/`pubkey`/`sig` populated. |
 | `POST /api/v1/nostr/nip44/encrypt` | Send `peer`, `plaintext` and optionally `id`. Returns the base64 ciphertext in `result`. |
 | `POST /api/v1/nostr/nip44/decrypt` | Send `peer`, `ciphertext` and optionally `id`. Returns the plaintext in `result`. |

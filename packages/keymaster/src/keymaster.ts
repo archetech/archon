@@ -324,6 +324,23 @@ interface OwnedStart {
     wasComplete: boolean;
 }
 
+
+// A dmail's sender is whoever created its asset: the controller of its first
+// version. Its current controller is not, because an asset's owner can
+// transfer it to any identity without that identity's consent. Gatekeeper
+// accepts each update only when the previous version's controller signs it, so
+// when every version has the creator as its controller, the creator wrote every
+// version. A dmail whose controller has ever been anyone else is from no one.
+function senderOf(versions: DidCidDocument[]): string | undefined {
+    const creator = versions[0]?.didDocument?.controller;
+
+    if (typeof creator !== 'string' || creator === '') {
+        return undefined;
+    }
+
+    return versions.every(version => version.didDocument?.controller === creator) ? creator : undefined;
+}
+
 export default class Keymaster implements KeymasterInterface {
     private passphrase: string;
     private gatekeeper: GatekeeperInterface;
@@ -415,6 +432,8 @@ export default class Keymaster implements KeymasterInterface {
             maxAliasLength: this.maxAliasLength,
             decryptVault: vault => this.decryptVault(vault),
             generateSaltedId: (vault, memberDID) => this.generateSaltedId(vault, memberDID),
+            decryptResolvedJSON: (doc, identity) => this.decryptResolvedJSON(doc, identity),
+            resolveVersions: dids => this.gatekeeper.resolveVersions(dids),
         });
         this.didcomm = new DidComm(this, {
             loadStoredWallet: () => this.loadStoredWallet(),
@@ -447,6 +466,7 @@ export default class Keymaster implements KeymasterInterface {
             loadStoredWallet: () => this.loadStoredWallet(),
             cipher: this.cipher,
             mutateWallet: mutator => this.mutateWallet(mutator),
+            deriveNostrKeyPair: account => this.deriveNostrKeyPair(account),
         });
     }
 
@@ -1805,6 +1825,15 @@ export default class Keymaster implements KeymasterInterface {
         }
 
         return idInfo;
+    }
+
+    // An identity's Nostr key, at the NIP-06 path with the identity's account,
+    // so that it is never the key that signs the identity's DID operations.
+    private async deriveNostrKeyPair(account: number): Promise<EcdsaJwkPair> {
+        const wallet = await this.loadStoredWallet();
+        const hdkey = await this.getHDKeyFromCacheOrMnemonic(wallet);
+        const nostrkey = hdkey.derive(`m/44'/1237'/${account}'/0/0`);
+        return this.cipher.generateJwk(nostrkey.privateKey!);
     }
 
     async hdKeyPair(): Promise<EcdsaJwkPair> {
@@ -4649,6 +4678,10 @@ export default class Keymaster implements KeymasterInterface {
         const requests = challenge.credentials ?? [];
         const presented = new Set<string>();
         const accepted: VerifiableCredential[] = [];
+        // The response's own contents are its author's to write, and may name
+        // a responder of their choosing.
+        delete response.responder;
+        const responder = this.responderOf(responseDoc);
 
         for (let credential of response.credentials) {
             // Older Python responses embedded the credential itself, which
@@ -4698,6 +4731,13 @@ export default class Keymaster implements KeymasterInterface {
                 continue;
             }
 
+            // A credential vouches only for its subject, so it counts only when
+            // the responder presents it about themselves. Anyone it was shown
+            // to, or who reads a published copy, could present it otherwise.
+            if (responder === undefined || vp.credentialSubject?.id !== responder) {
+                continue;
+            }
+
             presented.add(credential.vc);
             accepted.push(vp);
         }
@@ -4709,10 +4749,6 @@ export default class Keymaster implements KeymasterInterface {
         const used = new Set(assigned);
 
         response.vps = accepted.filter((_, index) => used.has(index));
-        // The response's own contents are its author's to write, and may name
-        // a responder of their choosing.
-        delete response.responder;
-        const responder = this.responderOf(responseDoc);
 
         if (responder !== undefined) {
             response.responder = responder;
@@ -5251,10 +5287,16 @@ export default class Keymaster implements KeymasterInterface {
             return acc;
         }, {} as Record<string, string>);
 
-        for (const did of Object.keys(list)) {
+        // Selected by the tags in the wallet before anything is read.
+        const selected = Object.keys(list).filter(did => tag === undefined || (list[did].tags ?? []).includes(tag));
+        const histories = selected.length > 0 ? await this.gatekeeper.resolveVersions(selected) : [];
+
+        for (const [index, did] of selected.entries()) {
             const tags = list[did].tags ?? [];
-            // Selected by the tags in the wallet before anything is read.
-            if (tag !== undefined && !tags.includes(tag)) {
+            const versions = histories[index] ?? [];
+            const from = senderOf(versions);
+
+            if (from === undefined) {
                 continue;
             }
 
@@ -5264,9 +5306,8 @@ export default class Keymaster implements KeymasterInterface {
                 continue; // Skip if no dmail found for this DID
             }
 
-            const docs = await this.resolveDID(did);
-            const controller = docs.didDocument?.controller ?? '';
-            const sender = didToName[controller] ?? controller;
+            const docs = versions[versions.length - 1];
+            const sender = didToName[from] ?? from;
             const date = docs.didDocumentMetadata?.updated ?? '';
             const to = message.to.map(did => didToName[did] ?? did);
             const cc = (message.cc ?? []).map(did => didToName[did] ?? did);

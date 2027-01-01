@@ -1,196 +1,90 @@
-# Archon Reverse Proxy Configuration
+# Archon reverse proxy in front of Drawbridge
 #
-# This nginx configuration exposes only public-safe Archon endpoints
-# to the internet and blocks access to admin/internal routes.
+# Drawbridge (the `drawbridge` profile, port 4222) is the node's public
+# gateway: it forwards the Gatekeeper's API and every optional service, and
+# applies the node's rate limits and any L402 prices. This file terminates TLS
+# and passes every request to Drawbridge, which decides what is public.
 #
 # Usage:
-#   1. Set ARCHON_BIND_ADDRESS=127.0.0.1 in your .env so services
-#      only accept connections from localhost (nginx).
-#   2. Set ARCHON_ADMIN_API_KEY to a strong random key for defense-in-depth.
-#      Internal service-to-service calls use X-Archon-Admin-Key; do not
-#      forward that header from public clients.
-#   3. Copy this file to /etc/nginx/sites-available/ and adjust server_name.
-#   4. Enable with: ln -s /etc/nginx/sites-available/archon /etc/nginx/sites-enabled/
-#   5. Test with: nginx -t && systemctl reload nginx
+#   1. In .env, publish Drawbridge on the host's loopback only, so that
+#      visitors cannot go around this proxy:
+#        ARCHON_DRAWBRIDGE_HOST_BIND=127.0.0.1
+#      Leave ARCHON_BIND_ADDRESS at 0.0.0.0: it is the address services listen
+#      on inside their containers, and 127.0.0.1 there cuts them off from each
+#      other.
+#   2. Tell Drawbridge to read the client's address from X-Forwarded-For when a
+#      request comes from this proxy. Drawbridge sees a proxy on the same host
+#      connect from the gateway of the node's Docker network; find it with
+#        docker network inspect <project>_default \
+#          --format '{{(index .IPAM.Config 0).Gateway}}'
+#      (the project is the name of the checkout's directory, e.g. archon) and
+#      set it, as an address, not `true` or a hop count:
+#        ARCHON_DRAWBRIDGE_TRUST_PROXY=172.18.0.1
+#      Without it every visitor appears to Drawbridge as this proxy, and all of
+#      them share one rate limit. Do not list the bundled Tor container.
+#   3. Recreate Drawbridge: docker compose up -d drawbridge
+#   4. Close the Gatekeeper's port (4224), and the explorer's (4000) if it
+#      should be reached only at /explorer, at a firewall. Docker publishes
+#      ports ahead of the host firewall, so use the DOCKER-USER chain or a
+#      firewall in front of the host.
+#   5. Copy this file to /etc/nginx/sites-available/archon and set server_name
+#      and the certificate paths. The HTTPS server below needs its certificate
+#      before nginx will load it, so on a new host comment that server out,
+#      enable the file and obtain the certificate through the HTTP server:
+#        ln -s /etc/nginx/sites-available/archon /etc/nginx/sites-enabled/
+#        nginx -t && systemctl reload nginx
+#        certbot certonly --webroot -w /var/www/html -d your-domain.example.com
+#      Then uncomment the HTTPS server and reload again:
+#        nginx -t && systemctl reload nginx
 #
-# Generate an admin key:  openssl rand -hex 32
-# Generate TLS certs:     certbot --nginx -d your-domain.example.com
+# The Keymaster service does not go behind this proxy: its routes act on the
+# node's wallet. Compose publishes it on loopback only.
 
-upstream gatekeeper {
-    server 127.0.0.1:4224;
+upstream drawbridge {
+    server 127.0.0.1:4222;
+    keepalive 32;
 }
-
-upstream keymaster {
-    server 127.0.0.1:4226;
-}
-
-# Rate limiting zones
-limit_req_zone $binary_remote_addr zone=api_general:10m rate=30r/s;
-limit_req_zone $binary_remote_addr zone=api_write:10m rate=5r/s;
 
 server {
     listen 80;
+    listen [::]:80;
     server_name your-domain.example.com;
 
-    # Redirect HTTP to HTTPS in production
-    # return 301 https://$host$request_uri;
-
-    # ──────────────────────────────────────────────────
-    # Security headers
-    # ──────────────────────────────────────────────────
-    add_header X-Content-Type-Options "nosniff" always;
-    add_header X-Frame-Options "DENY" always;
-    add_header X-XSS-Protection "1; mode=block" always;
-    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-    # Uncomment when TLS is enabled:
-    # add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
-
-    # ──────────────────────────────────────────────────
-    # GATEKEEPER — Public endpoints only
-    # ──────────────────────────────────────────────────
-
-    # Health & metadata
-    location = /api/v1/ready {
-        limit_req zone=api_general burst=10 nodelay;
-        proxy_pass http://gatekeeper;
+    location /.well-known/acme-challenge/ {
+        root /var/www/html;
     }
 
-    location = /api/v1/version {
-        limit_req zone=api_general burst=10 nodelay;
-        proxy_pass http://gatekeeper;
-    }
-
-    location = /api/v1/registries {
-        limit_req zone=api_general burst=10 nodelay;
-        proxy_pass http://gatekeeper;
-    }
-
-    # DID operations (create/update/delete are signature-verified by gatekeeper)
-    location = /api/v1/did {
-        limit_req zone=api_write burst=20 nodelay;
-        proxy_pass http://gatekeeper;
-    }
-
-    location = /api/v1/did/generate {
-        limit_req zone=api_write burst=10 nodelay;
-        proxy_pass http://gatekeeper;
-    }
-
-    # DID resolution (GET /api/v1/did/{did})
-    location ~ ^/api/v1/did/did: {
-        limit_req zone=api_general burst=30 nodelay;
-        proxy_pass http://gatekeeper;
-    }
-
-    # Standards-conformant DID resolution / dereferencing (public, no auth):
-    # /1.0/identifiers/{did}, /{did}/data, /{did}/registration
-    location ~ ^/1\.0/identifiers/ {
-        limit_req zone=api_general burst=30 nodelay;
-        proxy_pass http://gatekeeper;
-    }
-
-    # DID listing/query
-    location = /api/v1/dids {
-        limit_req zone=api_general burst=20 nodelay;
-        proxy_pass http://gatekeeper;
-    }
-
-    # Search
-    location ~ ^/api/v1/search {
-        limit_req zone=api_general burst=20 nodelay;
-        proxy_pass http://gatekeeper;
-    }
-
-    location = /api/v1/query {
-        limit_req zone=api_general burst=10 nodelay;
-        proxy_pass http://gatekeeper;
-    }
-
-    # Blocks (public read)
-    location ~ ^/api/v1/block/ {
-        limit_req zone=api_general burst=20 nodelay;
-        proxy_pass http://gatekeeper;
-    }
-
-    # IPFS content retrieval
-    location ~ ^/api/v1/ipfs/ {
-        limit_req zone=api_general burst=20 nodelay;
-        # No body size limit — supports large file streaming uploads/downloads
-        client_max_body_size 0;
-        proxy_pass http://gatekeeper;
-        # Required for streaming requests and responses
-        proxy_request_buffering off;
-        proxy_buffering off;
-    }
-
-    # Gatekeeper client UI (static files)
     location / {
-        limit_req zone=api_general burst=30 nodelay;
-        proxy_pass http://gatekeeper;
-    }
-
-    # ──────────────────────────────────────────────────
-    # GATEKEEPER — Block all admin & internal routes
-    # ──────────────────────────────────────────────────
-
-    # Explicitly deny: /db/reset, /db/verify, /dids/remove,
-    # /dids/export, /dids/import, /batch/*, /queue/*, /events/*,
-    # /status, /metrics
-    location ~ ^/api/v1/(db|dids/(remove|export|import)|batch|queue|events|status) {
-        return 403;
-    }
-
-    location = /metrics {
-        return 403;
-    }
-
-    # ──────────────────────────────────────────────────
-    # KEYMASTER — typically not exposed externally at all.
-    # If you need the Keymaster client UI, expose only these:
-    # ──────────────────────────────────────────────────
-
-    # Uncomment the block below ONLY if you want to expose the
-    # Keymaster client UI. Most deployments should NOT do this.
-
-    # location /keymaster/ {
-    #     # Only the web wallet static files and public-safe read endpoints
-    #     # Rewrite to strip /keymaster prefix
-    #     rewrite ^/keymaster/(.*) /$1 break;
-    #
-    #     # Allow only safe read endpoints
-    #     location ~ ^/keymaster/api/v1/(ready|registries|did/|keys/verify) {
-    #         limit_req zone=api_general burst=10 nodelay;
-    #         proxy_pass http://keymaster;
-    #     }
-    #
-    #     # Block everything else (wallet, mnemonic, keys, ids, etc.)
-    #     location ~ ^/keymaster/api/ {
-    #         return 403;
-    #     }
-    #
-    #     # Static wallet UI files
-    #     proxy_pass http://keymaster;
-    # }
-
-    # ──────────────────────────────────────────────────
-    # Default: deny anything not explicitly allowed
-    # ──────────────────────────────────────────────────
-    location ~ ^/api/ {
-        return 403;
+        return 301 https://$host$request_uri;
     }
 }
 
-# ──────────────────────────────────────────────────
-# HTTPS server block (uncomment when TLS is ready)
-# ──────────────────────────────────────────────────
-# server {
-#     listen 443 ssl http2;
-#     server_name your-domain.example.com;
-#
-#     ssl_certificate /etc/letsencrypt/live/your-domain.example.com/fullchain.pem;
-#     ssl_certificate_key /etc/letsencrypt/live/your-domain.example.com/privkey.pem;
-#     ssl_protocols TLSv1.2 TLSv1.3;
-#     ssl_ciphers HIGH:!aNULL:!MD5;
-#
-#     # ... copy location blocks from above ...
-# }
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name your-domain.example.com;
+
+    ssl_certificate /etc/letsencrypt/live/your-domain.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/your-domain.example.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+
+    # Drawbridge limits uploads itself (10 MB for IPFS data) and streams IPFS
+    # content, so nginx neither caps bodies nor buffers them.
+    client_max_body_size 0;
+    proxy_request_buffering off;
+    proxy_buffering off;
+
+    location / {
+        proxy_pass http://drawbridge;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        # Replace, never append: a client's own X-Forwarded-For would
+        # otherwise be read as a hop this proxy vouches for.
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 300s;
+    }
+}

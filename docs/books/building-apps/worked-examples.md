@@ -571,16 +571,16 @@ export async function startApi(keymaster: Keymaster, credentials?: Challenge['cr
             res.status(401).json({ error: 'not an answer to a challenge of this API' });
             return;
         }
-        // verifyResponse does not check a credential's dates or subject, so
-        // the API checks that each one presented is for the responder and in
-        // force now (chapter 6).
+        // verifyResponse counts only credentials issued to the responder, but
+        // does not check their dates, so the API checks that each one
+        // presented is in force now (chapter 6).
         const now = new Date();
-        const presented = (verified.vps ?? []) as { validFrom?: string, validUntil?: string, credentialSubject?: { id?: string } }[];
-        const inForce = presented.every(vc => vc.credentialSubject?.id === verified.responder &&
+        const presented = (verified.vps ?? []) as { validFrom?: string, validUntil?: string }[];
+        const inForce = presented.every(vc =>
             (!vc.validFrom || new Date(vc.validFrom) <= now) &&
             (!vc.validUntil || new Date(vc.validUntil) > now));
         if (credentials && !inForce) {
-            res.status(401).json({ error: 'a credential presented is not for this identity or not in force' });
+            res.status(401).json({ error: 'a credential presented is not in force' });
             return;
         }
         const token = randomBytes(32).toString('base64url');
@@ -1609,7 +1609,7 @@ Signing in proves which DID the user controls, not that they may use the app: wi
 
 A poll (chapter 7) lets a club vote without a server of its own: the members vote from their own wallets, and the club's organiser counts. Here the club keeps its members in a group, and a vote's voters are the members when the vote opens. The organiser is a member who runs the vote on a wallet of their own, because creating a poll, changing its voters, counting and publishing act as the wallet's current identity. Recording a ballot names the organiser, and the poll's changes take turns, since each reads the poll's vault and writes a new version of it.
 
-A member votes with `votePoll`, which makes the ballot an asset of the member's, encrypted to the organiser and the member, and `sendBallot`, which sends the organiser a notice naming it. The organiser records it with `updatePoll`. The example passes each ballot straight to the organiser; a running organiser finds them in its notices instead, since `refreshNotices({ identity })` records every ballot it finds (chapter 8). Anyone who is not a voter is refused twice: their wallet cannot decrypt the poll, so `votePoll` fails before a ballot exists, and `updatePoll` refuses a ballot whose author is not a voter. A member who votes again replaces their ballot, because the poll files ballots by voter. A member who leaves the club is taken off the poll with `removePollVoter`, which also gives the poll a new key, so they cannot read ballots or results added later; a member who joins after the vote opened is not a voter unless the organiser adds them.
+A member votes with `votePoll`, which makes the ballot an asset of the member's, encrypted to the organiser and the member, and `sendBallot`, which sends the organiser a notice naming it. The organiser records it with `updatePoll`. The example passes each ballot straight to the organiser; a running organiser finds them in its notices instead, since `refreshNotices({ identity })` records every ballot it finds (chapter 8). Anyone who is not a voter is refused twice: their wallet cannot decrypt the poll, so `votePoll` fails before a ballot exists, and `updatePoll` refuses a ballot whose author, the identity that created it, is not a voter, and a ballot that was ever controlled by anyone else, since an asset can be transferred to any identity. A member who votes again replaces their ballot, because the poll files ballots by voter. A member who leaves the club is taken off the poll with `removePollVoter`, which also gives the poll a new key, so they cannot read ballots or results added later, and a ballot they cast no longer counts, since the count covers only current voters; a member who joins after the vote opened is not a voter unless the organiser adds them.
 
 ```ts
 import type Keymaster from '@didcid/keymaster';
@@ -1669,8 +1669,10 @@ export class ClubVote {
         return next;
     }
 
-    // Records a ballot a member sent. updatePoll refuses a ballot from
-    // anyone who is not a voter, and any ballot after the deadline. A second
+    // Records a ballot a member sent. updatePoll takes the ballot's voter
+    // from the identity that created it, refuses a ballot that was ever
+    // controlled by anyone else, from anyone who is not a voter, and any
+    // ballot after the deadline, and counts the version it records. A second
     // ballot from the same voter replaces the first.
     // updatePoll records a ballot in the poll the ballot names, so the vote
     // first checks that it is this poll.
@@ -1685,7 +1687,7 @@ export class ClubVote {
 
     // A member who leaves the club before the vote closes. removePollVoter
     // also gives the poll a new key, so they cannot read ballots or results
-    // added afterwards.
+    // added afterwards, and a ballot they cast no longer counts.
     leave(member: string): Promise<boolean> {
         return this.inTurn(() => this.keymaster.removePollVoter(this.poll, member));
     }
@@ -1835,8 +1837,10 @@ class ClubVote:
 
         return cls(keymaster, organiser, poll)
 
-    # Records a ballot a member sent. update_poll refuses a ballot from
-    # anyone who is not a voter, and any ballot after the deadline. A second
+    # Records a ballot a member sent. update_poll takes the ballot's voter
+    # from the identity that created it, refuses a ballot that was ever
+    # controlled by anyone else, from anyone who is not a voter, and any
+    # ballot after the deadline, and counts the version it records. A second
     # ballot from the same voter replaces the first. update_poll records a
     # ballot in the poll the ballot names, so the vote first checks that it
     # is this poll.
@@ -1848,7 +1852,7 @@ class ClubVote:
 
     # A member who leaves the club before the vote closes. remove_poll_voter
     # also gives the poll a new key, so they cannot read ballots or results
-    # added afterwards.
+    # added afterwards, and a ballot they cast no longer counts.
     async def leave(self, member: str) -> bool:
         async with self.turn:
             return await self.keymaster.remove_poll_voter(self.poll, member)
@@ -2171,7 +2175,7 @@ What the messenger keeps private, and from whom:
 
 - There is no app server, so nothing in between holds messages, contacts or keys. The wallet holds the user's keys and contacts, and backs them up as chapter 3 describes.
 - The node, and anyone who reads it, cannot read a message: its text and its list of recipients are encrypted to the vault's key, which only the sender and the recipients hold.
-- The node, and anyone who reads it, can see who wrote to whom and when: the dmail's controller is the sender, the notice names the recipients, and each version has a time. A group is a public asset, so a chat's members and owner are public too. An app that must hide who talks to whom from anyone reading a node can use DIDComm with `{ anoncrypt: true }` (chapter 8): then only the relay sees envelopes, and an envelope names the recipient's key and not the sender's, so the recipient learns who sent it only from what the message says.
+- The node, and anyone who reads it, can see who wrote to whom and when: the dmail's creator is the sender, the notice names the recipients, and each version has a time. A group is a public asset, so a chat's members and owner are public too. An app that must hide who talks to whom from anyone reading a node can use DIDComm with `{ anoncrypt: true }` (chapter 8): then only the relay sees envelopes, and an envelope names the recipient's key and not the sender's, so the recipient learns who sent it only from what the message says.
 - There is no forward secrecy. A message is encrypted to keys derived from each user's recovery phrase, so anyone who obtains a user's phrase can read every message the user could read, past and future. A messenger that needs forward secrecy, as Signal provides, needs keys that change with each conversation, which dmail does not have.
 
 The example keeps the chat's DID in memory. A production app stores its users' chats and contacts in the wallet, as aliases, so that they survive a restart and travel with the wallet's backup.
@@ -2366,7 +2370,7 @@ export class Exchange {
             if (!listing) {
                 throw new Error('not for sale');
             }
-            if (listing.adultsOnly && !this.adult(responder, ofAge, vps)) {
+            if (listing.adultsOnly && !this.adult(ofAge, vps)) {
                 throw new Error(AGE_REFUSED);
             }
             // Only a payment refused puts the item back on sale: one whose
@@ -2387,13 +2391,12 @@ export class Exchange {
     }
 
     // Whether the responder showed a credential of the age schema, from an
-    // issuer the exchange trusts, that names them, says they are over 18 and
-    // is in force now.
-    private adult(responder: string, ofAge: boolean, vps: unknown[]): boolean {
+    // issuer the exchange trusts, that says they are over 18 and is in force
+    // now. verifyResponse keeps only credentials issued to the responder.
+    private adult(ofAge: boolean, vps: unknown[]): boolean {
         const now = new Date();
-        const shown = vps as { validFrom?: string, validUntil?: string, credentialSubject?: { id?: string, over18?: unknown } }[];
-        return ofAge && shown.some(vc => vc.credentialSubject?.id === responder &&
-            vc.credentialSubject.over18 === true &&
+        const shown = vps as { validFrom?: string, validUntil?: string, credentialSubject?: { over18?: unknown } }[];
+        return ofAge && shown.some(vc => vc.credentialSubject?.over18 === true &&
             (!vc.validFrom || new Date(vc.validFrom) <= now) &&
             (!vc.validUntil || new Date(vc.validUntil) > now));
     }

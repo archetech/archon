@@ -140,6 +140,33 @@ def test_poll_keeps_counting_votes_after_a_voter_is_removed():
         run(clients.voter.view_poll(poll_id))
 
 
+def test_removed_voter_ballot_is_not_counted():
+    clients = make_poll_clients()
+    run(clients.owner.create_id("Bob"))
+    alice = run(clients.voter.create_id("Alice"))
+    carol = run(clients.outsider.create_id("Carol"))
+    template = run(clients.owner.poll_template())
+    poll_id = run(clients.owner.create_poll(template))
+
+    run(clients.owner.add_poll_voter(poll_id, alice))
+    run(clients.owner.add_poll_voter(poll_id, carol))
+    run(clients.owner.update_poll(run(clients.voter.vote_poll(poll_id, 1))))
+    run(clients.owner.update_poll(run(clients.outsider.vote_poll(poll_id, 2))))
+    run(clients.owner.remove_poll_voter(poll_id, alice))
+
+    before = run(clients.owner.view_poll(poll_id))["results"]
+    assert before["votes"] == {"eligible": 2, "received": 1, "pending": 1}
+    assert before["final"] is False
+    assert before["tally"][1]["count"] == 0
+    assert [ballot["voter"] for ballot in before["ballots"]] == [carol]
+
+    run(clients.owner.update_poll(run(clients.owner.vote_poll(poll_id, 3))))
+
+    after = run(clients.owner.view_poll(poll_id))["results"]
+    assert after["votes"] == {"eligible": 2, "received": 2, "pending": 0}
+    assert after["final"] is True
+
+
 def test_poll_voter_management_rejects_non_poll_ids():
     testbed = make_testbed()
     keymaster = testbed.keymaster
@@ -469,3 +496,108 @@ def test_unpublish_poll_validates_owner_and_missing_config(monkeypatch: pytest.M
 
 def json_bytes(value: dict[str, object]) -> bytes:
     return json.dumps(value, separators=(",", ":")).encode("utf-8")
+
+def _poll_with_alice(clients: PollClients):
+    bob = run(clients.owner.create_id("Bob"))
+    alice = run(clients.voter.create_id("Alice"))
+    template = run(clients.owner.poll_template())
+    poll_id = run(clients.owner.create_poll(template))
+    run(clients.owner.add_poll_voter(poll_id, alice))
+    return bob, alice, poll_id
+
+
+def _tally(clients: PollClients, poll_id: str) -> list[int]:
+    view = run(clients.owner.view_poll(poll_id))
+    return [entry["count"] for entry in view["results"]["tally"]]
+
+
+def _ballot_key(clients: PollClients, poll_id: str) -> str:
+    items = run(clients.owner.list_vault_items(poll_id))
+    return next(name for name in items if name not in {"poll", "results"})
+
+
+def test_update_poll_refuses_a_ballot_transferred_to_a_voter():
+    clients = make_poll_clients()
+    bob, alice, poll_id = _poll_with_alice(clients)
+    run(clients.owner.update_poll(run(clients.voter.vote_poll(poll_id, 1))))
+
+    run(clients.outsider.create_id("Mallory"))
+    forged = run(clients.outsider.encrypt_json({"poll": poll_id, "vote": 2}, bob))
+    run(clients.outsider.transfer_asset(forged, alice))
+
+    with pytest.raises(KeymasterError, match="Invalid parameter: ballot"):
+        run(clients.owner.update_poll(forged))
+    assert _tally(clients, poll_id) == [0, 1, 0, 0]
+    assert run(clients.owner.view_ballot(forged))["voter"] is None
+
+
+def test_update_poll_refuses_a_ballot_whose_controller_changed_and_changed_back():
+    clients = make_poll_clients()
+    _, alice, poll_id = _poll_with_alice(clients)
+    mallory = run(clients.outsider.create_id("Mallory"))
+    ballot = run(clients.voter.vote_poll(poll_id, 1))
+    run(clients.voter.transfer_asset(ballot, mallory))
+    run(clients.outsider.transfer_asset(ballot, alice))
+
+    with pytest.raises(KeymasterError, match="Invalid parameter: ballot"):
+        run(clients.owner.update_poll(ballot))
+
+
+def test_poll_counts_the_version_recorded():
+    clients = make_poll_clients()
+    bob, _, poll_id = _poll_with_alice(clients)
+    ballot = run(clients.voter.vote_poll(poll_id, 1))
+    run(clients.owner.update_poll(ballot))
+
+    changed = run(clients.voter.resolve_did(run(clients.voter.encrypt_json({"poll": poll_id, "vote": 2}, bob))))
+    doc = run(clients.voter.resolve_did(ballot))
+    run(clients.voter.update_did(ballot, {**doc, "didDocumentData": changed["didDocumentData"]}))
+    assert run(clients.owner.view_ballot(ballot))["vote"] == 2
+
+    assert _tally(clients, poll_id) == [0, 1, 0, 0]
+
+
+def test_poll_keeps_counting_a_recorded_ballot_that_was_deleted():
+    clients = make_poll_clients()
+    _, _, poll_id = _poll_with_alice(clients)
+    ballot = run(clients.voter.vote_poll(poll_id, 3))
+    run(clients.owner.update_poll(ballot))
+    run(clients.voter.revoke_did(ballot))
+
+    assert _tally(clients, poll_id) == [0, 0, 0, 1]
+
+
+def test_update_poll_refuses_a_deleted_ballot():
+    clients = make_poll_clients()
+    _, _, poll_id = _poll_with_alice(clients)
+    ballot = run(clients.voter.vote_poll(poll_id, 1))
+    run(clients.voter.revoke_did(ballot))
+
+    with pytest.raises(KeymasterError, match="Invalid parameter: ballot"):
+        run(clients.owner.update_poll(ballot))
+
+
+def test_poll_records_a_new_ballot_when_a_voter_votes_again():
+    clients = make_poll_clients()
+    _, _, poll_id = _poll_with_alice(clients)
+    run(clients.owner.update_poll(run(clients.voter.vote_poll(poll_id, 1))))
+    run(clients.owner.update_poll(run(clients.voter.vote_poll(poll_id, 2))))
+
+    assert _tally(clients, poll_id) == [0, 0, 1, 0]
+
+
+def test_poll_counts_a_legacy_ballot_at_its_current_version():
+    clients = make_poll_clients()
+    _, alice, poll_id = _poll_with_alice(clients)
+    ballot = run(clients.voter.vote_poll(poll_id, 2))
+    run(clients.owner.update_poll(ballot))
+    stored = json.loads(run(clients.owner.get_vault_item(poll_id, _ballot_key(clients, poll_id))).decode("utf-8"))
+    assert stored == {"ballot": ballot, "versionId": stored["versionId"]}
+
+    run(clients.owner.add_vault_item(poll_id, _ballot_key(clients, poll_id), ballot.encode("utf-8")))
+    view = run(clients.owner.view_poll(poll_id))
+    assert [entry["count"] for entry in view["results"]["tally"]] == [0, 0, 1, 0]
+    assert view["results"]["ballots"][0]["voter"] == alice
+
+    run(clients.voter.revoke_did(ballot))
+    assert _tally(clients, poll_id) == [0, 0, 0, 0]

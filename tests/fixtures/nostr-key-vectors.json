@@ -1,0 +1,23 @@
+{
+    "description": "An identity's Nostr key is derived at the NIP-06 path m/44'/1237'/<account>'/0/0, where <account> is the identity's account in the wallet. The account 0 vectors are those of NIP-06; the account 1 vector was derived from the first mnemonic with @scure/bip32.",
+    "vectors": [
+        {
+            "mnemonic": "leader monkey parrot ring guide accident before fence cannon height naive bean",
+            "account": 0,
+            "nsec": "nsec10allq0gjx7fddtzef0ax00mdps9t2kmtrldkyjfs8l5xruwvh2dq0lhhkp",
+            "pubkey": "17162c921dc4d2518f9a101db33695df1afb56ab82f5ff3e5da6eec3ca5cd917"
+        },
+        {
+            "mnemonic": "what bleak badge arrange retreat wolf trade produce cricket blur garlic valid proud rude strong choose busy staff weather area salt hollow arm fade",
+            "account": 0,
+            "nsec": "nsec1c9wh8xy5eqdzln7n5t0ctgxjcrdug73gp5yj0x03gntn67h83twssdfhel",
+            "pubkey": "d41b22899549e1f3d335a31002cfd382174006e166d3e658e3a5eecdb6463573"
+        },
+        {
+            "mnemonic": "leader monkey parrot ring guide accident before fence cannon height naive bean",
+            "account": 1,
+            "nsec": "nsec1x7gvyw2q7c4jxa2pzhhhputwv0x236gptffjhz5fz9cuekkulygqd26n5g",
+            "pubkey": "d977a6cf0f831dc4720780b5f51460eaf6dca08e32d1f6e89b60344d63af4e04"
+        }
+    ]
+}
