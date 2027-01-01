@@ -136,10 +136,23 @@ Response (`WalletPinResult`):
     "pieceCid":      "baga…",
     "network":       "calibration",
     "ipniValidated": true,
+    "complete":      true,        // false when fewer copies were stored than requested
+    "copies": [                   // one per provider that stored a copy
+      { "providerId": "4", "dataSetId": "40", "pieceId": "7", "role": "primary", "retrievalUrl": "https://…" }
+    ],
+    "failed": [                   // present when any copy attempt failed, even if complete is true
+      { "providerId": "9", "role": "secondary", "error": "…" }
+    ],
     "depositTx":     "0x…"        // present only if Filecoin Pay deposit was made this call
   }
 }
 ```
+
+An upload that stores no copy fails with `500`. One that stores some of the
+requested copies (two by default) is still answered `pinned`, since the content
+is stored and another attempt would upload it again; `complete` is `false`, the
+copies that failed are in `failed`, and the wallet logs a warning. The mediator
+keeps the whole answer in its pin record.
 
 Errors:
 
