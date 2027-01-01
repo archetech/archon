@@ -5762,6 +5762,10 @@ class Keymaster:
         requests = challenge.get("credentials") if isinstance(challenge.get("credentials"), list) else []
         presented: set[str] = set()
         accepted: list[dict[str, Any]] = []
+        # The response's own contents are its author's to write, and may name
+        # a responder of their choosing.
+        response.pop("responder", None)
+        responder = self._responder_of(response_doc)
 
         for entry in response.get("credentials") or []:
             # Responses from before presentation DIDs embedded the credential
@@ -5809,6 +5813,13 @@ class Keymaster:
             elif (vc_doc.get("didDocument") or {}).get("controller") != issuer:
                 continue
 
+            # A credential vouches only for its subject, so it counts only when
+            # the responder presents it about themselves. Anyone it was shown
+            # to, or who reads a published copy, could present it otherwise.
+            subject = vp.get("credentialSubject")
+            if responder is None or not isinstance(subject, dict) or subject.get("id") != responder:
+                continue
+
             presented.add(entry["vc"])
             accepted.append(vp)
 
@@ -5821,10 +5832,6 @@ class Keymaster:
         used = set(assigned)
 
         response["vps"] = [vp for index, vp in enumerate(accepted) if index in used]
-        # The response's own contents are its author's to write, and may name
-        # a responder of their choosing.
-        response.pop("responder", None)
-        responder = self._responder_of(response_doc)
         response["match"] = responder is not None and all(index >= 0 for index in assigned)
         if responder is not None:
             response["responder"] = responder
