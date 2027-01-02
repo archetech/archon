@@ -461,4 +461,4 @@ Alice's timeline: [
 
 Memepool is a Memeplex client run as a service, with pages for reading and writing (the `memepool` Compose profile). Users sign in with their wallets and grant it the right to publish for them; it publishes under those grants with its own key, kept in a wallet of its own. A Memepool site can run on a node, or on a host of its own with only the Memepool service and an indexer, using a remote node's Drawbridge: `docker/memepool-host` does that, and the remote Drawbridge must not charge for its API (chapter 9). Chapter 13 builds a smaller publishing site from this chapter's code.
 
-*Memeplex edition (v0.17.0): [did:cid:bagaaierafldinhx6pe3azfedowcqv6pfzc5zwyqr2jkmss7f6hu5ppvdzgia](https://4tress.org/memepool/p/did:cid:bagaaierafldinhx6pe3azfedowcqv6pfzc5zwyqr2jkmss7f6hu5ppvdzgia)*
+*Memeplex edition: [did:cid:bagaaierafldinhx6pe3azfedowcqv6pfzc5zwyqr2jkmss7f6hu5ppvdzgia](https://4tress.org/memepool/p/did:cid:bagaaierafldinhx6pe3azfedowcqv6pfzc5zwyqr2jkmss7f6hu5ppvdzgia)*

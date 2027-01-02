@@ -465,4 +465,4 @@ Matches the first schema: false the second: true
 
 A credential can also be sent as a DIDComm message: `sendCredentialDidComm(did, to)` sends the signed credential itself, which also reaches a holder whose DID is not a `did:cid`. An Archon holder's wallet accepts it with `acceptCredentialDidComm(message)`, which checks that the attached credential is the one its DID holds. Chapter 8 covers DIDComm.
 
-*Memeplex edition (v0.17.0): [did:cid:bagaaierac7672zs7vxh7nwp256eqogijlh5es47z7ofvikrx3rzlo25h5i6a](https://4tress.org/memepool/p/did:cid:bagaaierac7672zs7vxh7nwp256eqogijlh5es47z7ofvikrx3rzlo25h5i6a)*
+*Memeplex edition: [did:cid:bagaaierac7672zs7vxh7nwp256eqogijlh5es47z7ofvikrx3rzlo25h5i6a](https://4tress.org/memepool/p/did:cid:bagaaierac7672zs7vxh7nwp256eqogijlh5es47z7ofvikrx3rzlo25h5i6a)*

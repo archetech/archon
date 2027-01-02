@@ -33,15 +33,15 @@ describe.each(books().map((name: string) => [name, book(name)] as const))('the p
 
         for (const page of ['README', ...source.chapters(), name]) {
             const did = dids[page];
-            const lines = read(`${page}.md`).match(/^\*Memeplex edition \(.*$/gm) ?? [];
+            const lines = read(`${page}.md`).match(/^\*Memeplex edition.*$/gm) ?? [];
 
-            expect(lines).toEqual(did ? [`*Memeplex edition (${record.release}): [${did}](https://4tress.org/memepool/p/${did})*`] : []);
+            expect(lines).toEqual(did ? [`*Memeplex edition: [${did}](https://4tress.org/memepool/p/${did})*`] : []);
         }
         for (const { chapter, original, body } of published.chapters) {
             const page = chapter === 'README' ? '' : `${chapter}.html`;
 
             expect(original).toBe(`https://archetech.com/archon/books/${name}/${page}`);
-            expect(body).not.toContain('Memeplex edition (');
+            expect(body).not.toContain('Memeplex edition');
         }
     });
 

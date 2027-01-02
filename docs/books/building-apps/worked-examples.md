@@ -3112,4 +3112,4 @@ To stop the agent, the owner revokes the credential, and the API refuses to sign
 
 The example keeps the budget and the record in memory, so a restart forgets what was spent. An agent that keeps running stores them, so that a restart does not give it its whole budget again.
 
-*Memeplex edition (v0.17.0): [did:cid:bagaaieraxdk7k4vf5r32x5uvmtmktrl6mw2owr6lqhqfobgmfkrqem422poa](https://4tress.org/memepool/p/did:cid:bagaaieraxdk7k4vf5r32x5uvmtmktrl6mw2owr6lqhqfobgmfkrqem422poa)*
+*Memeplex edition: [did:cid:bagaaieraxdk7k4vf5r32x5uvmtmktrl6mw2owr6lqhqfobgmfkrqem422poa](https://4tress.org/memepool/p/did:cid:bagaaieraxdk7k4vf5r32x5uvmtmktrl6mw2owr6lqhqfobgmfkrqem422poa)*

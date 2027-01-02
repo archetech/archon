@@ -37,15 +37,15 @@ const MARKER = /^<!-- example: (\S+) -->$/gm;
 
 const MEMEPOOL = 'https://4tress.org/memepool/p';
 
-// The line at the end of a page that names its edition on Memeplex. It gives
-// the release published, which the page itself may be ahead of.
-function edition(release, did) {
-    return `\n*Memeplex edition (${release}): [${did}](${MEMEPOOL}/${did})*\n`;
+// The line at the end of a page that names its edition on Memeplex. A new
+// release is published under the same DID, so the line stays as it is.
+function edition(did) {
+    return `\n*Memeplex edition: [${did}](${MEMEPOOL}/${did})*\n`;
 }
 
 // A page without that line, which is no part of the book.
 export function withoutEdition(markdown) {
-    return markdown.replace(/\n\*Memeplex edition \([^)\n]+\): \[[^\]\n]+\]\([^)\n]+\)\*\n$/, '');
+    return markdown.replace(/\n\*Memeplex edition: \[[^\]\n]+\]\([^)\n]+\)\*\n$/, '');
 }
 
 // The books: each folder of docs/books with a source/book.json.
@@ -174,7 +174,7 @@ export function book(name) {
 
             const record = path.join(source, 'published.json');
             const published = existsSync(record) ? readJson(record) : {};
-            const ending = did => did && published.release ? edition(published.release, did) : '';
+            const ending = did => did ? edition(did) : '';
 
             const files = new Map();
             const index = relink(numbered.replace(/^(# .+\n)/, `$1\n${checked}\n`));
