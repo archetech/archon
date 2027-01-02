@@ -29,7 +29,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BOOKS } from './book.mjs';
+import { BOOKS, withoutEdition } from './book.mjs';
 
 const REGISTRY = 'BTC:mainnet';
 const REPOSITORY = 'https://github.com/archetech/archon';
@@ -62,20 +62,23 @@ function absolute(markdown, folder, release) {
 
 // What is published of a book, from the files the book's build wrote: `read`
 // gives one by its name. A chapter's heading is its title, so its body starts
-// after it.
+// after it, and its `original` is its page on the docs site, which names the
+// article's DID in return.
 export function publication(name, release, read) {
     const folder = `docs/books/${name}`;
-    const readme = read('README.md');
+    const site = `${DOCS_SITE}/books/${name}`;
+    const readme = withoutEdition(read('README.md'));
     const title = readme.match(/^# (.+)$/m)[1];
     const summary = readme.match(/^> (.+)$/m)[1];
 
     const chapters = [...readme.matchAll(/^- \[[^\]]+\]\(([a-z0-9-]+)\.md\): (.+)$/gm)].map(([, chapter, covers]) => {
-        const [, heading, body] = read(`${chapter}.md`).match(/^# (.+)\n+([\s\S]+)$/);
+        const [, heading, body] = withoutEdition(read(`${chapter}.md`)).match(/^# (.+)\n+([\s\S]+)$/);
 
         return {
             chapter,
             title: heading,
             summary: covers[0].toUpperCase() + covers.slice(1),
+            original: `${site}/${chapter}.html`,
             body: absolute(body, folder, release),
         };
     });
@@ -94,6 +97,7 @@ export function publication(name, release, read) {
         chapter: 'README',
         title: 'About this book',
         summary: 'How to read and run the examples, the license, and where the source is.',
+        original: `${site}/`,
         body: `${absolute(front, folder, release).trim()}\n\n## Source\n\n${source}\n`,
     });
 
@@ -218,7 +222,7 @@ async function main() {
         delete published.publishing;
         save();
     });
-    const post = ({ title, summary }) => ({ kind: 'post', title, summary });
+    const post = ({ title, summary, original }) => ({ kind: 'post', title, summary, original });
 
     // The collection names the chapters, and each chapter names a version of
     // the collection, so the chapters are published first and say what they

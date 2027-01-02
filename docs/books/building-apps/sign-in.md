@@ -482,3 +482,5 @@ What it does not keep:
 - the response DID as a credential: it proves one sign-in and anyone can read its DID on the node.
 
 To sign the user in again, the app asks for a new answer to a new challenge. To check something about the user beyond who they are, such as a membership, the app asks for a credential in the challenge (chapter 6).
+
+*Memeplex edition (v0.17.0): [did:cid:bagaaierayz5a6xq3z6q2qrsqpsh3oq4r4wrvetleozc37s7zo4bwhtn2t7sq](https://4tress.org/memepool/p/did:cid:bagaaierayz5a6xq3z6q2qrsqpsh3oq4r4wrvetleozc37s7zo4bwhtn2t7sq)*

@@ -72,9 +72,11 @@ The book is published as a Memeplex collection: each chapter is an article (a `p
 
 `scripts/publish-book.mjs <book> <release tag>` does this through a Keymaster service, with `memeplexPublish` and `memeplexEdit`. It reads the built book from the release's tag, so the version the book says it was checked against is a released one, and it makes each link to a file outside the book absolute: to the docs site for an HTML page, and otherwise to that tag on GitHub.
 
-1. It publishes each chapter that has no DID yet, under the author's own key and with no grant, on `BTC:mainnet`. The chapter's heading is the article's title, its line in the contents is the summary, and the rest is the body. What the title page says about the book (how to read the examples, and the license) is an article before the first chapter, "About this book"; as the collection's `text` it would be shown in place of the contents.
+1. It publishes each chapter that has no DID yet, under the author's own key and with no grant, on `BTC:mainnet`. The chapter's heading is the article's title, its line in the contents is the summary, and the rest is the body. What the title page says about the book (how to read the examples, and the license) is an article before the first chapter, "About this book"; as the collection's `text` it would be shown in place of the contents. Each article's `original` is its page on the docs site.
 2. It publishes the collection, or edits it if it has changed: the line under the book's title is its summary, and the articles' DIDs are its entries.
 3. It edits each chapter to state `part-of` the collection's current version. An object that is already as it should be is left alone.
+
+Each page of the built book ends with a line naming the DID of its Memeplex edition and the release that edition is from, since the page may be ahead of it. The line is not published. The page and the article so name each other, which shows a reader that they belong together.
 
 It keeps the author and the DIDs in `docs/books/<book>/source/published.json`, so a later run edits the same objects instead of creating new ones, and one that stopped part way can be run again. If it stopped while an object was being published, the next run asks for that object's DID instead of publishing it twice. It runs by hand for a release, not in CI, because publishing anchors operations on a chain and is signed with the author's key.
 

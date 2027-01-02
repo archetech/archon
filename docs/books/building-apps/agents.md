@@ -315,3 +315,5 @@ The example starts the server with `npx --no`, which runs the copy installed wit
 ## Loading this book
 
 The book is built for agents too. `docs/books/building-apps/llms.txt` lists each chapter with one line on what it covers and its address, following the llms.txt convention, so an agent can load only the chapter it needs. `docs/books/building-apps/building-apps.md` is the whole book in one file. Both are on the docs site, and both state the version of Archon the examples were checked against.
+
+*Memeplex edition (v0.17.0): [did:cid:bagaaierakbqv762yb5i2llt2eofuioeeixwbpmdimo5otqv3ebentwud2cwa](https://4tress.org/memepool/p/did:cid:bagaaierakbqv762yb5i2llt2eofuioeeixwbpmdimo5otqv3ebentwud2cwa)*

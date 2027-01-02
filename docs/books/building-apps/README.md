@@ -35,3 +35,5 @@ To run the examples from a checkout of the repository, after `npm ci` and `npm r
 ## License
 
 The text of this book is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The examples are licensed under the repository's MIT license, so code copied from the book into an app is under the same license as the code it calls.
+
+*Memeplex edition (v0.17.0): [did:cid:bagaaierajgc7gdvcaxuydrahk5q3z3f5pus5lkj53zot5ggv2i7so73wkmjq](https://4tress.org/memepool/p/did:cid:bagaaierajgc7gdvcaxuydrahk5q3z3f5pus5lkj53zot5ggv2i7so73wkmjq)*

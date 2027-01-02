@@ -614,3 +614,5 @@ Version 2 of did:cid:…1 : {
   ]
 }
 ```
+
+*Memeplex edition (v0.17.0): [did:cid:bagaaieras4c725usi6tgeqgpuvrfxm6wv5rmtjga7yaa5dheoeyemmgck6ea](https://4tress.org/memepool/p/did:cid:bagaaieras4c725usi6tgeqgpuvrfxm6wv5rmtjga7yaa5dheoeyemmgck6ea)*

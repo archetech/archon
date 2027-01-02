@@ -18,6 +18,10 @@
 // tests/books/<book>/stack.json against the test stack; each records the
 // output of an example beside it, as <file>.output. An example listed in
 // tests/books/<book>/not-run.json is shown with the reason instead.
+//
+// A book that scripts/publish-book.mjs has published on Memeplex has a
+// source/published.json. Each page that is published ends with a line naming
+// its DID there.
 
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -30,6 +34,19 @@ export const LIB = path.join(BOOKS, 'lib');
 const TESTS = path.join(ROOT, 'tests/books');
 
 const MARKER = /^<!-- example: (\S+) -->$/gm;
+
+const MEMEPOOL = 'https://4tress.org/memepool/p';
+
+// The line at the end of a page that names its edition on Memeplex. It gives
+// the release published, which the page itself may be ahead of.
+function edition(release, did) {
+    return `\n*Memeplex edition (${release}): [${did}](${MEMEPOOL}/${did})*\n`;
+}
+
+// A page without that line, which is no part of the book.
+export function withoutEdition(markdown) {
+    return markdown.replace(/\n\*Memeplex edition \([^)\n]+\): \[[^\]\n]+\]\([^)\n]+\)\*\n$/, '');
+}
 
 // The books: each folder of docs/books with a source/book.json.
 export function books() {
@@ -155,9 +172,13 @@ export function book(name) {
                 return `${shown}\n\nOutput:\n\n${fence(readFileSync(output, 'utf-8'), 'text')}`;
             });
 
+            const record = path.join(source, 'published.json');
+            const published = existsSync(record) ? readJson(record) : {};
+            const ending = did => did && published.release ? edition(published.release, did) : '';
+
             const files = new Map();
             const index = relink(numbered.replace(/^(# .+\n)/, `$1\n${checked}\n`));
-            files.set('README.md', index);
+            files.set('README.md', index + ending(published.collection));
 
             const whole = [index];
             for (const chapter of chapters()) {
@@ -165,10 +186,10 @@ export function book(name) {
                 // shown are exactly what the test ran.
                 const text = expand(relink(chapterText(chapter)))
                     .replace(/^# (.+)\n/, (_line, heading) => `# ${number.get(chapter)}. ${heading}\n`);
-                files.set(`${chapter}.md`, text.replace(/^(# .+\n)/, `$1\n${checked}\n`));
+                files.set(`${chapter}.md`, text.replace(/^(# .+\n)/, `$1\n${checked}\n`) + ending(published.chapters?.[chapter]));
                 whole.push(text);
             }
-            files.set(`${name}.md`, `${whole.join('\n\n')}\n`);
+            files.set(`${name}.md`, `${whole.join('\n\n')}\n${ending(published.collection)}`);
 
             const summary = readme.match(/^> (.+)$/m)?.[1];
             const lines = [`# ${title}`, ''];
