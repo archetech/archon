@@ -76,7 +76,7 @@ The book is published as a Memeplex collection: each chapter is an article (a `p
 2. It publishes the collection, or edits it if it has changed: the line under the book's title is its summary, and the articles' DIDs are its entries.
 3. It edits each chapter to state `part-of` the collection's current version. An object that is already as it should be is left alone.
 
-Each page of the built book ends with a line naming the DID of its Memeplex edition and the release that edition is from, since the page may be ahead of it. The line is not published. The page and the article so name each other, which shows a reader that they belong together.
+Each page of the built book ends with a line naming the DID of its Memeplex edition. A new release is published under the same DIDs, so the line does not change. It is not published. The page and the article so name each other, which shows a reader that they belong together.
 
 It keeps the author and the DIDs in `docs/books/<book>/source/published.json`, so a later run edits the same objects instead of creating new ones, and one that stopped part way can be run again. If it stopped while an object was being published, the next run asks for that object's DID instead of publishing it twice. It runs by hand for a release, not in CI, because publishing anchors operations on a chain and is signed with the author's key.
 

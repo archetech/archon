@@ -150,4 +150,4 @@ The node's services share one version, which `GET /api/v1/version` on Drawbridge
 
 The `@didcid/*` packages an app uses carry versions of their own, published with each release. Build an app with the packages of the release its node runs, and read the release notes before upgrading either: a node that an app does not run, such as a public node, upgrades when its operator decides.
 
-*Memeplex edition (v0.17.0): [did:cid:bagaaieracreqwmmsbtcz4fdlmxzlmzm3q5xp7gzxyhnqs7jjptdwztnf4bnq](https://4tress.org/memepool/p/did:cid:bagaaieracreqwmmsbtcz4fdlmxzlmzm3q5xp7gzxyhnqs7jjptdwztnf4bnq)*
+*Memeplex edition: [did:cid:bagaaieracreqwmmsbtcz4fdlmxzlmzm3q5xp7gzxyhnqs7jjptdwztnf4bnq](https://4tress.org/memepool/p/did:cid:bagaaieracreqwmmsbtcz4fdlmxzlmzm3q5xp7gzxyhnqs7jjptdwztnf4bnq)*

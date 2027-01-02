@@ -347,4 +347,4 @@ An identity can receive through a mediator instead of its own node: it publishes
 - **DIDComm** needs a relay, and a recipient that has published an endpoint. It is a standard envelope, so it reaches DIDComm software outside Archon. The relay keeps the encrypted message in the recipient's mailbox on its node until the recipient acknowledges it (`ackDidComm`) or for seven days, while a dmail stays on the node as a vault for as long as it exists. Cashu payments to a DID travel this way (chapter 9).
 - **NIP-44 over Nostr** needs Nostr keys on both identities and relays the app chooses. Keymaster only encrypts and decrypts (chapter 3), and the app sends and receives the events itself. It suits an app whose users are on Nostr already.
 
-*Memeplex edition (v0.17.0): [did:cid:bagaaierayqekelucxiwlxojy3jor4tuhofzjyjuod35asmi2mgiyvoef5f4a](https://4tress.org/memepool/p/did:cid:bagaaierayqekelucxiwlxojy3jor4tuhofzjyjuod35asmi2mgiyvoef5f4a)*
+*Memeplex edition: [did:cid:bagaaierayqekelucxiwlxojy3jor4tuhofzjyjuod35asmi2mgiyvoef5f4a](https://4tress.org/memepool/p/did:cid:bagaaierayqekelucxiwlxojy3jor4tuhofzjyjuod35asmi2mgiyvoef5f4a)*

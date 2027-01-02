@@ -8108,4 +8108,4 @@ Match: false | Responder: none
 - **Keep secrets out of an agent's reach.** An agent has its own identity and wallet, holds no user's keys, pays only from what its user is willing to let it spend, and has each payment and each tool that reveals a secret approved by its host. `ARCHON_MCP_READ_ONLY` leaves out the tools that change something, sign as the user or return key material, and keeps the ones that read what the agent's identities can read (chapter 11).
 
 
-*Memeplex edition (v0.17.0): [did:cid:bagaaierajgc7gdvcaxuydrahk5q3z3f5pus5lkj53zot5ggv2i7so73wkmjq](https://4tress.org/memepool/p/did:cid:bagaaierajgc7gdvcaxuydrahk5q3z3f5pus5lkj53zot5ggv2i7so73wkmjq)*
+*Memeplex edition: [did:cid:bagaaierajgc7gdvcaxuydrahk5q3z3f5pus5lkj53zot5ggv2i7so73wkmjq](https://4tress.org/memepool/p/did:cid:bagaaierajgc7gdvcaxuydrahk5q3z3f5pus5lkj53zot5ggv2i7so73wkmjq)*

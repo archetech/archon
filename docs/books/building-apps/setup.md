@@ -432,4 +432,4 @@ For Python:
 
 A Keymaster service runs as either port, the TypeScript one or the Python one, and an app cannot tell them apart.
 
-*Memeplex edition (v0.17.0): [did:cid:bagaaieraziqg7ayvvkp6g7j5lzq3ho6pk3fgk7yvj6bbdnvp34oktqiy2qma](https://4tress.org/memepool/p/did:cid:bagaaieraziqg7ayvvkp6g7j5lzq3ho6pk3fgk7yvj6bbdnvp34oktqiy2qma)*
+*Memeplex edition: [did:cid:bagaaieraziqg7ayvvkp6g7j5lzq3ho6pk3fgk7yvj6bbdnvp34oktqiy2qma](https://4tress.org/memepool/p/did:cid:bagaaieraziqg7ayvvkp6g7j5lzq3ho6pk3fgk7yvj6bbdnvp34oktqiy2qma)*

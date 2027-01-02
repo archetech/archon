@@ -671,4 +671,4 @@ Alice: {
 - Ask the user before paying, and show what is paid: the amount and description of an invoice, the amount of a payment request. Check an invoice's amount, network and expiry before paying it, and give `payCashuRequest` a `max`.
 - Expect payments to fail and to take time: an invoice can expire, a mint can be unreachable, and a message can wait in a mailbox. `checkCashu()` settles what was left open.
 
-*Memeplex edition (v0.17.0): [did:cid:bagaaierac45jrwtlqrqkmqgodrfn5k7ypajfgjziqjtq5s2tqhnlobrmmhqa](https://4tress.org/memepool/p/did:cid:bagaaierac45jrwtlqrqkmqgodrfn5k7ypajfgjziqjtq5s2tqhnlobrmmhqa)*
+*Memeplex edition: [did:cid:bagaaierac45jrwtlqrqkmqgodrfn5k7ypajfgjziqjtq5s2tqhnlobrmmhqa](https://4tress.org/memepool/p/did:cid:bagaaierac45jrwtlqrqkmqgodrfn5k7ypajfgjziqjtq5s2tqhnlobrmmhqa)*
